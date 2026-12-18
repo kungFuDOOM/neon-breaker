@@ -1,3 +1,4 @@
+const SPRITE_ASSET_VERSION = '20261218-12f';
 import { AiDifficulty } from '../engine/ai';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
@@ -694,8 +695,8 @@ export class ArcadeHud {
       const d0 = getFighterDef(f0Id);
       const d1 = getFighterDef(f1Id);
 
-      this.p1PortraitEl.src = `${import.meta.env.BASE_URL}sprites/${f0Id}/portrait.png`;
-      this.p2PortraitEl.src = `${import.meta.env.BASE_URL}sprites/${f1Id}/portrait.png`;
+      this.p1PortraitEl.src = `${import.meta.env.BASE_URL}sprites/${f0Id}/portrait.png?v=${SPRITE_ASSET_VERSION}`;
+      this.p2PortraitEl.src = `${import.meta.env.BASE_URL}sprites/${f1Id}/portrait.png?v=${SPRITE_ASSET_VERSION}`;
       this.p1NameEl.textContent = d0.name;
       this.p2NameEl.textContent = d1.name;
       this.p1TitleEl.textContent = d0.title;
@@ -1061,7 +1062,7 @@ export class ArcadeHud {
         <div id="splash-screen" class="splash-screen ${config.preloadReady ? 'is-ready' : ''}">
           <img
             class="splash-bg-img"
-            src="${base}sprites/stage_neon_rooftop.jpg"
+            src="${base}sprites/stage_neon_rooftop.jpg?v=${SPRITE_ASSET_VERSION}"
             alt=""
             draggable="false"
           />
@@ -1295,7 +1296,7 @@ export class ArcadeHud {
           <div class="cs-tile-portrait-wrap">
             <img
               class="cs-tile-portrait"
-              src="${base}sprites/${id}/portrait.png"
+              src="${base}sprites/${id}/portrait.png?v=${SPRITE_ASSET_VERSION}"
               alt="${def.name}"
               draggable="false"
             />
@@ -1316,7 +1317,7 @@ export class ArcadeHud {
         >
           <img
             class="cs-stage-thumb"
-            src="${base}${stage.thumb}"
+            src="${base}${stage.thumb}?v=${SPRITE_ASSET_VERSION}"
             alt=""
             draggable="false"
           />
@@ -1680,7 +1681,7 @@ export class ArcadeHud {
               <div class="movelist-fighter-banner ${isBoss ? 'boss-banner' : ''}">
                 <img
                   class="movelist-portrait"
-                  src="${import.meta.env.BASE_URL}sprites/${activeDef.id}/portrait.png"
+                  src="${import.meta.env.BASE_URL}sprites/${activeDef.id}/portrait.png?v=${SPRITE_ASSET_VERSION}"
                   alt="${activeDef.name}"
                   draggable="false"
                 />

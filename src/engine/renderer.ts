@@ -6,7 +6,7 @@ import {
   localBoxToRect,
 } from './combat';
 import { getFighterDef, ROSTER_ORDER } from './fighters';
-import { DASH_BACKWARD_FRAME_INDEX, dashForwardFrameIndex, walkFrameIndex } from './walkAnim';
+import { dashBackwardFrameIndex, dashForwardFrameIndex, walkFrameIndex } from './walkAnim';
 import {
   AfterimageGhost,
   CombatCallout,
@@ -32,6 +32,9 @@ import {
 } from './types';
 
 const SPRITE_FRAME_SIZE = 128;
+// Bumped whenever sprite or stage art changes so browsers refetch instead of
+// reusing a stale cached sheet (GitHub Pages caches these for 10 minutes).
+const SPRITE_ASSET_VERSION = '20261218-12f';
 const SPRITE_SCALE = 3; // Crisp 3x integer scale -> 384x384 draw box
 const SPRITE_DRAW_SIZE = SPRITE_FRAME_SIZE * SPRITE_SCALE; // 384
 const ANCHOR_X = 64 * SPRITE_SCALE; // 192
@@ -552,8 +555,8 @@ export class ArcadeRenderer {
 
       // Stage 1: NEO TOKYO ROOFTOP (.jpg primary, .png fallback)
       tasks.push(
-        loadImage(`${import.meta.env.BASE_URL}sprites/stage_neon_rooftop.jpg`)
-          .catch(() => loadImage(`${import.meta.env.BASE_URL}sprites/stage_neon_rooftop.png`))
+        loadImage(`${import.meta.env.BASE_URL}sprites/stage_neon_rooftop.jpg?v=${SPRITE_ASSET_VERSION}`)
+          .catch(() => loadImage(`${import.meta.env.BASE_URL}sprites/stage_neon_rooftop.png?v=${SPRITE_ASSET_VERSION}`))
           .then((img) => {
             this.stageImages.neon_rooftop = img;
           })
@@ -567,8 +570,8 @@ export class ArcadeRenderer {
 
       // Stage 2: SHIBUYA SKYRAIL (.jpg primary, .png fallback)
       tasks.push(
-        loadImage(`${import.meta.env.BASE_URL}sprites/stage_shibuya_skyrail.jpg`)
-          .catch(() => loadImage(`${import.meta.env.BASE_URL}sprites/stage_shibuya_skyrail.png`))
+        loadImage(`${import.meta.env.BASE_URL}sprites/stage_shibuya_skyrail.jpg?v=${SPRITE_ASSET_VERSION}`)
+          .catch(() => loadImage(`${import.meta.env.BASE_URL}sprites/stage_shibuya_skyrail.png?v=${SPRITE_ASSET_VERSION}`))
           .then((img) => {
             this.stageImages.shibuya_skyrail = img;
           })
@@ -593,7 +596,7 @@ export class ArcadeRenderer {
       for (const id of fighterIds) {
         for (const key of keys) {
           tasks.push(
-            loadImage(`${import.meta.env.BASE_URL}sprites/${id}/${key}.png`)
+            loadImage(`${import.meta.env.BASE_URL}sprites/${id}/${key}.png?v=${SPRITE_ASSET_VERSION}`)
               .then((img) => {
                 this.sheets[id][key] = img;
               })
@@ -1655,7 +1658,7 @@ export class ArcadeRenderer {
     if (sheetImg) {
       pCtx.drawImage(
         sheetImg,
-        frameIndex * SPRITE_FRAME_SIZE,
+        this.safeFrameIndex(sheetImg, frameIndex) * SPRITE_FRAME_SIZE,
         0,
         SPRITE_FRAME_SIZE,
         SPRITE_FRAME_SIZE,
@@ -2158,10 +2161,28 @@ export class ArcadeRenderer {
     ctx.restore();
   }
 
+  /** Number of 128px frames in a loaded strip (1 when missing or unreadable). */
+  private getSheetFrameCount(img: HTMLImageElement | null): number {
+    if (!img) return 1;
+    return Math.max(
+      1,
+      Math.floor((img.naturalWidth || img.width || SPRITE_FRAME_SIZE) / SPRITE_FRAME_SIZE),
+    );
+  }
+
+  /** Wrap any frame index into 0..frameCount-1 of the loaded strip. */
+  private safeFrameIndex(img: HTMLImageElement, frameIndex: number): number {
+    const count = this.getSheetFrameCount(img);
+    const i = Number.isFinite(frameIndex) ? Math.floor(frameIndex) : 0;
+    return ((i % count) + count) % count;
+  }
+
   private resolveFighterPose(
     fighter: FighterState,
   ): { sheet: SpriteSheetKey; frameIndex: number; offsetY: number } {
     const def = getFighterDef(fighter.fighterId);
+    const walkSheet = this.sheets[fighter.fighterId]?.walk ?? null;
+    const walkFrames = walkSheet ? this.getSheetFrameCount(walkSheet) : undefined;
 
     switch (fighter.state) {
       case 'idle':
@@ -2173,25 +2194,25 @@ export class ArcadeRenderer {
       case 'walkForward':
         return {
           sheet: 'walk',
-          frameIndex: walkFrameIndex('forward', fighter.stateFrame, def.walkForwardSpeed),
+          frameIndex: walkFrameIndex('forward', fighter.stateFrame, def.walkForwardSpeed, walkFrames),
           offsetY: 0,
         };
       case 'walkBackward':
         return {
           sheet: 'walk',
-          frameIndex: walkFrameIndex('backward', fighter.stateFrame, def.walkBackwardSpeed),
+          frameIndex: walkFrameIndex('backward', fighter.stateFrame, def.walkBackwardSpeed, walkFrames),
           offsetY: 0,
         };
       case 'dashForward':
         return {
           sheet: 'walk',
-          frameIndex: dashForwardFrameIndex(fighter.stateFrame),
+          frameIndex: dashForwardFrameIndex(fighter.stateFrame, walkFrames),
           offsetY: 0,
         };
       case 'dashBackward':
         return {
           sheet: 'walk',
-          frameIndex: DASH_BACKWARD_FRAME_INDEX,
+          frameIndex: dashBackwardFrameIndex(walkFrames),
           offsetY: -6,
         };
       case 'parry':
@@ -2449,7 +2470,7 @@ export class ArcadeRenderer {
         } else {
           ctx.drawImage(
             sheetImg,
-            pose.frameIndex * SPRITE_FRAME_SIZE,
+            this.safeFrameIndex(sheetImg, pose.frameIndex) * SPRITE_FRAME_SIZE,
             0,
             SPRITE_FRAME_SIZE,
             SPRITE_FRAME_SIZE,
@@ -2477,7 +2498,7 @@ export class ArcadeRenderer {
     t.imageSmoothingEnabled = false;
     t.drawImage(
       img,
-      frameIndex * SPRITE_FRAME_SIZE,
+      this.safeFrameIndex(img, frameIndex) * SPRITE_FRAME_SIZE,
       0,
       SPRITE_FRAME_SIZE,
       SPRITE_FRAME_SIZE,
@@ -2817,7 +2838,7 @@ export class ArcadeRenderer {
       } else {
         ctx.drawImage(
           sheetImg,
-          pose.frameIndex * SPRITE_FRAME_SIZE,
+          this.safeFrameIndex(sheetImg, pose.frameIndex) * SPRITE_FRAME_SIZE,
           0,
           SPRITE_FRAME_SIZE,
           SPRITE_FRAME_SIZE,

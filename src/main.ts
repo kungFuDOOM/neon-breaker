@@ -1,3 +1,4 @@
+const SPRITE_ASSET_VERSION = '20261218-12f';
 import './style.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from './engine/ai';
 import { ArcadeAudio } from './engine/audio';
@@ -431,13 +432,13 @@ class NeonBreakerApp {
     // Clean standalone fallback preload when renderer.preloadAll is not yet present
     const base = import.meta.env.BASE_URL;
     const urls: Array<{ key?: string; url: string }> = [
-      { url: `${base}sprites/stage_neon_rooftop.jpg` },
-      { url: `${base}sprites/stage_shibuya_skyrail.jpg` },
+      { url: `${base}sprites/stage_neon_rooftop.jpg?v=${SPRITE_ASSET_VERSION}` },
+      { url: `${base}sprites/stage_shibuya_skyrail.jpg?v=${SPRITE_ASSET_VERSION}` },
     ];
     for (const id of ROSTER_ORDER) {
-      urls.push({ url: `${base}sprites/${id}/portrait.png` });
-      urls.push({ key: `${id}:idle`, url: `${base}sprites/${id}/idle.png` });
-      urls.push({ key: `${id}:attacks`, url: `${base}sprites/${id}/attacks.png` });
+      urls.push({ url: `${base}sprites/${id}/portrait.png?v=${SPRITE_ASSET_VERSION}` });
+      urls.push({ key: `${id}:idle`, url: `${base}sprites/${id}/idle.png?v=${SPRITE_ASSET_VERSION}` });
+      urls.push({ key: `${id}:attacks`, url: `${base}sprites/${id}/attacks.png?v=${SPRITE_ASSET_VERSION}` });
     }
 
     this.preloadTotal = urls.length;
@@ -464,7 +465,7 @@ class NeonBreakerApp {
     if (existing) return existing;
     if (!this.fallbackLoading.has(key)) {
       this.fallbackLoading.add(key);
-      const url = `${import.meta.env.BASE_URL}sprites/${fighterId}/${sheet}.png`;
+      const url = `${import.meta.env.BASE_URL}sprites/${fighterId}/${sheet}.png?v=${SPRITE_ASSET_VERSION}`;
       void loadImageElement(url).then((img) => {
         if (img) {
           this.fallbackSheets.set(key, img);

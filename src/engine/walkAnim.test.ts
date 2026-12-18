@@ -3,6 +3,7 @@ import {
   DASH_BACKWARD_FRAME_INDEX,
   WALK_CYCLE_FRAMES,
   WALK_FORWARD_PX_PER_FRAME,
+  dashBackwardFrameIndex,
   dashForwardFrameIndex,
   walkFrameIndex,
   walkStepPhase,
@@ -76,5 +77,52 @@ describe('forward and backward dash frame selection', () => {
   it('uses a valid in-bounds frame for backdash', () => {
     expect(DASH_BACKWARD_FRAME_INDEX).toBeGreaterThanOrEqual(0);
     expect(DASH_BACKWARD_FRAME_INDEX).toBeLessThan(WALK_CYCLE_FRAMES);
+  });
+});
+
+describe('frame count fallback for stale cached walk strips', () => {
+  for (const frameCount of [12, 4]) {
+    it(`keeps walk, dash and step indices inside 0..${frameCount - 1} when the sheet has ${frameCount} frames`, () => {
+      for (const d of ['forward', 'backward'] as const) {
+        for (let f = -3; f < 240; f++) {
+          for (const speed of [4.6, 5.0, 6.2, 7.4]) {
+            const i = walkFrameIndex(d, f, speed, frameCount);
+            expect(Number.isInteger(i)).toBe(true);
+            expect(i).toBeGreaterThanOrEqual(0);
+            expect(i).toBeLessThan(frameCount);
+            const phase = walkStepPhase(d, f, speed, frameCount);
+            expect(phase).toBeGreaterThanOrEqual(0);
+            expect(phase).toBeLessThan(1);
+          }
+        }
+      }
+      for (let f = -3; f < 240; f++) {
+        const i = dashForwardFrameIndex(f, frameCount);
+        expect(i).toBeGreaterThanOrEqual(0);
+        expect(i).toBeLessThan(frameCount);
+      }
+      const back = dashBackwardFrameIndex(frameCount);
+      expect(back).toBeGreaterThanOrEqual(0);
+      expect(back).toBeLessThan(frameCount);
+    });
+  }
+
+  it('plays every frame of a 4-frame fallback strip in order forward and reverse backward', () => {
+    const seq = (d: 'forward' | 'backward') => {
+      const out: number[] = [];
+      for (let f = 0; f < 200; f++) {
+        const i = walkFrameIndex(d, f, d === 'forward' ? 6.2 : 5.0, 4);
+        if (out[out.length - 1] !== i) out.push(i);
+      }
+      return out.slice(0, 5);
+    };
+    expect(seq('forward')).toEqual([0, 1, 2, 3, 0]);
+    expect(seq('backward')).toEqual([3, 2, 1, 0, 3]);
+  });
+
+  it('defaults to the 12-frame cycle and keeps the original backdash frame', () => {
+    expect(dashBackwardFrameIndex()).toBe(DASH_BACKWARD_FRAME_INDEX);
+    expect(dashBackwardFrameIndex(12)).toBe(8);
+    expect(walkFrameIndex('backward', 0, 5.0)).toBe(11);
   });
 });
