@@ -2838,8 +2838,8 @@ const KAGE_BASE: BaseFighterDefinition = {
   jumpHorizontalSpeed: 7.6,
   gravity: 0.9,
   pushbox: { width: 52, height: 114 },
-  hurtboxStand: { offsetX: 0, offsetY: -116, width: 64, height: 232 },
-  hurtboxCrouch: { offsetX: 0, offsetY: -68, width: 70, height: 136 },
+  hurtboxStand: { offsetX: 0, offsetY: -88, width: 64, height: 176 },
+  hurtboxCrouch: { offsetX: 0, offsetY: -65, width: 70, height: 130 },
   hurtboxAir: { offsetX: 0, offsetY: -108, width: 62, height: 216 },
   spriteConfig: {
     basePath: `${import.meta.env.BASE_URL}sprites/kage`,
@@ -3624,9 +3624,9 @@ const RAJA_BASE: BaseFighterDefinition = {
   jumpHorizontalSpeed: 6.5,
   gravity: 0.88,
   pushbox: { width: 58, height: 120 },
-  hurtboxStand: { offsetX: 0, offsetY: -122, width: 72, height: 244 },
-  hurtboxCrouch: { offsetX: 0, offsetY: -74, width: 78, height: 148 },
-  hurtboxAir: { offsetX: 0, offsetY: -114, width: 70, height: 228 },
+  hurtboxStand: { offsetX: 0, offsetY: -136, width: 72, height: 272 },
+  hurtboxCrouch: { offsetX: 0, offsetY: -78, width: 78, height: 156 },
+  hurtboxAir: { offsetX: 0, offsetY: -168, width: 70, height: 252 },
   spriteConfig: {
     basePath: `${import.meta.env.BASE_URL}sprites/raja`,
     frameWidth: 128,

@@ -1793,11 +1793,22 @@ describe('NEON BREAKER v3 Combat Feel, Gatling Chains, Launcher Juggles & 8f Inp
 });
 
 describe('Hitbox Alignment: hurtboxes cover full visible sprite', () => {
-  it('standing hurtbox top is at least 200 world units above feet for every fighter', () => {
+  const topOf = (b: { offsetY: number; height: number }) => -(b.offsetY - b.height / 2);
+  const bottomOf = (b: { offsetY: number; height: number }) => -(b.offsetY + b.height / 2);
+
+  it('standing hurtbox top matches each fighter sprite height', () => {
     for (const def of FIGHTER_LIST) {
-      const hb = def.hurtboxStand;
-      const topAboveFeet = -(hb.offsetY - hb.height / 2);
-      expect(topAboveFeet).toBeGreaterThanOrEqual(200);
+      const top = topOf(def.hurtboxStand);
+      if (def.id === 'kage') {
+        // Kage fights from a low ninja stance (~174 world units tall).
+        expect(top).toBeGreaterThanOrEqual(170);
+        expect(top).toBeLessThanOrEqual(190);
+      } else if (def.id === 'raja') {
+        expect(top).toBeGreaterThanOrEqual(265);
+      } else {
+        expect(top).toBeGreaterThanOrEqual(200);
+      }
+      expect(bottomOf(def.hurtboxStand)).toBeLessThanOrEqual(0);
     }
   });
 
@@ -1807,26 +1818,41 @@ describe('Hitbox Alignment: hurtboxes cover full visible sprite', () => {
     }
   });
 
-  it('standing attack hitboxes overlap the new standing hurtbox at typical spacing', () => {
-    const meleeIds: Array<'light' | 'heavy' | 'kick'> = ['light', 'heavy', 'kick'];
+  it("every fighter's standing normals overlap Kage's and Raja's standing hurtboxes", () => {
+    const meleeIds = ['light', 'heavy', 'kick'] as const;
+    const targets = FIGHTER_LIST.filter((d) => d.id === 'kage' || d.id === 'raja');
+    expect(targets.length).toBe(2);
     for (const def of FIGHTER_LIST) {
       for (const moveId of meleeIds) {
         const move = def.moves[moveId];
-        if (!move.hitbox) continue;
+        expect(move.hitWindows.length).toBeGreaterThan(0);
+        for (const win of move.hitWindows) {
+          for (const target of targets) {
+            const attacker = { x: 400, y: GROUND_Y, facing: 1 as const };
+            const defender = { x: 470, y: GROUND_Y, facing: -1 as const };
+            const hitRect = localBoxToRect(attacker as never, win.hitbox);
+            const hurtRect = localBoxToRect(defender as never, target.hurtboxStand);
+            expect(rectsOverlap(hitRect, hurtRect)).toBe(true);
+          }
+        }
+      }
+    }
+  });
 
-        const attacker = { x: 400, y: GROUND_Y, facing: 1 as const };
-        const defender = { x: 480, y: GROUND_Y, facing: -1 as const };
-
-        const hitRect = localBoxToRect(attacker as any, move.hitbox);
-        const hurtRect = localBoxToRect(defender as any, def.hurtboxStand);
-
-        const overlaps =
-          hitRect.x < hurtRect.x + hurtRect.width &&
-          hitRect.x + hitRect.width > hurtRect.x &&
-          hitRect.y < hurtRect.y + hurtRect.height &&
-          hitRect.y + hitRect.height > hurtRect.y;
-
-        expect(overlaps).toBe(true);
+  it("every fighter's sweep and crouching low attacks still reach Kage's low stance", () => {
+    const lowIds = ['sweep', 'crouchLight'] as const;
+    const kage = FIGHTER_LIST.find((d) => d.id === 'kage')!;
+    for (const def of FIGHTER_LIST) {
+      for (const moveId of lowIds) {
+        const move = def.moves[moveId];
+        if (!move) continue;
+        for (const win of move.hitWindows) {
+          const attacker = { x: 400, y: GROUND_Y, facing: 1 as const };
+          const defender = { x: 470, y: GROUND_Y, facing: -1 as const };
+          const hitRect = localBoxToRect(attacker as never, win.hitbox);
+          const hurtRect = localBoxToRect(defender as never, kage.hurtboxStand);
+          expect(rectsOverlap(hitRect, hurtRect)).toBe(true);
+        }
       }
     }
   });
