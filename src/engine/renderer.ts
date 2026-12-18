@@ -3162,8 +3162,8 @@ export class ArcadeRenderer {
     switch (fighterId) {
       case 'kael': {
         // KAEL: fiery orange-gold fist shock-cones & rising flame crescent
-        const outerCol = isEx ? '#ffd700' : '#ff5a26';
-        const midCol = isEx ? '#fff29c' : '#ffbe3b';
+        const outerCol = isEx ? '#fde047' : '#facc15';
+        const midCol = isEx ? '#fff29c' : '#fde047';
         const coreCol = '#fff8dc';
 
         if (isRisingSpecial) {
@@ -3249,7 +3249,7 @@ export class ArcadeRenderer {
           const ex = 40 + ((frameSeed * 17 + i * 23) % 86);
           const ey = (isSweep ? -24 : -86) + Math.sin(frameSeed * 0.7 + i * 1.9) * 38;
           ctx.globalAlpha = fade * 0.9;
-          ctx.fillStyle = i % 2 === 0 ? '#ffe066' : '#ff5a26';
+          ctx.fillStyle = i % 2 === 0 ? '#ffe066' : '#facc15';
           ctx.fillRect(Math.round(ex), Math.round(ey), 4, 4);
         }
         break;
