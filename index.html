@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#070914" />
+    <title>NEON BREAKER // 2D Anime Arcade Fighter</title>
+  </head>
+  <body>
+    <div id="app" class="arcade-shell">
+      <div id="viewport" class="stage-viewport">
+        <!-- Main 960x540 Pixel-Art Canvas -->
+        <canvas
+          id="game-canvas"
+          width="960"
+          height="540"
+          aria-label="Neon Breaker Fighting Arena"
+        ></canvas>
+
+        <!-- Slanted Arcade Fight HUD (mounted and updated by hud.ts) -->
+        <div id="hud-layer" class="hud-layer" aria-live="off"></div>
+
+        <!-- Touch Controls Overlay (Floating Left Stick + Right Arcade Buttons) -->
+        <div id="touch-layer" class="touch-layer hidden" aria-label="Touch Controls">
+          <div id="touch-stick-zone" class="touch-stick-zone">
+            <div id="touch-stick-hint" class="touch-stick-hint">MOVE</div>
+            <div id="touch-stick-base" class="touch-stick-base">
+              <div class="touch-stick-cross"></div>
+              <div id="touch-stick-knob" class="touch-stick-knob"></div>
+            </div>
+          </div>
+          <div id="touch-buttons-zone" class="touch-buttons-zone">
+            <div class="touch-btn-row touch-btn-row-top">
+              <button type="button" class="touch-btn touch-btn-sp1" data-action="special1">
+                <span class="touch-btn-label">SP1</span>
+                <span class="touch-btn-sub">WAVE</span>
+              </button>
+              <button type="button" class="touch-btn touch-btn-sp2" data-action="special2">
+                <span class="touch-btn-label">SP2</span>
+                <span class="touch-btn-sub">ANTI-AIR</span>
+              </button>
+              <button type="button" class="touch-btn touch-btn-super" data-action="super">
+                <span class="touch-btn-label">SUPER</span>
+                <span class="touch-btn-sub">MAX</span>
+              </button>
+            </div>
+            <div class="touch-btn-row touch-btn-row-bottom">
+              <button type="button" class="touch-btn touch-btn-light" data-action="light">
+                <span class="touch-btn-label">L</span>
+                <span class="touch-btn-sub">LIGHT</span>
+              </button>
+              <button type="button" class="touch-btn touch-btn-heavy" data-action="heavy">
+                <span class="touch-btn-label">H</span>
+                <span class="touch-btn-sub">HEAVY</span>
+              </button>
+              <button type="button" class="touch-btn touch-btn-kick" data-action="kick">
+                <span class="touch-btn-label">K</span>
+                <span class="touch-btn-sub">KICK</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Title & Character Select / Pause / Match-End Overlays -->
+        <div id="overlay-layer" class="overlay-layer"></div>
+      </div>
+
+      <!-- Compact Desktop Controls Bar (collapsible, hidden in touch mode) -->
+      <footer id="controls-bar" class="controls-bar"></footer>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
