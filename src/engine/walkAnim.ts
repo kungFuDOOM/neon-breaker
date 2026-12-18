@@ -1,26 +1,28 @@
-// Walk cycle playback for the 4-frame walk strips.
+// Walk and dash cycle playback for the 12-frame walk strips (1536x128, 128px frames).
 //
-// The walk strips are drawn as a retreat step: playing frames 0 -> 1 -> 2 -> 3
-// steps the fighter backward, and 3 -> 2 -> 1 -> 0 steps it forward. So walking
-// forward plays the strip in reverse and walking backward plays it in order.
-// (Before this fix the two were swapped, so fighters moonwalked.)
+// Each 12-frame strip is drawn in forward stride order:
+//   0..5  = right-leg contact -> down -> passing -> high-point -> push-off -> toe-off
+//   6..11 = left-leg mirrored stride
+// Playing 0 -> 11 steps the fighter forward with planted feet pushing backward
+// relative to the body (zero moonwalking). Playing 11 -> 0 retreats backward.
 //
-// The phase advances with ground distance (stateFrame * walk speed), like the
-// Harambe walk fix, so faster fighters step faster and the feet stay planted
-// instead of skating. The reference cadence keeps Raja close to the old timing.
+// Playback advances with ground distance (stateFrame * speed), calibrated to the
+// 2-step sprite stride so foot speed matches ground velocity without skating.
 
 export type WalkDirection = 'forward' | 'backward';
 
-const WALK_CYCLE_FRAMES = 4;
+export const WALK_CYCLE_FRAMES = 12;
+export const WALK_STEP_FRAMES = WALK_CYCLE_FRAMES / 2; // 6 frames per step
+
 const REF_FORWARD_SPEED = 6.2; // Raja
 const REF_BACKWARD_SPEED = 5.0; // Raja
-const REF_FORWARD_HOLD = 7; // sim frames per walk frame at the reference speed
-const REF_BACKWARD_HOLD = 8;
+const REF_FORWARD_HOLD = 2.5; // sim frames per walk frame at reference speed (30 sim frames / 12-frame cycle)
+const REF_BACKWARD_HOLD = 2.8;
 
 export const WALK_FORWARD_PX_PER_FRAME = REF_FORWARD_SPEED * REF_FORWARD_HOLD;
 export const WALK_BACKWARD_PX_PER_FRAME = REF_BACKWARD_SPEED * REF_BACKWARD_HOLD;
 
-/** Strip index (0..3) for a walking fighter. */
+/** Strip index (0..11) for a walking fighter. */
 export function walkFrameIndex(
   direction: WalkDirection,
   stateFrame: number,
@@ -30,10 +32,10 @@ export function walkFrameIndex(
     direction === 'forward' ? WALK_FORWARD_PX_PER_FRAME : WALK_BACKWARD_PX_PER_FRAME;
   const dist = Math.max(0, stateFrame) * Math.max(0.1, Math.abs(speed));
   const step = Math.floor(dist / pxPerFrame) % WALK_CYCLE_FRAMES;
-  return direction === 'forward' ? WALK_CYCLE_FRAMES - 1 - step : step;
+  return direction === 'forward' ? step : WALK_CYCLE_FRAMES - 1 - step;
 }
 
-/** 0..1 position inside the current walk frame step, for the weight bob. */
+/** 0..1 position inside the current 6-frame step. */
 export function walkStepPhase(
   direction: WalkDirection,
   stateFrame: number,
@@ -42,5 +44,14 @@ export function walkStepPhase(
   const pxPerFrame =
     direction === 'forward' ? WALK_FORWARD_PX_PER_FRAME : WALK_BACKWARD_PX_PER_FRAME;
   const dist = Math.max(0, stateFrame) * Math.max(0.1, Math.abs(speed));
-  return (dist / pxPerFrame) % 1;
+  return ((dist / pxPerFrame) % WALK_STEP_FRAMES) / WALK_STEP_FRAMES;
 }
+
+/** Strip index (0..11) for a forward dash: rapid forward-ordered sprint stride. */
+export function dashForwardFrameIndex(stateFrame: number): number {
+  const f = Math.floor(Math.max(0, stateFrame));
+  return (2 + f) % WALK_CYCLE_FRAMES;
+}
+
+/** Tucked passing frame for backdash pose & afterimages. */
+export const DASH_BACKWARD_FRAME_INDEX = 8;

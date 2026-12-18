@@ -1,3 +1,4 @@
+import { DASH_BACKWARD_FRAME_INDEX, dashForwardFrameIndex } from './walkAnim';
 import { ARCADE_FINAL_BOSS_ID, buildArcadeLadder, getFighterDef } from './fighters';
 
 export { ARCADE_FINAL_BOSS_ID, buildArcadeLadder };
@@ -2582,10 +2583,10 @@ function updateFighterPreMove(
     if (fighter.isBurstDash) {
       if (fighter.stateFrame % 2 === 0) {
         const ghostColor = fighter.stateFrame % 4 === 0 ? '#00f5ff' : '#ffd700';
-        emitAfterimage(state, fighter, 'walk', fighter.stateFrame % 4, ghostColor, 0.72);
+        emitAfterimage(state, fighter, 'walk', dashForwardFrameIndex(fighter.stateFrame), ghostColor, 0.72);
       }
     } else if (fighter.stateFrame % 3 === 0) {
-      emitAfterimage(state, fighter, 'walk', fighter.stateFrame % 4, def.accentColor, 0.5);
+      emitAfterimage(state, fighter, 'walk', dashForwardFrameIndex(fighter.stateFrame), def.accentColor, 0.5);
     }
     if (fighter.dashFrames <= 4) {
       fighter.vx *= 0.82;
@@ -2617,7 +2618,7 @@ function updateFighterPreMove(
   if (fighter.state === 'dashBackward') {
     fighter.dashFrames -= 1;
     if (fighter.stateFrame % 3 === 0) {
-      emitAfterimage(state, fighter, 'walk', 2, def.secondaryColor, 0.5);
+      emitAfterimage(state, fighter, 'walk', DASH_BACKWARD_FRAME_INDEX, def.secondaryColor, 0.5);
     }
     if (fighter.dashFrames <= 5) {
       fighter.vx *= 0.8;
