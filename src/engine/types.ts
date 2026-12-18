@@ -31,7 +31,16 @@ export const HITSTOP_BY_STRENGTH: Record<MoveStrength, number> = {
 };
 
 export type FighterId = 'kael' | 'yumi' | 'gaius' | 'nyx' | 'kage' | 'raja' | 'kurogane';
-export type StageId = 'neon_rooftop' | 'shibuya_skyrail';
+export type StageId =
+  | 'neon_rooftop'
+  | 'shibuya_skyrail'
+  | 'ironclad_foundry'
+  | 'astral_observatory'
+  | 'midnight_bamboo_shrine'
+  | 'bangkok_neon_ring'
+  | 'crimson_citadel';
+/** Recorded looping stage BGM tracks in public/audio/music/. */
+export type StageMusicTrack = 'neo-tokyo' | 'shibuya';
 export type GameMode = 'arcade' | 'vsCpu' | 'local2p' | 'training';
 export type FighterArchetype =
   | 'SHOTO'
@@ -412,6 +421,23 @@ export interface FighterDefinition {
   spriteConfig: FighterSpriteConfig;
   moveList: MoveListEntry[];
   moves: Record<MoveId, MoveDefinition>;
+  /** Signature home arena; Arcade mode fights this fighter on their home stage. */
+  homeStageId: StageId;
+}
+
+export interface StageDefinition {
+  id: StageId;
+  name: string;
+  shortName: string;
+  subtitle: string;
+  homeFighterId: FighterId;
+  /** Backdrop path relative to the public/ root (e.g. 'sprites/stage_neon_rooftop.jpg'). */
+  imageFile: string;
+  musicTrack: StageMusicTrack;
+  /** Floor reflection tint applied to fighter reflections and wet-floor sheen. */
+  floorTint: string;
+  /** UI accent used by Stage Select cards. */
+  accentColor: string;
 }
 
 export interface InputState {

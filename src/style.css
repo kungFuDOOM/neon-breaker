@@ -2336,10 +2336,34 @@ body {
   white-space: nowrap;
 }
 
+.cs-stage-group {
+  flex: 1 1 320px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .cs-stage-pills {
   display: flex;
   align-items: center;
   gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 2px 4px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 229, 255, 0.45) rgba(8, 12, 28, 0.5);
+  -webkit-overflow-scrolling: touch;
+}
+
+.cs-stage-pills::-webkit-scrollbar {
+  height: 4px;
+}
+
+.cs-stage-pills::-webkit-scrollbar-thumb {
+  background: rgba(0, 229, 255, 0.45);
+  border-radius: 2px;
 }
 
 .cs-stage-pill {
@@ -2347,13 +2371,15 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 3px 10px 3px 3px;
+  padding: 3px 9px 3px 3px;
   background: rgba(14, 21, 46, 0.92);
   border: 1.5px solid rgba(130, 165, 230, 0.32);
   color: var(--text-dim);
   cursor: pointer;
   transition: border-color 0.14s, box-shadow 0.14s, color 0.14s;
   white-space: nowrap;
+  flex-shrink: 0;
+  scroll-snap-align: start;
 }
 
 .cs-stage-pill:hover {
@@ -2369,19 +2395,36 @@ body {
 }
 
 .cs-stage-thumb {
-  width: 54px;
-  height: 28px;
+  width: 52px;
+  height: 29px;
   object-fit: cover;
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: #060914;
   flex-shrink: 0;
 }
 
+.cs-stage-pill-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.1;
+  gap: 2px;
+}
+
 .cs-stage-pill-name {
   font-family: var(--font-display);
-  font-size: clamp(11.5px, 1.15vw, 13.5px);
+  font-size: clamp(10.5px, 1.05vw, 12.5px);
   font-style: italic;
+  letter-spacing: 0.07em;
+}
+
+.cs-stage-home-badge {
+  font-family: var(--font-ui, monospace);
+  font-size: 9px;
+  font-weight: 700;
   letter-spacing: 0.08em;
+  color: var(--gold);
+  opacity: 0.92;
 }
 
 .cs-pill-strip {

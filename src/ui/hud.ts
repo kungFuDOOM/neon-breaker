@@ -1,6 +1,7 @@
-const SPRITE_ASSET_VERSION = '20261218-8f-drawn';
 import { AiDifficulty } from '../engine/ai';
+import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
+import { STAGE_LIST } from '../engine/stages';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
 import {
   FighterDefinition,
@@ -58,6 +59,7 @@ export interface UiConfigSnapshot {
   arcadePreviewOpponent: FighterId;
   arcadeLadderCount: number;
   stageId: StageId;
+  stageLocked?: boolean;
   arcadeStage: number;
   arcadeTotalStages: number;
   isFinalBossStage: boolean;
@@ -117,28 +119,7 @@ const DIFFICULTY_LABELS: Array<{ id: AiDifficulty; label: string }> = [
   { id: 'hard', label: 'MASTER' },
 ];
 
-const STAGE_OPTIONS: Array<{
-  id: StageId;
-  name: string;
-  shortName: string;
-  sub: string;
-  thumb: string;
-}> = [
-  {
-    id: 'neon_rooftop',
-    name: 'NEO TOKYO ROOFTOP',
-    shortName: 'NEO TOKYO',
-    sub: 'RAIN // SKYLINE',
-    thumb: 'sprites/stage_neon_rooftop.jpg',
-  },
-  {
-    id: 'shibuya_skyrail',
-    name: 'SHIBUYA SKYRAIL',
-    shortName: 'SHIBUYA',
-    sub: 'SUNSET // RAIL',
-    thumb: 'sprites/stage_shibuya_skyrail.jpg',
-  },
-];
+
 
 interface MoveGuideGroup {
   title: string;
@@ -1306,22 +1287,28 @@ export class ArcadeHud {
       `;
     }).join('');
 
-    const stagePillsHtml = STAGE_OPTIONS.map((stage) => {
+    const stagePillsHtml = STAGE_LIST.map((stage) => {
       const active = config.stageId === stage.id;
+      const homeFighterName = getFighterDef(stage.homeFighterId).name;
       return `
         <button
           type="button"
           class="cs-stage-pill ${active ? 'active' : ''}"
           data-stage="${stage.id}"
-          title="${stage.name}"
+          title="${stage.name} (HOME: ${homeFighterName})"
+          aria-pressed="${active ? 'true' : 'false'}"
+          ${config.stageLocked ? 'disabled' : ''}
         >
           <img
             class="cs-stage-thumb"
-            src="${base}${stage.thumb}?v=${SPRITE_ASSET_VERSION}"
+            src="${base}${stage.imageFile}?v=${SPRITE_ASSET_VERSION}"
             alt=""
             draggable="false"
           />
-          <span class="cs-stage-pill-name">${stage.shortName}</span>
+          <span class="cs-stage-pill-meta">
+            <span class="cs-stage-pill-name">${stage.shortName}</span>
+            <span class="cs-stage-home-badge">HOME: ${homeFighterName}</span>
+          </span>
         </button>
       `;
     }).join('');
@@ -1537,6 +1524,9 @@ export class ArcadeHud {
         this.cb.onSelectStage(stage);
       });
     });
+
+    const activeStageBtn = this.overlayLayer.querySelector<HTMLElement>('.cs-stage-pill.active');
+    activeStageBtn?.scrollIntoView({ behavior: 'auto', inline: 'nearest', block: 'nearest' });
 
     this.overlayLayer.querySelectorAll<HTMLElement>('[data-diff]').forEach((btn) => {
       btn.addEventListener('click', () => {

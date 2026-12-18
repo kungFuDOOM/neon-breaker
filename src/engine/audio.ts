@@ -5,6 +5,7 @@ import {
   MoveId,
   MoveStrength,
   ProjectileVisualType,
+  StageMusicTrack,
 } from './types';
 
 const BGM_BASE_BPM = 132;
@@ -52,12 +53,13 @@ const ANNOUNCER_KEYS: readonly AnnouncerKey[] = [
   'you_lose',
 ];
 
-export type MusicTrackId = 'menu' | 'neon_rooftop' | 'shibuya_skyrail';
+/** 'menu' for Title / Character Select, otherwise the current stage's configured BGM track. */
+export type MusicTrackId = 'menu' | StageMusicTrack;
 
 const MUSIC_TRACK_URLS: Record<MusicTrackId, string> = {
   menu: 'audio/music/menu.mp3',
-  neon_rooftop: 'audio/music/neo-tokyo.mp3',
-  shibuya_skyrail: 'audio/music/shibuya.mp3',
+  'neo-tokyo': 'audio/music/neo-tokyo.mp3',
+  shibuya: 'audio/music/shibuya.mp3',
 };
 
 function assetUrl(path: string): string {

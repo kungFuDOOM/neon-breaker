@@ -1,9 +1,9 @@
-const SPRITE_ASSET_VERSION = '20261218-8f-drawn';
 import './style.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from './engine/ai';
+import { SPRITE_ASSET_VERSION } from './engine/assetVersion';
 import { ArcadeAudio } from './engine/audio';
 import { installZoomLock } from './engine/zoomLock';
-import { createGameState, rematch, stepGame } from './engine/combat';
+import { createGameState, getArcadeStageForOpponent, rematch, stepGame } from './engine/combat';
 import {
   ARCADE_FINAL_BOSS_ID,
   buildArcadeLadder,
@@ -12,6 +12,7 @@ import {
 } from './engine/fighters';
 import { GameMode, GamepadMenuAction, InputManager } from './engine/input';
 import { ArcadeRenderer } from './engine/renderer';
+import { cycleStageId, getStageDef, STAGE_LIST } from './engine/stages';
 import {
   createEmptyInput,
   FighterId,
@@ -27,6 +28,10 @@ const MAX_FRAME_DELTA_MS = 50;
 const MAX_STEPS_PER_FRAME = 3;
 const MATCH_END_MODAL_DELAY_FRAMES = 72; // ~1.2s so victory pose & banner shine first
 const PREVIEW_ATTACK_BURST_FRAMES = 24;
+
+// Character Select stage cycling keys (previous / next through all 7 stages)
+const STAGE_PREV_KEYS = new Set(['BracketLeft', 'KeyQ', 'PageUp', 'Comma']);
+const STAGE_NEXT_KEYS = new Set(['BracketRight', 'KeyE', 'PageDown', 'Period']);
 
 interface V3RendererMethods {
   setViewportAspect?: (aspectRatio: number) => void;
@@ -71,6 +76,7 @@ class NeonBreakerApp {
   private p1Fighter: FighterId = 'kael';
   private p2Fighter: FighterId = 'yumi';
   private activeSelectSlot: 0 | 1 = 0;
+  /** Stage chosen on Stage Select (used by Versus / Local 2P / Training; Arcade uses rival home stages). */
   private stageId: StageId = 'neon_rooftop';
   private controlsCollapsed = false;
 
@@ -348,6 +354,12 @@ class NeonBreakerApp {
         e.preventDefault();
         this.startMatch();
       } else if (
+        this.screen === 'select' &&
+        (STAGE_PREV_KEYS.has(e.code) || STAGE_NEXT_KEYS.has(e.code))
+      ) {
+        e.preventDefault();
+        this.cycleStage(STAGE_PREV_KEYS.has(e.code) ? -1 : 1);
+      } else if (
         this.screen === 'playing' &&
         this.state.phase === 'matchEnd' &&
         this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES &&
@@ -431,10 +443,9 @@ class NeonBreakerApp {
 
     // Clean standalone fallback preload when renderer.preloadAll is not yet present
     const base = import.meta.env.BASE_URL;
-    const urls: Array<{ key?: string; url: string }> = [
-      { url: `${base}sprites/stage_neon_rooftop.jpg?v=${SPRITE_ASSET_VERSION}` },
-      { url: `${base}sprites/stage_shibuya_skyrail.jpg?v=${SPRITE_ASSET_VERSION}` },
-    ];
+    const urls: Array<{ key?: string; url: string }> = STAGE_LIST.map((stage) => ({
+      url: `${base}${stage.imageFile}?v=${SPRITE_ASSET_VERSION}`,
+    }));
     for (const id of ROSTER_ORDER) {
       urls.push({ url: `${base}sprites/${id}/portrait.png?v=${SPRITE_ASSET_VERSION}` });
       urls.push({ key: `${id}:idle`, url: `${base}sprites/${id}/idle.png?v=${SPRITE_ASSET_VERSION}` });
@@ -575,13 +586,28 @@ class NeonBreakerApp {
     return ladder[0] ?? 'yumi';
   }
 
+  /**
+   * Arena for the current / upcoming match. Arcade always fights the opponent on
+   * their home stage; every other mode respects the Stage Select choice.
+   */
+  private getMatchStageId(opponentId: FighterId = this.p2Fighter): StageId {
+    return this.mode === 'arcade' ? getArcadeStageForOpponent(opponentId) : this.stageId;
+  }
+
+  /** Stage shown live behind Character Select and highlighted on Stage Select. */
+  private getSelectPreviewStageId(): StageId {
+    return this.mode === 'arcade'
+      ? getArcadeStageForOpponent(this.getArcadePreviewOpponent())
+      : this.stageId;
+  }
+
   private refreshAttractStageState(): void {
     const shownRival =
       this.mode === 'arcade' ? this.getArcadePreviewOpponent() : this.p2Fighter;
     this.state = createGameState(this.p1Fighter, shownRival, {
       skipIntro: true,
       mode: this.mode,
-      stageId: this.stageId,
+      stageId: this.getSelectPreviewStageId(),
     });
     this.renderer.resetTransientVfx();
   }
@@ -665,7 +691,11 @@ class NeonBreakerApp {
       activeSelectSlot: this.activeSelectSlot,
       arcadePreviewOpponent: previewLadder[0] ?? 'yumi',
       arcadeLadderCount: previewLadder.length,
-      stageId: this.stageId,
+      stageId:
+        this.screen === 'playing' || this.screen === 'paused'
+          ? this.state.stageId
+          : this.getSelectPreviewStageId(),
+      stageLocked: this.mode === 'arcade',
       arcadeStage: this.arcadeStage,
       arcadeTotalStages: totalStages,
       isFinalBossStage,
@@ -693,9 +723,8 @@ class NeonBreakerApp {
 
   private syncUi(): void {
     if (!this.input || !this.hud) return;
-    this.audio.setMusicScene(
-      this.screen === 'playing' || this.screen === 'paused' ? this.state.stageId : 'menu',
-    );
+    const inMatch = this.screen === 'playing' || this.screen === 'paused';
+    this.audio.setMusicScene(inMatch ? getStageDef(this.state.stageId).musicTrack : 'menu');
     const snap = this.buildUiSnapshot();
     this.input.setGameplayTouchVisible(
       this.screen === 'playing' && !this.showMoveList && !snap.showMatchEndModal,
@@ -706,9 +735,23 @@ class NeonBreakerApp {
   }
 
   public setStage(stageId: StageId): void {
+    // Arcade stages are locked to each rival's home arena
+    if (this.mode === 'arcade') return;
     this.stageId = stageId;
     this.state.stageId = stageId;
     this.renderer.resetTransientVfx();
+  }
+
+  /** Cycles the Stage Select choice through all 7 stages (keyboard / gamepad). */
+  private cycleStage(delta: number): void {
+    if (this.screen !== 'select' || this.showMoveList) return;
+    this.audio.unlock();
+    if (this.mode === 'arcade') {
+      return;
+    }
+    this.audio.playUiSelect();
+    this.setStage(cycleStageId(this.stageId, delta));
+    this.syncUi();
   }
 
   private startMatch(): void {
@@ -733,7 +776,7 @@ class NeonBreakerApp {
     this.state = createGameState(this.p1Fighter, this.p2Fighter, {
       skipIntro: isTraining,
       mode: this.mode,
-      stageId: this.stageId,
+      stageId: this.getMatchStageId(),
       debugHitboxes: isTraining ? this.debugHitboxes : false,
       trainingConfig: {
         dummyGuard: this.dummyGuardEnabled ? 'always' : 'off',
@@ -766,12 +809,8 @@ class NeonBreakerApp {
     const nextOpponent =
       this.arcadeLadder[Math.min(this.arcadeStage - 1, this.arcadeLadder.length - 1)];
     this.p2Fighter = nextOpponent;
-    // Dramatic rainy Neo-Tokyo midnight rooftop for Final Boss KUROGANE; alternate stages otherwise
-    this.stageId = this.isArcadeFinalBoss()
-      ? 'neon_rooftop'
-      : this.stageId === 'neon_rooftop'
-        ? 'shibuya_skyrail'
-        : 'neon_rooftop';
+    // Every ladder fight takes place on the opponent's home stage (KUROGANE -> CRIMSON CITADEL)
+    const arcadeStageId = getArcadeStageForOpponent(nextOpponent);
 
     this.screen = 'playing';
     this.showMoveList = false;
@@ -781,7 +820,7 @@ class NeonBreakerApp {
     this.state = createGameState(this.p1Fighter, this.p2Fighter, {
       skipIntro: false,
       mode: 'arcade',
-      stageId: this.stageId,
+      stageId: arcadeStageId,
     });
     this.aiState = createAiState(
       this.getEffectiveAiDifficulty(),
@@ -808,7 +847,7 @@ class NeonBreakerApp {
     rematch(this.state, this.p1Fighter, this.p2Fighter, {
       skipIntro: isTraining,
       mode: this.mode,
-      stageId: this.stageId,
+      stageId: this.getMatchStageId(),
       debugHitboxes: isTraining ? this.debugHitboxes : false,
       trainingConfig: {
         dummyGuard: this.dummyGuardEnabled ? 'always' : 'off',
@@ -984,10 +1023,7 @@ class NeonBreakerApp {
         return true;
       }
       if (action === 'lb' || action === 'rb') {
-        const nextStage: StageId =
-          this.stageId === 'neon_rooftop' ? 'shibuya_skyrail' : 'neon_rooftop';
-        this.audio.playUiSelect();
-        this.setStage(nextStage);
+        this.cycleStage(action === 'lb' ? -1 : 1);
         requestAnimationFrame(() => this.applyGamepadFocus());
         return true;
       }

@@ -5,7 +5,9 @@ import {
   getPushbox,
   localBoxToRect,
 } from './combat';
+import { SPRITE_ASSET_VERSION } from './assetVersion';
 import { getFighterDef, ROSTER_ORDER } from './fighters';
+import { resolveStageId as normalizeStageId, STAGE_LIST, STAGE_ORDER } from './stages';
 import { dashBackwardFrameIndex, dashForwardFrameIndex, walkFrameIndex } from './walkAnim';
 import {
   AfterimageGhost,
@@ -32,9 +34,6 @@ import {
 } from './types';
 
 const SPRITE_FRAME_SIZE = 128;
-// Bumped whenever sprite or stage art changes so browsers refetch instead of
-// reusing a stale cached sheet (GitHub Pages caches these for 10 minutes).
-const SPRITE_ASSET_VERSION = '20261218-8f-drawn';
 const SPRITE_SCALE = 3; // Crisp 3x integer scale -> 384x384 draw box
 const SPRITE_DRAW_SIZE = SPRITE_FRAME_SIZE * SPRITE_SCALE; // 384
 const ANCHOR_X = 64 * SPRITE_SCALE; // 192
@@ -168,12 +167,17 @@ export class ArcadeRenderer {
   // Shared asset preloader state
   private preloadPromise: Promise<void> | null = null;
   private assetsLoaded = 0;
-  private readonly assetsTotal = 2 + ROSTER_ORDER.length * 6;
+  private readonly assetsTotal = STAGE_ORDER.length + ROSTER_ORDER.length * 6;
   private progressListeners = new Set<(loaded: number, total: number) => void>();
 
   private stageImages: Record<StageId, HTMLImageElement | null> = {
     neon_rooftop: null,
     shibuya_skyrail: null,
+    ironclad_foundry: null,
+    astral_observatory: null,
+    midnight_bamboo_shrine: null,
+    bangkok_neon_ring: null,
+    crimson_citadel: null,
   };
   private stageSkyGradients: Record<StageId, CanvasGradient>;
   private stageFloorGradients: Record<StageId, CanvasGradient>;
@@ -301,9 +305,39 @@ export class ArcadeRenderer {
     shibuyaSky.addColorStop(0.68, '#e86a33');
     shibuyaSky.addColorStop(1, '#1a192b');
 
+    const foundrySky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    foundrySky.addColorStop(0, '#140907');
+    foundrySky.addColorStop(0.55, '#3b150c');
+    foundrySky.addColorStop(1, '#120806');
+
+    const astralSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    astralSky.addColorStop(0, '#070a24');
+    astralSky.addColorStop(0.55, '#1d164a');
+    astralSky.addColorStop(1, '#090b1d');
+
+    const bambooSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    bambooSky.addColorStop(0, '#041214');
+    bambooSky.addColorStop(0.58, '#0b2426');
+    bambooSky.addColorStop(1, '#050d10');
+
+    const bangkokSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    bangkokSky.addColorStop(0, '#0e081c');
+    bangkokSky.addColorStop(0.55, '#2b1330');
+    bangkokSky.addColorStop(1, '#130b18');
+
+    const citadelSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    citadelSky.addColorStop(0, '#18040a');
+    citadelSky.addColorStop(0.5, '#470a18');
+    citadelSky.addColorStop(1, '#120408');
+
     this.stageSkyGradients = {
       neon_rooftop: rooftopSky,
       shibuya_skyrail: shibuyaSky,
+      ironclad_foundry: foundrySky,
+      astral_observatory: astralSky,
+      midnight_bamboo_shrine: bambooSky,
+      bangkok_neon_ring: bangkokSky,
+      crimson_citadel: citadelSky,
     };
 
     const rooftopFloor = ctx.createLinearGradient(0, GROUND_Y - 12, 0, STAGE_HEIGHT);
@@ -316,9 +350,39 @@ export class ArcadeRenderer {
     shibuyaFloor.addColorStop(0.5, 'rgba(255, 198, 92, 0.68)');
     shibuyaFloor.addColorStop(1, 'rgba(180, 40, 60, 0.36)');
 
+    const foundryFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    foundryFloor.addColorStop(0, 'rgba(255, 122, 34, 0.85)');
+    foundryFloor.addColorStop(0.5, 'rgba(255, 166, 72, 0.45)');
+    foundryFloor.addColorStop(1, 'rgba(90, 24, 8, 0.25)');
+
+    const astralFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    astralFloor.addColorStop(0, 'rgba(103, 232, 249, 0.72)');
+    astralFloor.addColorStop(0.5, 'rgba(167, 139, 250, 0.45)');
+    astralFloor.addColorStop(1, 'rgba(30, 20, 75, 0.25)');
+
+    const bambooFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    bambooFloor.addColorStop(0, 'rgba(52, 232, 158, 0.65)');
+    bambooFloor.addColorStop(0.5, 'rgba(255, 168, 76, 0.32)');
+    bambooFloor.addColorStop(1, 'rgba(8, 28, 26, 0.25)');
+
+    const bangkokFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    bangkokFloor.addColorStop(0, 'rgba(255, 176, 32, 0.75)');
+    bangkokFloor.addColorStop(0.5, 'rgba(255, 77, 109, 0.42)');
+    bangkokFloor.addColorStop(1, 'rgba(38, 12, 28, 0.25)');
+
+    const citadelFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    citadelFloor.addColorStop(0, 'rgba(235, 30, 68, 0.82)');
+    citadelFloor.addColorStop(0.5, 'rgba(168, 18, 42, 0.46)');
+    citadelFloor.addColorStop(1, 'rgba(36, 6, 14, 0.28)');
+
     this.stageFloorGradients = {
       neon_rooftop: rooftopFloor,
       shibuya_skyrail: shibuyaFloor,
+      ironclad_foundry: foundryFloor,
+      astral_observatory: astralFloor,
+      midnight_bamboo_shrine: bambooFloor,
+      bangkok_neon_ring: bangkokFloor,
+      crimson_citadel: citadelFloor,
     };
 
     const vignette = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
@@ -553,35 +617,29 @@ export class ArcadeRenderer {
     if (!this.preloadPromise) {
       const tasks: Promise<void>[] = [];
 
-      // Stage 1: NEO TOKYO ROOFTOP (.jpg primary, .png fallback)
-      tasks.push(
-        loadImage(`${import.meta.env.BASE_URL}sprites/stage_neon_rooftop.jpg?v=${SPRITE_ASSET_VERSION}`)
-          .catch(() => loadImage(`${import.meta.env.BASE_URL}sprites/stage_neon_rooftop.png?v=${SPRITE_ASSET_VERSION}`))
-          .then((img) => {
-            this.stageImages.neon_rooftop = img;
-          })
-          .catch(() => {
-            // Fallback procedural skyline drawn automatically if missing
-          })
-          .finally(() => {
-            this.notifyAssetLoaded();
-          }),
-      );
-
-      // Stage 2: SHIBUYA SKYRAIL (.jpg primary, .png fallback)
-      tasks.push(
-        loadImage(`${import.meta.env.BASE_URL}sprites/stage_shibuya_skyrail.jpg?v=${SPRITE_ASSET_VERSION}`)
-          .catch(() => loadImage(`${import.meta.env.BASE_URL}sprites/stage_shibuya_skyrail.png?v=${SPRITE_ASSET_VERSION}`))
-          .then((img) => {
-            this.stageImages.shibuya_skyrail = img;
-          })
-          .catch(() => {
-            // Fallback procedural sunset skyline drawn automatically if missing
-          })
-          .finally(() => {
-            this.notifyAssetLoaded();
-          }),
-      );
+      // Load all 7 home stage backdrops dynamically from STAGE_LIST
+      for (const stage of STAGE_LIST) {
+        const primaryUrl = `${import.meta.env.BASE_URL}${stage.imageFile}?v=${SPRITE_ASSET_VERSION}`;
+        const fallbackPngUrl =
+          stage.id === 'neon_rooftop'
+            ? `${import.meta.env.BASE_URL}sprites/stage_neon_rooftop.png?v=${SPRITE_ASSET_VERSION}`
+            : null;
+        const req = fallbackPngUrl
+          ? loadImage(primaryUrl).catch(() => loadImage(fallbackPngUrl))
+          : loadImage(primaryUrl);
+        tasks.push(
+          req
+            .then((img) => {
+              this.stageImages[stage.id] = img;
+            })
+            .catch(() => {
+              // Fallback procedural gradient & floor drawn automatically if missing
+            })
+            .finally(() => {
+              this.notifyAssetLoaded();
+            }),
+        );
+      }
 
       const fighterIds: readonly FighterId[] = ROSTER_ORDER;
       const keys: SpriteSheetKey[] = [
@@ -656,7 +714,7 @@ export class ArcadeRenderer {
   }
 
   private resolveStageId(state: GameState): StageId {
-    return state.stageId === 'shibuya_skyrail' ? 'shibuya_skyrail' : 'neon_rooftop';
+    return normalizeStageId(state.stageId);
   }
 
   private clampCameraCenter(zoom: number, cx: number, cy: number): { x: number; y: number } {
@@ -1371,7 +1429,7 @@ export class ArcadeRenderer {
     const spanRight = STAGE_WIDTH + this.viewOffsetX + 24;
     const spanWidth = spanRight - spanLeft;
 
-    if (stageId === 'neon_rooftop') {
+    if (stageId === 'neon_rooftop' || stageId === 'midnight_bamboo_shrine') {
       // Distant lightning cadence
       if (this.lightningAlpha > 0) {
         this.lightningAlpha = Math.max(0, this.lightningAlpha - 0.065);
@@ -1710,11 +1768,16 @@ export class ArcadeRenderer {
     // 1. Stage backdrop + reactive stage polish (edge-to-edge across ultrawide canvasWidth)
     this.drawStage(ctx, stageId, camClamped.x);
 
-    // 2. Stage-specific ground ripples / warm reflections
+    // 2. Stage-specific ground ripples / atmospheric floor reflections
     if (stageId === 'neon_rooftop') {
-      this.drawFloorRipples(ctx);
-    } else {
+      this.drawFloorRipples(ctx, 'rgba(145, 232, 255,', 'rgba(205, 244, 255,');
+    } else if (stageId === 'midnight_bamboo_shrine') {
+      this.drawStageFloorReflection(ctx, stageId, 0.08);
+      this.drawFloorRipples(ctx, 'rgba(92, 242, 184,', 'rgba(182, 255, 224,');
+    } else if (stageId === 'shibuya_skyrail') {
       this.drawWarmGroundReflections(ctx);
+    } else {
+      this.drawStageFloorReflection(ctx, stageId, 0.11);
     }
 
     // 3. Super Flash dark backdrop + diagonal anime speedlines behind active fighter
@@ -1793,11 +1856,21 @@ export class ArcadeRenderer {
     // 10. Hit sparks, parry rings, throw tech X-clash, wall bounce cracks, counter bursts
     this.drawSparks(ctx);
 
-    // 11. Foreground weather / embers
+    // 11. Foreground weather / embers / arcane motes
     if (stageId === 'neon_rooftop') {
-      this.drawRain(ctx);
-    } else {
+      this.drawRain(ctx, 'rgba(175, 228, 255,');
+    } else if (stageId === 'midnight_bamboo_shrine') {
+      this.drawRain(ctx, 'rgba(155, 245, 215,');
+    } else if (stageId === 'shibuya_skyrail') {
       this.drawSunsetEmbers(ctx);
+    } else if (stageId === 'ironclad_foundry') {
+      this.drawThemedParticles(ctx, '#ff8a2a', '#ffd166');
+    } else if (stageId === 'astral_observatory') {
+      this.drawThemedParticles(ctx, '#67e8f9', '#c084fc');
+    } else if (stageId === 'bangkok_neon_ring') {
+      this.drawThemedParticles(ctx, '#ffb020', '#ff4d6d');
+    } else {
+      this.drawThemedParticles(ctx, '#ff2a4b', '#ff7b54');
     }
 
     // 12. Training mode Hitbox / Hurtbox / Pushbox / Throw Range debug overlay (world space)
@@ -1891,9 +1964,11 @@ export class ArcadeRenderer {
     if (stageId === 'neon_rooftop') {
       this.drawRooftopLightning(ctx);
       this.drawRooftopNeonFlicker(ctx);
-    } else {
+    } else if (stageId === 'shibuya_skyrail') {
       this.drawShibuyaBulletTrain(ctx);
       this.drawShibuyaNeonPulse(ctx);
+    } else {
+      this.drawStageBackdropAmbience(ctx, stageId);
     }
 
     // Subtle contrast vignette for fighter silhouette readability (cached gradient, edge-to-edge)
@@ -2085,10 +2160,99 @@ export class ArcadeRenderer {
     ctx.restore();
   }
 
-  private drawFloorRipples(ctx: CanvasRenderingContext2D): void {
+  private drawStageBackdropAmbience(ctx: CanvasRenderingContext2D, stageId: StageId): void {
+    const bounds = this.getWorldBounds();
+    const pulse = 0.5 + 0.5 * Math.sin(this.animTick * 0.045);
+    const reactiveBoost = this.neonFlickerTimer > 0 ? (this.neonFlickerTimer / 26) * 0.16 : 0;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    if (stageId === 'ironclad_foundry') {
+      const glowAlpha = 0.09 + pulse * 0.05 + reactiveBoost;
+      const vatXs = [210, 480, 750];
+      for (const vx of vatXs) {
+        const grad = ctx.createRadialGradient(vx, 340, 12, vx, 340, 160);
+        grad.addColorStop(0, `rgba(255, 130, 32, ${glowAlpha.toFixed(3)})`);
+        grad.addColorStop(0.6, `rgba(255, 72, 16, ${(glowAlpha * 0.4).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(255, 72, 16, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(vx - 160, 180, 320, 260);
+      }
+    } else if (stageId === 'astral_observatory') {
+      const glowAlpha = 0.08 + pulse * 0.05 + reactiveBoost;
+      const skyGrad = ctx.createRadialGradient(STAGE_WIDTH / 2, 145, 24, STAGE_WIDTH / 2, 145, 260);
+      skyGrad.addColorStop(0, `rgba(125, 211, 252, ${glowAlpha.toFixed(3)})`);
+      skyGrad.addColorStop(0.55, `rgba(168, 85, 247, ${(glowAlpha * 0.55).toFixed(3)})`);
+      skyGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(STAGE_WIDTH / 2 - 260, -20, 520, 340);
+    } else if (stageId === 'midnight_bamboo_shrine') {
+      ctx.globalCompositeOperation = 'source-over';
+      const mistDrift = Math.sin(this.animTick * 0.015) * 28;
+      const mistGrad = ctx.createLinearGradient(0, 315, 0, GROUND_Y + 4);
+      mistGrad.addColorStop(0, 'rgba(120, 220, 195, 0)');
+      mistGrad.addColorStop(0.55, 'rgba(130, 235, 205, 0.075)');
+      mistGrad.addColorStop(1, 'rgba(90, 190, 165, 0)');
+      ctx.fillStyle = mistGrad;
+      ctx.fillRect(bounds.left + mistDrift, 315, bounds.width, GROUND_Y - 311);
+
+      ctx.globalCompositeOperation = 'lighter';
+      const lanternAlpha = 0.07 + pulse * 0.04 + reactiveBoost;
+      const lanterns = [110, 285, 675, 850];
+      for (const lx of lanterns) {
+        const g = ctx.createRadialGradient(lx, 285, 6, lx, 285, 76);
+        g.addColorStop(0, `rgba(52, 232, 158, ${lanternAlpha.toFixed(3)})`);
+        g.addColorStop(1, 'rgba(52, 232, 158, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(lx - 76, 209, 152, 152);
+      }
+    } else if (stageId === 'bangkok_neon_ring') {
+      const beamAlpha = 0.07 + pulse * 0.035 + reactiveBoost;
+      const floodXs = [180, 780];
+      for (const fx of floodXs) {
+        const g = ctx.createRadialGradient(fx, 48, 10, fx, 120, 240);
+        g.addColorStop(0, `rgba(255, 210, 100, ${beamAlpha.toFixed(3)})`);
+        g.addColorStop(0.5, `rgba(255, 92, 118, ${(beamAlpha * 0.45).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(255, 92, 118, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(fx - 240, -20, 480, 320);
+      }
+    } else if (stageId === 'crimson_citadel') {
+      const moonAlpha = 0.1 + pulse * 0.06 + reactiveBoost;
+      const moonGrad = ctx.createRadialGradient(STAGE_WIDTH / 2, 108, 28, STAGE_WIDTH / 2, 108, 240);
+      moonGrad.addColorStop(0, `rgba(255, 42, 68, ${moonAlpha.toFixed(3)})`);
+      moonGrad.addColorStop(0.55, `rgba(180, 12, 36, ${(moonAlpha * 0.45).toFixed(3)})`);
+      moonGrad.addColorStop(1, 'rgba(180, 12, 36, 0)');
+      ctx.fillStyle = moonGrad;
+      ctx.fillRect(STAGE_WIDTH / 2 - 240, -20, 480, 310);
+    }
+
+    ctx.restore();
+  }
+
+  private drawStageFloorReflection(
+    ctx: CanvasRenderingContext2D,
+    stageId: StageId,
+    baseAlpha: number,
+  ): void {
+    const bounds = this.getWorldBounds();
+    ctx.save();
+    const shimmer = baseAlpha + Math.sin(this.animTick * 0.05) * 0.025;
+    ctx.globalAlpha = shimmer;
+    ctx.fillStyle = this.stageFloorGradients[stageId];
+    ctx.fillRect(bounds.left, 412, bounds.width, STAGE_HEIGHT - 384);
+    ctx.restore();
+  }
+
+  private drawFloorRipples(
+    ctx: CanvasRenderingContext2D,
+    ringPrefix = 'rgba(145, 232, 255,',
+    splashPrefix = 'rgba(205, 244, 255,',
+  ): void {
     ctx.save();
     for (const r of this.ripples) {
-      ctx.strokeStyle = `rgba(145, 232, 255, ${r.alpha.toFixed(3)})`;
+      ctx.strokeStyle = `${ringPrefix} ${r.alpha.toFixed(3)})`;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.ellipse(
@@ -2105,7 +2269,7 @@ export class ArcadeRenderer {
       // Tiny crisp pixel raindrop splash crown along GROUND_Y
       if (r.splashTimer > 0) {
         const lift = (6 - r.splashTimer) * 1.5;
-        ctx.fillStyle = `rgba(205, 244, 255, ${(r.splashTimer / 6) * 0.55})`;
+        ctx.fillStyle = `${splashPrefix} ${(r.splashTimer / 6) * 0.55})`;
         ctx.fillRect(Math.round(r.x - 3 - lift * 0.4), Math.round(r.y - lift), 2, 2);
         ctx.fillRect(Math.round(r.x + 2 + lift * 0.4), Math.round(r.y - lift), 2, 2);
       }
@@ -2131,15 +2295,39 @@ export class ArcadeRenderer {
     ctx.restore();
   }
 
-  private drawRain(ctx: CanvasRenderingContext2D): void {
+  private drawRain(
+    ctx: CanvasRenderingContext2D,
+    colorPrefix = 'rgba(175, 228, 255,',
+  ): void {
     ctx.save();
     ctx.lineWidth = 1.2;
     for (const r of this.rain) {
-      ctx.strokeStyle = `rgba(175, 228, 255, ${r.alpha.toFixed(3)})`;
+      ctx.strokeStyle = `${colorPrefix} ${r.alpha.toFixed(3)})`;
       ctx.beginPath();
       ctx.moveTo(r.x, r.y);
       ctx.lineTo(r.x - 2.6, r.y + r.length);
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawThemedParticles(
+    ctx: CanvasRenderingContext2D,
+    primaryColor: string,
+    haloColor: string,
+  ): void {
+    ctx.save();
+    for (let i = 0; i < this.embers.length; i++) {
+      const e = this.embers[i];
+      const twinkle = 0.4 + 0.48 * Math.sin(this.animTick * 0.11 + e.phase);
+      ctx.globalAlpha = twinkle;
+      ctx.fillStyle = i % 3 === 0 ? haloColor : primaryColor;
+      ctx.fillRect(Math.round(e.x), Math.round(e.y), e.size, e.size);
+      if (e.size >= 3) {
+        ctx.globalAlpha = twinkle * 0.28;
+        ctx.fillStyle = haloColor;
+        ctx.fillRect(Math.round(e.x) - 1, Math.round(e.y) - 1, e.size + 2, e.size + 2);
+      }
     }
     ctx.restore();
   }

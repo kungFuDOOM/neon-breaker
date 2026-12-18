@@ -1,0 +1,127 @@
+import { getFighterDef } from './fighters';
+import { FighterId, StageDefinition, StageId } from './types';
+
+/** All arenas in roster order: each fighter's home stage, KAEL first through KUROGANE. */
+export const STAGE_ORDER: readonly StageId[] = [
+  'neon_rooftop',
+  'shibuya_skyrail',
+  'ironclad_foundry',
+  'astral_observatory',
+  'midnight_bamboo_shrine',
+  'bangkok_neon_ring',
+  'crimson_citadel',
+] as const;
+
+export const DEFAULT_STAGE_ID: StageId = 'neon_rooftop';
+
+export const STAGES: Record<StageId, StageDefinition> = {
+  neon_rooftop: {
+    id: 'neon_rooftop',
+    name: 'NEO TOKYO ROOFTOP',
+    shortName: 'NEO TOKYO',
+    subtitle: 'RAIN // SKYLINE',
+    homeFighterId: 'kael',
+    imageFile: 'sprites/stage_neon_rooftop.jpg',
+    musicTrack: 'neo-tokyo',
+    floorTint: '#00e5ff',
+    accentColor: '#00e5ff',
+  },
+  shibuya_skyrail: {
+    id: 'shibuya_skyrail',
+    name: 'SHIBUYA SKYRAIL',
+    shortName: 'SHIBUYA',
+    subtitle: 'SUNSET // RAIL',
+    homeFighterId: 'yumi',
+    imageFile: 'sprites/stage_shibuya_skyrail.jpg',
+    musicTrack: 'shibuya',
+    floorTint: '#ffb35c',
+    accentColor: '#ff8a3d',
+  },
+  ironclad_foundry: {
+    id: 'ironclad_foundry',
+    name: 'IRONCLAD FOUNDRY',
+    shortName: 'FOUNDRY',
+    subtitle: 'MOLTEN // FORGE',
+    homeFighterId: 'gaius',
+    imageFile: 'sprites/stage_ironclad_foundry.jpg',
+    musicTrack: 'neo-tokyo',
+    floorTint: '#ff7a2a',
+    accentColor: '#ff6a1a',
+  },
+  astral_observatory: {
+    id: 'astral_observatory',
+    name: 'ASTRAL OBSERVATORY',
+    shortName: 'OBSERVATORY',
+    subtitle: 'ARCANE // ORBIT',
+    homeFighterId: 'nyx',
+    imageFile: 'sprites/stage_astral_observatory.jpg',
+    musicTrack: 'shibuya',
+    floorTint: '#8f7bff',
+    accentColor: '#a78bfa',
+  },
+  midnight_bamboo_shrine: {
+    id: 'midnight_bamboo_shrine',
+    name: 'MIDNIGHT BAMBOO SHRINE',
+    shortName: 'BAMBOO SHRINE',
+    subtitle: 'MIST // TORII',
+    homeFighterId: 'kage',
+    imageFile: 'sprites/stage_midnight_bamboo_shrine.jpg',
+    musicTrack: 'neo-tokyo',
+    floorTint: '#3ddc97',
+    accentColor: '#34e89e',
+  },
+  bangkok_neon_ring: {
+    id: 'bangkok_neon_ring',
+    name: 'BANGKOK NEON RING',
+    shortName: 'BANGKOK RING',
+    subtitle: 'ROOFTOP // ARENA',
+    homeFighterId: 'raja',
+    imageFile: 'sprites/stage_bangkok_neon_ring.jpg',
+    musicTrack: 'shibuya',
+    floorTint: '#ff9a3c',
+    accentColor: '#ffb020',
+  },
+  crimson_citadel: {
+    id: 'crimson_citadel',
+    name: 'CRIMSON CITADEL',
+    shortName: 'CITADEL',
+    subtitle: 'BLOOD MOON // FORTRESS',
+    homeFighterId: 'kurogane',
+    imageFile: 'sprites/stage_crimson_citadel.jpg',
+    musicTrack: 'neo-tokyo',
+    floorTint: '#d1123a',
+    accentColor: '#ff1e42',
+  },
+};
+
+export const STAGE_LIST: readonly StageDefinition[] = STAGE_ORDER.map((id) => STAGES[id]);
+
+export function isStageId(value: unknown): value is StageId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(STAGES, value);
+}
+
+export function getStageDef(id: StageId): StageDefinition {
+  return STAGES[id] ?? STAGES[DEFAULT_STAGE_ID];
+}
+
+/** Coerces any value into a valid StageId (unknown values fall back to the default stage). */
+export function resolveStageId(value: unknown): StageId {
+  return isStageId(value) ? value : DEFAULT_STAGE_ID;
+}
+
+export function getHomeStageForFighter(fighterId: FighterId): StageId {
+  return getFighterDef(fighterId).homeStageId;
+}
+
+/** Arcade mode always fights each ladder opponent on that opponent's home stage. */
+export function getArcadeStageForOpponent(opponentId: FighterId): StageId {
+  return getHomeStageForFighter(opponentId);
+}
+
+/** Steps through STAGE_ORDER (wrapping) for keyboard / gamepad stage cycling. */
+export function cycleStageId(current: StageId, delta: number): StageId {
+  const count = STAGE_ORDER.length;
+  const idx = Math.max(0, STAGE_ORDER.indexOf(current));
+  const step = Math.trunc(delta) % count;
+  return STAGE_ORDER[(idx + step + count) % count];
+}

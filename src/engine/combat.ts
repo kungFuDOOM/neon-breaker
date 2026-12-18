@@ -1,5 +1,8 @@
 import { DASH_BACKWARD_FRAME_INDEX, dashForwardFrameIndex } from './walkAnim';
 import { ARCADE_FINAL_BOSS_ID, buildArcadeLadder, getFighterDef } from './fighters';
+import { DEFAULT_STAGE_ID, getArcadeStageForOpponent } from './stages';
+
+export { getArcadeStageForOpponent } from './stages';
 
 export { ARCADE_FINAL_BOSS_ID, buildArcadeLadder };
 import {
@@ -278,6 +281,7 @@ export interface CreateGameOptions {
   skipIntro?: boolean;
   roundsToWin?: number;
   mode?: GameMode;
+  /** Arena to fight on. Arcade mode defaults to the opponent's home stage when omitted. */
   stageId?: StageId;
   trainingConfig?: Partial<TrainingConfig>;
   debugHitboxes?: boolean;
@@ -469,11 +473,14 @@ export function createGameState(
     ...(options.trainingConfig ?? {}),
   };
   const startingMeter = mode === 'training' ? MAX_SUPER_METER : 0;
+  const stageId: StageId =
+    options.stageId ??
+    (mode === 'arcade' ? getArcadeStageForOpponent(p2Fighter) : DEFAULT_STAGE_ID);
 
   return {
     frame: 0,
     mode,
-    stageId: options.stageId ?? 'neon_rooftop',
+    stageId,
     trainingConfig,
     debugHitboxes: options.debugHitboxes ?? trainingConfig.showHitboxes,
     phase: skipIntro ? 'fighting' : 'roundIntro',
