@@ -5296,9 +5296,9 @@ export class ArcadeRenderer {
         const isThrowActive = f.state === 'throwAttempt';
         const throwRect: Rect = {
           x: f.facing === 1 ? f.x : f.x - throwRange,
-          y: f.y - 108,
+          y: f.y - 200,
           width: throwRange,
-          height: 84,
+          height: 160,
         };
         this.drawDebugRect(
           ctx,

@@ -213,19 +213,22 @@ body {
 .hud-portrait-tag {
   position: absolute;
   bottom: 1px;
-  left: 3px;
+  left: 1px;
+  right: 1px;
+  text-align: left;
   font-family: var(--font-display);
-  font-size: clamp(9px, 0.95vw, 11px);
-  letter-spacing: 0.08em;
+  font-size: clamp(8px, 0.9vw, 11px);
+  letter-spacing: 0.04em;
   color: #fff;
   background: rgba(5, 8, 20, 0.88);
-  padding: 0 4px;
+  padding: 0 2px;
   border-radius: 2px;
+  white-space: nowrap;
+  overflow: visible;
 }
 
 .hud-fighter.p2 .hud-portrait-tag {
-  left: auto;
-  right: 3px;
+  text-align: right;
 }
 
 .hud-portrait-tag.boss-tag {
@@ -3918,7 +3921,8 @@ body {
 
   .hud-portrait-tag {
     font-size: 7px;
-    padding: 0 2px;
+    padding: 0 1px;
+    letter-spacing: 0;
   }
 
   .hud-bars-col {

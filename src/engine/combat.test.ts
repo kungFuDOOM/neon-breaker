@@ -5,6 +5,7 @@ import {
   GATLING_CANCEL_MAP,
   getHurtbox,
   getPushbox,
+  localBoxToRect,
   rectsOverlap,
   rematch,
   resetRound,
@@ -1788,5 +1789,45 @@ describe('NEON BREAKER v3 Combat Feel, Gatling Chains, Launcher Juggles & 8f Inp
     runFrames(expireState, 16);
     expect(expireState.fighters[0].currentMove).toBeNull();
     expect(expireState.fighters[0].state).toBe('idle');
+  });
+});
+
+describe('Hitbox Alignment: hurtboxes cover full visible sprite', () => {
+  it('standing hurtbox top is at least 200 world units above feet for every fighter', () => {
+    for (const def of FIGHTER_LIST) {
+      const hb = def.hurtboxStand;
+      const topAboveFeet = -(hb.offsetY - hb.height / 2);
+      expect(topAboveFeet).toBeGreaterThanOrEqual(200);
+    }
+  });
+
+  it('crouch hurtbox is shorter than standing hurtbox for every fighter', () => {
+    for (const def of FIGHTER_LIST) {
+      expect(def.hurtboxCrouch.height).toBeLessThan(def.hurtboxStand.height);
+    }
+  });
+
+  it('standing attack hitboxes overlap the new standing hurtbox at typical spacing', () => {
+    const meleeIds: Array<'light' | 'heavy' | 'kick'> = ['light', 'heavy', 'kick'];
+    for (const def of FIGHTER_LIST) {
+      for (const moveId of meleeIds) {
+        const move = def.moves[moveId];
+        if (!move.hitbox) continue;
+
+        const attacker = { x: 400, y: GROUND_Y, facing: 1 as const };
+        const defender = { x: 480, y: GROUND_Y, facing: -1 as const };
+
+        const hitRect = localBoxToRect(attacker as any, move.hitbox);
+        const hurtRect = localBoxToRect(defender as any, def.hurtboxStand);
+
+        const overlaps =
+          hitRect.x < hurtRect.x + hurtRect.width &&
+          hitRect.x + hitRect.width > hurtRect.x &&
+          hitRect.y < hurtRect.y + hurtRect.height &&
+          hitRect.y + hitRect.height > hurtRect.y;
+
+        expect(overlaps).toBe(true);
+      }
+    }
   });
 });
