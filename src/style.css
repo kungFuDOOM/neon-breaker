@@ -1,3 +1,11 @@
+/* zoom-lock: no double-tap / pinch zoom on any element (touch-action is not inherited) */
+*,
+*::before,
+*::after {
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
 /* ==========================================================================
    NEON BREAKER V3 - High-Impact Anime Arcade Fighter Stylesheet
    Edge-to-Edge Landscape, Slick Arcade Splash, Redesigned Character Select
@@ -4692,4 +4700,15 @@ body {
     font-size: 19px;
     padding: 7px 14px;
   }
+}
+
+
+/* zoom-lock: only explicitly scrollable move list areas may pan vertically */
+.movelist-scroll,
+.movelist-scroll *,
+.system-list,
+.system-list *,
+.movelist-body,
+.movelist-body * {
+  touch-action: pan-y;
 }

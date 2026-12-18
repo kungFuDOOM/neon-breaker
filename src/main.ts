@@ -1,6 +1,7 @@
 import './style.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from './engine/ai';
 import { ArcadeAudio } from './engine/audio';
+import { installZoomLock } from './engine/zoomLock';
 import { createGameState, rematch, stepGame } from './engine/combat';
 import {
   ARCADE_FINAL_BOSS_ID,
@@ -314,6 +315,13 @@ class NeonBreakerApp {
     // Global unlock & convenient keyboard shortcuts on Title / Select / Match-End
     window.addEventListener(
       'pointerdown',
+      () => {
+        this.audio.unlock();
+      },
+      { passive: true },
+    );
+    window.addEventListener(
+      'touchend',
       () => {
         this.audio.unlock();
       },
@@ -683,6 +691,9 @@ class NeonBreakerApp {
 
   private syncUi(): void {
     if (!this.input || !this.hud) return;
+    this.audio.setMusicScene(
+      this.screen === 'playing' || this.screen === 'paused' ? this.state.stageId : 'menu',
+    );
     const snap = this.buildUiSnapshot();
     this.input.setGameplayTouchVisible(
       this.screen === 'playing' && !this.showMoveList && !snap.showMatchEndModal,
@@ -736,7 +747,7 @@ class NeonBreakerApp {
     this.renderer.resetTransientVfx();
     this.hud.resetDrainBars();
     if (!isTraining) {
-      this.audio.playAnnouncerRound();
+      this.audio.playAnnouncerRound(this.state);
     }
     this.syncUi();
     this.scheduleViewportAspectSync();
@@ -776,7 +787,7 @@ class NeonBreakerApp {
     );
     this.renderer.resetTransientVfx();
     this.hud.resetDrainBars();
-    this.audio.playAnnouncerRound();
+    this.audio.playAnnouncerRound(this.state);
     this.syncUi();
   }
 
@@ -811,7 +822,7 @@ class NeonBreakerApp {
     this.renderer.resetTransientVfx();
     this.hud.resetDrainBars();
     if (!isTraining) {
-      this.audio.playAnnouncerRound();
+      this.audio.playAnnouncerRound(this.state);
     }
     this.syncUi();
   }
@@ -820,7 +831,7 @@ class NeonBreakerApp {
     this.audio.unlock();
     this.audio.playUiSelect();
     this.audio.resetClutch();
-    this.audio.stopBgm();
+    this.audio.setMusicScene('menu');
 
     this.screen = 'select';
     this.showMoveList = false;
@@ -960,5 +971,6 @@ class NeonBreakerApp {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+  installZoomLock();
   new NeonBreakerApp();
 });

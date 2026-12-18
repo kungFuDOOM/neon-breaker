@@ -7,6 +7,57 @@ const BGM_CLUTCH_GAIN = 0.175;
 const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD_SEC = 0.12;
 
+// Recorded music sits modestly under the fight SFX.
+const MUSIC_TRACK_GAIN = 0.3;
+const MUSIC_DUCK_FACTOR = 0.45;
+const ANNOUNCER_VOICE_GAIN = 0.95;
+
+export type AnnouncerKey =
+  | 'round1'
+  | 'round2'
+  | 'final_round'
+  | 'fight'
+  | 'ko'
+  | 'double_ko'
+  | 'perfect'
+  | 'counter'
+  | 'super'
+  | 'time_over'
+  | 'p1_wins'
+  | 'p2_wins'
+  | 'you_win'
+  | 'you_lose';
+
+const ANNOUNCER_KEYS: readonly AnnouncerKey[] = [
+  'round1',
+  'round2',
+  'final_round',
+  'fight',
+  'ko',
+  'double_ko',
+  'perfect',
+  'counter',
+  'super',
+  'time_over',
+  'p1_wins',
+  'p2_wins',
+  'you_win',
+  'you_lose',
+];
+
+export type MusicTrackId = 'menu' | 'neon_rooftop' | 'shibuya_skyrail';
+
+const MUSIC_TRACK_URLS: Record<MusicTrackId, string> = {
+  menu: 'audio/music/menu.mp3',
+  neon_rooftop: 'audio/music/neo-tokyo.mp3',
+  shibuya_skyrail: 'audio/music/shibuya.mp3',
+};
+
+function assetUrl(path: string): string {
+  const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './';
+  return `${base.endsWith('/') ? base : `${base}/`}${path}`;
+}
+
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
@@ -52,6 +103,12 @@ const HAT_PATTERN: readonly number[] = [1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0
 export interface AudioFrameSnapshot {
   phase: GameState['phase'];
   banner: GameState['banner'];
+  roundNumber: number;
+  roundWins: [number, number];
+  roundsToWin: number;
+  roundTimerFrames: number;
+  matchWinner: GameState['matchWinner'];
+  mode: GameState['mode'];
   fighterStates: [FighterActionState, FighterActionState];
   moves: [MoveId | null, MoveId | null];
   moveFrames: [number, number];
@@ -78,6 +135,23 @@ export class ArcadeAudio {
   private clutchIntensity = 0;
 
   private unlocked = false;
+
+  // Recorded announcer voice clips (decoded Web Audio buffers)
+  private announcerGain: GainNode | null = null;
+  private announcerBuffers = new Map<AnnouncerKey, AudioBuffer>();
+  private announcerLoading = false;
+  private announcerSource: AudioBufferSourceNode | null = null;
+  private announcerToken = 0;
+
+  // Recorded looping music tracks (null = tried and missing, undefined = not tried)
+  private musicGain: GainNode | null = null;
+  private musicBuffers = new Map<MusicTrackId, AudioBuffer | null>();
+  private musicLoads = new Map<MusicTrackId, Promise<void>>();
+  private musicSource: AudioBufferSourceNode | null = null;
+  private musicPlayingTrack: MusicTrackId | null = null;
+  private musicScene: MusicTrackId = 'menu';
+  private ducked = false;
+  private suspendedByLifecycle = false;
 
   public isSfxEnabled(): boolean {
     return this.sfxEnabled;
@@ -109,16 +183,43 @@ export class ArcadeAudio {
       this.bgmGain.connect(this.ctx.destination);
 
       this.noiseBuffer = this.createNoiseBuffer(this.ctx);
+
+      this.announcerGain = this.ctx.createGain();
+      this.announcerGain.gain.value = this.sfxEnabled ? ANNOUNCER_VOICE_GAIN : 0;
+      this.announcerGain.connect(this.ctx.destination);
+
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = 0;
+      this.musicGain.connect(this.ctx.destination);
+
+      this.bindLifecycleHandlers();
+      void this.preloadAnnouncer();
     }
 
-    if (this.ctx.state === 'suspended') {
+    // iOS Safari: playing a tiny silent buffer inside the gesture fully unlocks Web Audio.
+    try {
+      const silent = this.ctx.createBuffer(1, 1, 22050);
+      const silentSrc = this.ctx.createBufferSource();
+      silentSrc.buffer = silent;
+      silentSrc.connect(this.ctx.destination);
+      silentSrc.start(0);
+    } catch {
+      /* ignore */
+    }
+
+    if (this.ctx.state !== 'running' && !this.suspendedByLifecycleHidden()) {
       void this.ctx.resume();
     }
     this.unlocked = true;
 
-    if (this.bgmPlaying && this.bgmEnabled && this.bgmTimerId === null) {
-      this.startScheduler();
-    }
+    this.refreshMusicPlayback();
+  }
+
+  private suspendedByLifecycleHidden(): boolean {
+    return (
+      this.suspendedByLifecycle ||
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    );
   }
 
   public setSfxEnabled(enabled: boolean): void {
@@ -126,6 +227,14 @@ export class ArcadeAudio {
     if (this.sfxGain && this.ctx) {
       this.sfxGain.gain.setTargetAtTime(enabled ? 0.55 : 0, this.ctx.currentTime, 0.015);
     }
+    if (this.announcerGain && this.ctx) {
+      this.announcerGain.gain.setTargetAtTime(
+        enabled ? ANNOUNCER_VOICE_GAIN : 0,
+        this.ctx.currentTime,
+        0.015,
+      );
+    }
+    if (!enabled) this.stopAnnouncerVoice();
   }
 
   public toggleSfx(): boolean {
@@ -141,11 +250,7 @@ export class ArcadeAudio {
         : 0;
       this.bgmGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.02);
     }
-    if (enabled && this.bgmPlaying && this.unlocked) {
-      this.startScheduler();
-    } else if (!enabled) {
-      this.stopScheduler();
-    }
+    this.refreshMusicPlayback();
   }
 
   public toggleBgm(): boolean {
@@ -155,9 +260,7 @@ export class ArcadeAudio {
 
   public startBgm(): void {
     this.bgmPlaying = true;
-    if (this.bgmEnabled && this.unlocked) {
-      this.startScheduler();
-    }
+    this.refreshMusicPlayback();
   }
 
   public stopBgm(): void {
@@ -165,13 +268,25 @@ export class ArcadeAudio {
     this.clutchTarget = 0;
     this.clutchIntensity = 0;
     this.stopScheduler();
+    this.stopMusicTrack();
+  }
+
+  /**
+   * Chooses which looping music should play: the menu track on Title / Character Select,
+   * or the current stage track during a match. Safe to call every UI sync.
+   */
+  public setMusicScene(scene: MusicTrackId): void {
+    this.musicScene = scene;
+    this.bgmPlaying = true;
+    this.refreshMusicPlayback();
   }
 
   public resetClutch(): void {
     this.clutchTarget = 0;
     this.clutchIntensity = 0;
+    this.clutchIntensity = 0;
     if (this.bgmGain && this.ctx && this.bgmEnabled) {
-      this.bgmGain.gain.setTargetAtTime(BGM_NORMAL_GAIN, this.ctx.currentTime, 0.05);
+      this.applySynthBgmGain(0.05);
     }
   }
 
@@ -190,9 +305,7 @@ export class ArcadeAudio {
     this.clutchTarget = activeFight && (isFinalRound || lowHealth) ? 1 : 0;
 
     if (this.bgmGain && this.ctx && this.bgmEnabled) {
-      const targetGain =
-        BGM_NORMAL_GAIN + (BGM_CLUTCH_GAIN - BGM_NORMAL_GAIN) * this.clutchIntensity;
-      this.bgmGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.08);
+      this.applySynthBgmGain(0.08);
     }
   }
 
@@ -417,7 +530,7 @@ export class ArcadeAudio {
 
   private readyForSfx(): boolean {
     if (!this.sfxEnabled || !this.ctx || !this.sfxGain) return false;
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' && !this.suspendedByLifecycleHidden()) {
       void this.ctx.resume();
     }
     return this.ctx.state === 'running';
@@ -950,7 +1063,28 @@ export class ArcadeAudio {
     noise.stop(now + 0.5);
   }
 
-  public playAnnouncerRound(): void {
+  /** Round call at match start (main.ts). Uses the live round number when given. */
+  public playAnnouncerRound(state?: GameState): void {
+    const key = state ? this.roundAnnouncerKey(state) : 'round1';
+    if (this.playAnnouncerVoice(key, () => this.playAnnouncerRoundSynth())) return;
+    this.playAnnouncerRoundSynth();
+  }
+
+  private announceRound(state: GameState): void {
+    const key = this.roundAnnouncerKey(state);
+    if (this.playAnnouncerVoice(key, () => this.playAnnouncerRoundSynth())) return;
+    this.playAnnouncerRoundSynth();
+  }
+
+  private roundAnnouncerKey(state: GameState): AnnouncerKey {
+    const need = Math.max(1, state.roundsToWin) - 1;
+    if (state.roundWins[0] >= need && state.roundWins[1] >= need && need > 0) {
+      return 'final_round';
+    }
+    return state.roundNumber <= 1 ? 'round1' : 'round2';
+  }
+
+  private playAnnouncerRoundSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const notes = [440, 587.33]; // A4 -> D5
@@ -971,6 +1105,11 @@ export class ArcadeAudio {
   }
 
   public playAnnouncerFight(): void {
+    if (this.playAnnouncerVoice('fight', () => this.playAnnouncerFightSynth())) return;
+    this.playAnnouncerFightSynth();
+  }
+
+  private playAnnouncerFightSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const chord = [587.33, 739.99, 880]; // D major stab!
@@ -1249,6 +1388,12 @@ export class ArcadeAudio {
       projectileCount: state.projectiles.length,
       superFlashFrames: state.superFlashFrames,
       lastCalloutId,
+      roundNumber: state.roundNumber,
+      roundWins: [state.roundWins[0], state.roundWins[1]],
+      roundsToWin: state.roundsToWin,
+      roundTimerFrames: state.roundTimerFrames,
+      matchWinner: state.matchWinner,
+      mode: state.mode,
     };
   }
 
@@ -1257,11 +1402,27 @@ export class ArcadeAudio {
     this.updateBgmIntensity(state);
 
     // Banner / phase announcer cues
+    // Time Over overwrites its banner within the same tick, so detect the timer running out.
+    const timedOut =
+      prev.phase === 'fighting' &&
+      prev.roundTimerFrames > 0 &&
+      state.roundTimerFrames <= 0 &&
+      state.mode !== 'training';
+    if (timedOut) {
+      this.playAnnouncerVoice('time_over', null);
+    }
+
     if (state.banner !== prev.banner) {
       if (state.banner === 'round') {
-        this.playAnnouncerRound();
+        this.announceRound(state);
       } else if (state.banner === 'fight') {
         this.playAnnouncerFight();
+      } else if (state.banner === 'doubleKo') {
+        this.playAnnouncerVoice('double_ko', null);
+      } else if (state.banner === 'perfect' && !timedOut) {
+        this.playAnnouncerVoice('perfect', null);
+      } else if (state.banner === 'ko') {
+        this.playAnnouncerVoice('ko', null);
       } else if (state.banner === 'win') {
         this.playVictoryFanfare();
       }
@@ -1269,6 +1430,20 @@ export class ArcadeAudio {
 
     if (prev.phase !== 'koSlowMo' && state.phase === 'koSlowMo') {
       this.playKoBoom();
+    }
+
+    if (prev.phase !== 'matchEnd' && state.phase === 'matchEnd') {
+      const winner = state.matchWinner;
+      if (winner === 0 || winner === 1) {
+        let key: AnnouncerKey;
+        if (state.mode === 'local2p') {
+          key = winner === 0 ? 'p1_wins' : 'p2_wins';
+        } else {
+          key = winner === 0 ? 'you_win' : 'you_lose';
+        }
+        // Let the K.O. / Time Over call finish before the winner call.
+        this.playAnnouncerVoice(key, null, true);
+      }
     }
 
     // Dash / Backdash & Move startup SFX
@@ -1385,6 +1560,7 @@ export class ArcadeAudio {
 
     if (playedSuper) {
       this.playSuperFlash();
+      this.playAnnouncerVoice('super', null);
     }
     if (playedParry) {
       this.playParry();
@@ -1412,6 +1588,7 @@ export class ArcadeAudio {
     }
     if (playedCounter) {
       this.playCounterHit();
+      this.playAnnouncerVoice('counter', null);
     } else if (playedHit) {
       if (playedHit === 'light') {
         this.playLightHit();
@@ -1425,5 +1602,238 @@ export class ArcadeAudio {
     if (playedClash) {
       this.playProjectileClash();
     }
+  }
+
+  // =========================================================================
+  // RECORDED ANNOUNCER VOICE + LOOPING MUSIC TRACKS
+  // =========================================================================
+
+  private async decodeUrl(url: string): Promise<AudioBuffer | null> {
+    if (!this.ctx) return null;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const type = res.headers.get('content-type') ?? '';
+      // Dev servers / SPA hosts can answer a missing file with index.html (status 200).
+      if (type.includes('text/html')) return null;
+      const data = await res.arrayBuffer();
+      if (data.byteLength < 128) return null;
+      return await this.ctx.decodeAudioData(data);
+    } catch {
+      return null;
+    }
+  }
+
+  private async preloadAnnouncer(): Promise<void> {
+    if (this.announcerLoading) return;
+    this.announcerLoading = true;
+    await Promise.all(
+      ANNOUNCER_KEYS.map(async (key) => {
+        const buf = await this.decodeUrl(assetUrl(`audio/announcer/${key}.mp3`));
+        if (buf) this.announcerBuffers.set(key, buf);
+      }),
+    );
+  }
+
+  private stopAnnouncerVoice(): void {
+    this.announcerToken += 1;
+    if (this.announcerSource) {
+      try {
+        this.announcerSource.stop();
+      } catch {
+        /* ignore */
+      }
+      this.announcerSource = null;
+    }
+    this.setDucked(false);
+  }
+
+  private announcerBusyUntil = 0;
+
+  /**
+   * Plays a recorded announcer line. Returns true if the clip played (or was queued).
+   * If the clip is not decoded yet, runs the optional synth fallback instead.
+   */
+  private playAnnouncerVoice(
+    key: AnnouncerKey,
+    fallback: (() => void) | null,
+    afterCurrent = false,
+  ): boolean {
+    if (!this.sfxEnabled || !this.ctx || !this.announcerGain) return false;
+    const buf = this.announcerBuffers.get(key);
+    if (!buf) {
+      if (fallback) fallback();
+      return fallback !== null;
+    }
+    if (this.ctx.state !== 'running') {
+      if (!this.suspendedByLifecycleHidden()) void this.ctx.resume();
+    }
+
+    const now = this.ctx.currentTime;
+    let startAt = now;
+    if (afterCurrent && this.announcerBusyUntil > now + 0.05) {
+      startAt = this.announcerBusyUntil + 0.12;
+    } else if (this.announcerSource) {
+      try {
+        this.announcerSource.stop();
+      } catch {
+        /* ignore */
+      }
+      this.announcerSource = null;
+    }
+
+    const token = ++this.announcerToken;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.announcerGain);
+    src.start(startAt);
+    this.announcerBusyUntil = startAt + buf.duration;
+
+    const beginPlayback = () => {
+      if (token !== this.announcerToken) return;
+      this.announcerSource = src;
+      this.setDucked(true);
+    };
+    if (startAt <= now + 0.01) {
+      beginPlayback();
+    } else {
+      const delayMs = Math.max(0, (startAt - now) * 1000);
+      window.setTimeout(beginPlayback, delayMs);
+    }
+
+    src.onended = () => {
+      if (this.announcerSource === src) {
+        this.announcerSource = null;
+        this.setDucked(false);
+      }
+    };
+    return true;
+  }
+
+  private setDucked(ducked: boolean): void {
+    if (this.ducked === ducked) return;
+    this.ducked = ducked;
+    this.applyMusicGain(0.12);
+    this.applySynthBgmGain(0.12);
+  }
+
+  private musicTrackAvailable(track: MusicTrackId): boolean {
+    return this.musicBuffers.get(track) != null;
+  }
+
+  private ensureMusicLoaded(track: MusicTrackId): void {
+    if (this.musicBuffers.has(track) || this.musicLoads.has(track) || !this.ctx) return;
+    const load = this.decodeUrl(assetUrl(MUSIC_TRACK_URLS[track])).then((buf) => {
+      this.musicBuffers.set(track, buf);
+      this.refreshMusicPlayback();
+    });
+    this.musicLoads.set(track, load);
+  }
+
+  private targetMusicGain(): number {
+    if (!this.bgmEnabled || !this.bgmPlaying) return 0;
+    return MUSIC_TRACK_GAIN * (this.ducked ? MUSIC_DUCK_FACTOR : 1);
+  }
+
+  private applyMusicGain(timeConstant = 0.05): void {
+    if (!this.musicGain || !this.ctx) return;
+    this.musicGain.gain.setTargetAtTime(this.targetMusicGain(), this.ctx.currentTime, timeConstant);
+  }
+
+  private applySynthBgmGain(timeConstant = 0.08): void {
+    if (!this.bgmGain || !this.ctx) return;
+    const base =
+      this.bgmEnabled && this.bgmPlaying
+        ? BGM_NORMAL_GAIN + (BGM_CLUTCH_GAIN - BGM_NORMAL_GAIN) * this.clutchIntensity
+        : 0;
+    this.bgmGain.gain.setTargetAtTime(
+      base * (this.ducked ? MUSIC_DUCK_FACTOR : 1),
+      this.ctx.currentTime,
+      timeConstant,
+    );
+  }
+
+  private stopMusicTrack(): void {
+    if (this.musicSource) {
+      try {
+        this.musicSource.stop();
+      } catch {
+        /* ignore */
+      }
+      this.musicSource = null;
+    }
+    this.musicPlayingTrack = null;
+  }
+
+  /**
+   * Decides between recorded track and the built-in synth fallback.
+   * Recorded tracks that are missing fall back to the synth during matches (menu stays quiet).
+   */
+  private refreshMusicPlayback(): void {
+    if (!this.ctx) return;
+    const scene = this.musicScene;
+    this.ensureMusicLoaded(scene);
+
+    const wantAudio = this.bgmEnabled && this.bgmPlaying && this.unlocked;
+    const haveTrack = this.musicTrackAvailable(scene);
+
+    if (wantAudio && haveTrack) {
+      this.stopScheduler();
+      if (this.musicPlayingTrack !== scene) {
+        this.stopMusicTrack();
+        const buf = this.musicBuffers.get(scene);
+        if (buf && this.musicGain) {
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          src.loop = true;
+          src.connect(this.musicGain);
+          src.start(0);
+          this.musicSource = src;
+          this.musicPlayingTrack = scene;
+        }
+      }
+      this.applyMusicGain();
+      return;
+    }
+
+    // No recorded track (missing or still loading): stop any recorded music.
+    if (this.musicPlayingTrack !== null && (!haveTrack || this.musicPlayingTrack !== scene || !wantAudio)) {
+      this.stopMusicTrack();
+    }
+    this.applyMusicGain();
+
+    const synthFallback = wantAudio && !haveTrack && scene !== 'menu';
+    if (synthFallback) {
+      this.startScheduler();
+    } else {
+      this.stopScheduler();
+    }
+  }
+
+  private bindLifecycleHandlers(): void {
+    if (typeof document === 'undefined') return;
+    const suspendAll = () => {
+      this.suspendedByLifecycle = true;
+      this.stopScheduler();
+      if (this.ctx && this.ctx.state === 'running') {
+        void this.ctx.suspend();
+      }
+    };
+    const resumeAll = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      this.suspendedByLifecycle = false;
+      if (this.ctx && this.unlocked && this.ctx.state !== 'running') {
+        void this.ctx.resume().then(() => this.refreshMusicPlayback());
+      } else {
+        this.refreshMusicPlayback();
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') suspendAll();
+      else resumeAll();
+    });
+    window.addEventListener('pagehide', suspendAll);
+    window.addEventListener('pageshow', resumeAll);
+    window.addEventListener('freeze', suspendAll);
   }
 }
