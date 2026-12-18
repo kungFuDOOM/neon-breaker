@@ -1,10 +1,14 @@
 import { getFighterDef } from './fighters';
 import {
+  CombatCalloutText,
+  createDefaultTrainingConfig,
   createEmptyInput,
+  EX_METER_COST,
   Facing,
   FighterId,
   FighterState,
   FPS,
+  GameMode,
   GameState,
   GROUND_Y,
   HitHeight,
@@ -27,21 +31,57 @@ import {
   ROUND_INTRO_FRAMES,
   ROUND_TIME_SECONDS,
   ROUNDS_TO_WIN,
+  SpriteSheetKey,
   STAGE_LEFT_BOUND,
   STAGE_RIGHT_BOUND,
   STAGE_WIDTH,
+  StageId,
+  TrainingConfig,
   VfxEventType,
 } from './types';
 
 const P1_START_X = 280;
 const P2_START_X = STAGE_WIDTH - 280; // 680
 const MOTION_BUFFER_WINDOW = 16;
+const INPUT_BUFFER_WINDOW = 6;
+const DASH_DOUBLE_TAP_WINDOW = 14;
+const DASH_FORWARD_FRAMES = 12;
+const DASH_BACKWARD_FRAMES = 14;
+const DASH_BACKWARD_INVULN_FRAMES = 8;
+const PARRY_WINDOW_FRAMES = 6;
+const PARRY_RECOVERY_FRAMES = 10;
+const PARRY_HITSTOP_FRAMES = 8;
+const PARRY_METER_GAIN = 15;
+const THROW_DEFAULT_RANGE = 92;
+const THROW_TECH_WINDOW_FRAMES = 7;
+const THROW_TECH_RECOIL_FRAMES = 16;
+const WALL_BOUNCE_DISTANCE = 110;
+const TRAINING_HP_REGEN_DELAY = 60;
+const TRAINING_METER_REGEN_DELAY = 90;
 const CORNER_MARGIN = 6;
 const GROUND_FRICTION = 0.8;
+
+const MOVE_PRIORITY: Record<MoveId, number> = {
+  super: 100,
+  exSpecial2: 90,
+  exSpecial1: 85,
+  special2: 75,
+  special1: 70,
+  throw: 65,
+  sweep: 50,
+  heavy: 45,
+  kick: 40,
+  light: 35,
+  jumpAttack: 30,
+};
 
 export interface CreateGameOptions {
   skipIntro?: boolean;
   roundsToWin?: number;
+  mode?: GameMode;
+  stageId?: StageId;
+  trainingConfig?: Partial<TrainingConfig>;
+  debugHitboxes?: boolean;
 }
 
 export function localBoxToRect(fighter: FighterState, box: LocalBox): Rect {
@@ -70,7 +110,9 @@ export function getHurtbox(fighter: FighterState): Rect | null {
     fighter.invincibleFrames > 0 ||
     fighter.state === 'ko' ||
     fighter.state === 'knockdown' ||
-    fighter.state === 'victory'
+    fighter.state === 'victory' ||
+    fighter.state === 'thrown' ||
+    fighter.state === 'throwTech'
   ) {
     return null;
   }
@@ -87,7 +129,7 @@ export function getHurtbox(fighter: FighterState): Rect | null {
     }
   }
 
-  if (!fighter.grounded) {
+  if (!fighter.grounded || fighter.state === 'wallBounce') {
     return localBoxToRect(fighter, def.hurtboxAir);
   }
   if (
@@ -173,6 +215,23 @@ function createFighterState(
     blockstunFrames: 0,
     knockdownFrames: 0,
     invincibleFrames: 0,
+    dashFrames: 0,
+    parryWindowFrames: 0,
+    parryFrames: 0,
+    throwTechWindowFrames: 0,
+    thrownFrames: 0,
+    throwTechFrames: 0,
+    throwGrabConnected: false,
+    wallBounceFrames: 0,
+    wallBounceUsed: false,
+    armorHitsRemaining: 0,
+    reversalWindowFrames: 0,
+    lastTapDir: null,
+    lastTapFrame: -100,
+    inputBuffer: [],
+    trainingHpIdleFrames: 0,
+    trainingMeterIdleFrames: 0,
+    trainingGuardActive: false,
     comboCount: 0,
     comboDamage: 0,
     comboDisplayTimer: 0,
@@ -188,10 +247,21 @@ export function createGameState(
   p2Fighter: FighterId,
   options: CreateGameOptions = {},
 ): GameState {
-  const skipIntro = options.skipIntro ?? false;
+  const mode: GameMode = options.mode ?? 'vsCpu';
+  const skipIntro = options.skipIntro ?? mode === 'training';
   const roundsToWin = options.roundsToWin ?? ROUNDS_TO_WIN;
+  const trainingConfig: TrainingConfig = {
+    ...createDefaultTrainingConfig(),
+    ...(options.trainingConfig ?? {}),
+  };
+  const startingMeter = mode === 'training' ? MAX_SUPER_METER : 0;
+
   return {
     frame: 0,
+    mode,
+    stageId: options.stageId ?? 'neon_rooftop',
+    trainingConfig,
+    debugHitboxes: options.debugHitboxes ?? trainingConfig.showHitboxes,
     phase: skipIntro ? 'fighting' : 'roundIntro',
     phaseTimer: skipIntro ? 0 : ROUND_INTRO_FRAMES,
     roundNumber: 1,
@@ -205,12 +275,17 @@ export function createGameState(
     roundWinner: null,
     matchWinner: null,
     perfectRound: false,
+    firstAttackAwarded: false,
     fighters: [
-      createFighterState(0, p1Fighter, 0),
-      createFighterState(1, p2Fighter, 0),
+      createFighterState(0, p1Fighter, startingMeter),
+      createFighterState(1, p2Fighter, startingMeter),
     ],
     projectiles: [],
     vfxEvents: [],
+    callouts: [],
+    afterimages: [],
+    dustPuffs: [],
+    sparkEvents: [],
     hitstopFrames: 0,
     superFlashFrames: 0,
     superFlashOwner: null,
@@ -233,7 +308,7 @@ export function resetRound(
   state: GameState,
   options: { skipIntro?: boolean; preserveMeter?: boolean } = {},
 ): GameState {
-  const skipIntro = options.skipIntro ?? false;
+  const skipIntro = options.skipIntro ?? state.mode === 'training';
   const preserveMeter = options.preserveMeter ?? true;
 
   const p1Meter = preserveMeter ? state.fighters[0].superMeter : 0;
@@ -245,6 +320,10 @@ export function resetRound(
   ];
   state.projectiles = [];
   state.vfxEvents = [];
+  state.callouts = [];
+  state.afterimages = [];
+  state.dustPuffs = [];
+  state.sparkEvents = [];
   state.hitstopFrames = 0;
   state.superFlashFrames = 0;
   state.superFlashOwner = null;
@@ -253,6 +332,7 @@ export function resetRound(
   state.koSlowMoAccumulator = 0;
   state.roundWinner = null;
   state.perfectRound = false;
+  state.firstAttackAwarded = false;
   state.roundTimerFrames = ROUND_TIME_SECONDS * FPS;
   state.roundTimerSeconds = ROUND_TIME_SECONDS;
   state.screenShake = {
@@ -292,6 +372,10 @@ export function rematch(
     {
       skipIntro: options.skipIntro ?? false,
       roundsToWin: options.roundsToWin ?? state.roundsToWin,
+      mode: options.mode ?? state.mode,
+      stageId: options.stageId ?? state.stageId,
+      trainingConfig: options.trainingConfig ?? state.trainingConfig,
+      debugHitboxes: options.debugHitboxes ?? state.debugHitboxes,
     },
   );
   Object.assign(state, fresh);
@@ -311,14 +395,105 @@ function emitVfx(
     owner?: PlayerIndex;
   } = {},
 ): void {
-  state.vfxEvents.push({
-    id: state.nextEntityId++,
+  const id = state.nextEntityId++;
+  const ev = {
+    id,
     type,
     x,
     y,
     frame: state.frame,
     ...extra,
+  };
+  state.vfxEvents.push(ev);
+  state.sparkEvents.push({ ...ev });
+}
+
+function emitCallout(
+  state: GameState,
+  text: CombatCalloutText,
+  color: string,
+  playerIndex: PlayerIndex,
+  x: number,
+  y: number,
+  maxLife = 50,
+): void {
+  state.callouts.push({
+    id: state.nextEntityId++,
+    text,
+    color,
+    playerIndex,
+    x,
+    y,
+    life: maxLife,
+    maxLife,
   });
+}
+
+function emitAfterimage(
+  state: GameState,
+  fighter: FighterState,
+  sheet: SpriteSheetKey,
+  frameIndex: number,
+  color: string,
+  alpha = 0.65,
+): void {
+  state.afterimages.push({
+    x: fighter.x,
+    y: fighter.y,
+    facing: fighter.facing,
+    sheet,
+    frameIndex,
+    alpha,
+    color,
+    fighterId: fighter.fighterId,
+  });
+}
+
+function emitDustPuff(
+  state: GameState,
+  x: number,
+  y: number,
+  facing: Facing,
+  count = 3,
+): void {
+  emitVfx(state, 'dust', x, y, { facing });
+  for (let i = 0; i < count; i++) {
+    const spread = (i - (count - 1) / 2) * 1.3;
+    state.dustPuffs.push({
+      id: state.nextEntityId++,
+      x: x + spread * 6,
+      y: y - 4,
+      vx: -facing * (1.2 + i * 0.55) + spread * 0.4,
+      vy: -0.6 - i * 0.35,
+      radius: 5 + (i % 3) * 2,
+      alpha: 0.6,
+      life: 16,
+      maxLife: 16,
+      color: '#c8e4ff',
+    });
+  }
+}
+
+function updateTransientEffects(state: GameState): void {
+  for (const c of state.callouts) {
+    c.life -= 1;
+    c.y -= 0.35;
+  }
+  state.callouts = state.callouts.filter((c) => c.life > 0);
+
+  for (const g of state.afterimages) {
+    g.alpha -= 0.085;
+  }
+  state.afterimages = state.afterimages.filter((g) => g.alpha > 0.03);
+
+  for (const d of state.dustPuffs) {
+    d.x += d.vx;
+    d.y += d.vy;
+    d.vx *= 0.92;
+    d.life -= 1;
+    d.alpha = Math.max(0, (d.life / d.maxLife) * 0.6);
+  }
+  state.dustPuffs = state.dustPuffs.filter((d) => d.life > 0);
 }
 
 function triggerScreenShake(
@@ -420,9 +595,21 @@ export function hasMotionDp(fighter: FighterState, currentFrame: number): boolea
 function justPressed(
   input: InputState,
   prev: InputState,
-  key: 'light' | 'heavy' | 'kick' | 'special1' | 'special2' | 'super',
+  key: 'light' | 'heavy' | 'kick' | 'special1' | 'special2' | 'super' | 'throwBtn' | 'exBtn',
 ): boolean {
-  return input[key] && !prev[key];
+  return Boolean(input[key]) && !Boolean(prev[key]);
+}
+
+function isThrowTriggered(input: InputState, prev: InputState): boolean {
+  if (justPressed(input, prev, 'throwBtn')) return true;
+  if (
+    input.light &&
+    input.kick &&
+    (justPressed(input, prev, 'light') || justPressed(input, prev, 'kick'))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function resolveRequestedMove(
@@ -439,6 +626,8 @@ function resolveRequestedMove(
   const pressedSpecial1 = justPressed(input, prev, 'special1');
   const pressedSpecial2 = justPressed(input, prev, 'special2');
   const pressedSuper = justPressed(input, prev, 'super');
+  const pressedEx = justPressed(input, prev, 'exBtn');
+  const throwPressed = isThrowTriggered(input, prev);
   const anyNormal = pressedLight || pressedHeavy || pressedKick;
 
   if (pressedSuper && fighter.grounded && fighter.superMeter >= def.moves.super.meterCost) {
@@ -446,6 +635,38 @@ function resolveRequestedMove(
   }
 
   if (fighter.grounded) {
+    // EX / Overdrive Specials (50 meter): exBtn + direction/special, or heavy + special1/special2.
+    if (fighter.superMeter >= EX_METER_COST) {
+      const exSp2ViaExBtn =
+        (pressedEx && (input.special2 || input.up || hasMotionDp(fighter, frame))) ||
+        (Boolean(input.exBtn) &&
+          (pressedSpecial2 ||
+            (input.up && pressedSpecial1) ||
+            (anyNormal && hasMotionDp(fighter, frame))));
+      const exSp2ViaHeavy =
+        input.heavy && input.special2 && (pressedHeavy || pressedSpecial2);
+
+      if (exSp2ViaExBtn || exSp2ViaHeavy) {
+        return 'exSpecial2';
+      }
+
+      const exSp1ViaExBtn =
+        (pressedEx && !input.up) ||
+        (Boolean(input.exBtn) &&
+          (pressedSpecial1 || (anyNormal && hasMotionQcf(fighter, frame))));
+      const exSp1ViaHeavy =
+        input.heavy && input.special1 && (pressedHeavy || pressedSpecial1);
+
+      if (exSp1ViaExBtn || exSp1ViaHeavy) {
+        return 'exSpecial1';
+      }
+    }
+
+    // Close-range Throw (throwBtn or light+kick).
+    if (throwPressed) {
+      return 'throw';
+    }
+
     if (pressedSpecial2 || (input.up && pressedSpecial1)) {
       return 'special2';
     }
@@ -479,10 +700,135 @@ function resolveRequestedMove(
   return null;
 }
 
-function canCancelInto(
+function bufferMoveInput(fighter: FighterState, input: InputState, frame: number): void {
+  // Prune expired entries first.
+  fighter.inputBuffer = fighter.inputBuffer.filter((e) => e.expiresFrame >= frame);
+
+  const requested = resolveRequestedMove(fighter, input, frame);
+  if (requested) {
+    fighter.inputBuffer.push({
+      move: requested,
+      frame,
+      expiresFrame: frame + INPUT_BUFFER_WINDOW,
+    });
+  }
+}
+
+function pickBufferedMove(
   fighter: FighterState,
-  nextMoveId: MoveId,
-): boolean {
+  frame: number,
+  predicate: (moveId: MoveId) => boolean,
+): MoveId | null {
+  fighter.inputBuffer = fighter.inputBuffer.filter((e) => e.expiresFrame >= frame);
+  let best: MoveId | null = null;
+  let bestScore = -1;
+  for (const entry of fighter.inputBuffer) {
+    if (!predicate(entry.move)) continue;
+    const score = MOVE_PRIORITY[entry.move] * 1000 + entry.frame;
+    if (score > bestScore) {
+      bestScore = score;
+      best = entry.move;
+    }
+  }
+  return best;
+}
+
+function isForwardPressed(fighter: FighterState, input: InputState): boolean {
+  return fighter.facing === 1 ? input.right : input.left;
+}
+
+function isHoldingBack(fighter: FighterState, input: InputState): boolean {
+  return fighter.facing === 1 ? input.left : input.right;
+}
+
+function handleTapAndParryInputs(
+  fighter: FighterState,
+  input: InputState,
+  frame: number,
+): 'dashForward' | 'dashBackward' | null {
+  const fwd = isForwardPressed(fighter, input);
+  const prevFwd = isForwardPressed(fighter, fighter.prevInput);
+  const back = isHoldingBack(fighter, input);
+  const prevBack = isHoldingBack(fighter, fighter.prevInput);
+  const pureHorizontal = !input.up && !input.down;
+
+  // Fresh forward tap opens 6-frame Perfect Parry window when grounded in parryable states.
+  const canOpenParry =
+    fighter.grounded &&
+    (fighter.state === 'idle' ||
+      fighter.state === 'walkForward' ||
+      fighter.state === 'walkBackward' ||
+      fighter.state === 'crouch' ||
+      fighter.state === 'parry');
+
+  if (fwd && !prevFwd && pureHorizontal && canOpenParry) {
+    fighter.parryWindowFrames = PARRY_WINDOW_FRAMES;
+  }
+
+  // Double-tap forward / backdash detection from neutral / walk states.
+  const canDash =
+    fighter.grounded &&
+    (fighter.state === 'idle' ||
+      fighter.state === 'walkForward' ||
+      fighter.state === 'walkBackward');
+
+  if (!pureHorizontal) {
+    return null;
+  }
+
+  if (fwd && !prevFwd) {
+    if (
+      canDash &&
+      fighter.lastTapDir === 'forward' &&
+      frame - fighter.lastTapFrame <= DASH_DOUBLE_TAP_WINDOW
+    ) {
+      fighter.lastTapDir = null;
+      return 'dashForward';
+    }
+    fighter.lastTapDir = 'forward';
+    fighter.lastTapFrame = frame;
+  } else if (back && !prevBack) {
+    if (
+      canDash &&
+      fighter.lastTapDir === 'backward' &&
+      frame - fighter.lastTapFrame <= DASH_DOUBLE_TAP_WINDOW
+    ) {
+      fighter.lastTapDir = null;
+      return 'dashBackward';
+    }
+    fighter.lastTapDir = 'backward';
+    fighter.lastTapFrame = frame;
+  }
+
+  return null;
+}
+
+function startDash(
+  state: GameState,
+  fighter: FighterState,
+  dashType: 'dashForward' | 'dashBackward',
+): void {
+  const def = getFighterDef(fighter.fighterId);
+  fighter.state = dashType;
+  fighter.stateFrame = 0;
+  fighter.currentMove = null;
+  fighter.parryWindowFrames = 0;
+
+  if (dashType === 'dashForward') {
+    fighter.dashFrames = DASH_FORWARD_FRAMES;
+    fighter.vx = fighter.facing * def.walkForwardSpeed * 2.55;
+    emitDustPuff(state, fighter.x, GROUND_Y, fighter.facing, 4);
+    emitAfterimage(state, fighter, 'walk', 1, def.accentColor, 0.58);
+  } else {
+    fighter.dashFrames = DASH_BACKWARD_FRAMES;
+    fighter.invincibleFrames = Math.max(fighter.invincibleFrames, DASH_BACKWARD_INVULN_FRAMES);
+    fighter.vx = -fighter.facing * def.walkBackwardSpeed * 2.65;
+    emitDustPuff(state, fighter.x, GROUND_Y, (-fighter.facing) as Facing, 4);
+    emitAfterimage(state, fighter, 'walk', 2, def.secondaryColor, 0.58);
+  }
+}
+
+function canCancelInto(fighter: FighterState, nextMoveId: MoveId): boolean {
   if (fighter.state !== 'attack' || !fighter.currentMove) {
     return false;
   }
@@ -523,6 +869,12 @@ function canStartMoveFromNeutral(fighter: FighterState, moveId: MoveId): boolean
   if (move.airOnly && fighter.grounded) {
     return false;
   }
+  if (fighter.state === 'dashForward') {
+    return fighter.stateFrame >= 3;
+  }
+  if (fighter.state === 'parry') {
+    return fighter.stateFrame >= 2;
+  }
   return (
     fighter.state === 'idle' ||
     fighter.state === 'walkForward' ||
@@ -541,14 +893,23 @@ function startMove(state: GameState, fighter: FighterState, moveId: MoveId): voi
   const def = getFighterDef(fighter.fighterId);
   const move: MoveDefinition = def.moves[moveId];
 
+  const isReversal =
+    fighter.reversalWindowFrames > 0 &&
+    (move.category === 'special' || move.category === 'super');
+  fighter.reversalWindowFrames = 0;
+
   if (move.meterCost > 0) {
     fighter.superMeter = Math.max(0, fighter.superMeter - move.meterCost);
+    fighter.trainingMeterIdleFrames = 0;
   }
   if (move.meterGainOnWhiff > 0) {
     gainMeter(fighter, move.meterGainOnWhiff);
   }
 
-  fighter.state = 'attack';
+  fighter.inputBuffer = [];
+  fighter.parryWindowFrames = 0;
+  fighter.dashFrames = 0;
+  fighter.parryFrames = 0;
   fighter.stateFrame = 0;
   fighter.currentMove = moveId;
   fighter.moveFrame = 0;
@@ -556,12 +917,48 @@ function startMove(state: GameState, fighter: FighterState, moveId: MoveId): voi
   fighter.moveHitLanded = false;
   fighter.consumedHitIds = [];
   fighter.projectileSpawned = false;
+  fighter.throwGrabConnected = false;
+  fighter.armorHitsRemaining = move.armorFrames ? (move.armorFrames.maxHits ?? 1) : 0;
+
+  if (move.isThrow) {
+    fighter.state = 'throwAttempt';
+    if (fighter.grounded) {
+      fighter.vx = 0;
+    }
+    return;
+  }
+
+  fighter.state = 'attack';
   if (fighter.grounded) {
     fighter.vx = 0;
   }
+
   // Clear direction buffer after executing a special or super to avoid accidental double triggers.
   if (move.category !== 'normal') {
     fighter.directionBuffer = [];
+  }
+
+  if (isReversal) {
+    emitCallout(
+      state,
+      'REVERSAL!',
+      '#d946ef',
+      fighter.playerIndex,
+      fighter.x,
+      fighter.y - 164,
+    );
+  }
+
+  if (move.isEx) {
+    emitVfx(state, 'exFlash', fighter.x, fighter.y - 84, {
+      facing: fighter.facing,
+      strength: 'special',
+      color: '#ffd700',
+      label: move.displayName,
+      owner: fighter.playerIndex,
+    });
+    emitCallout(state, 'EX!', '#ffd700', fighter.playerIndex, fighter.x, fighter.y - 150);
+    emitAfterimage(state, fighter, move.anim.sheet, move.anim.frameIndex, '#ffd700', 0.8);
   }
 
   if (move.superFlashFrames > 0) {
@@ -582,15 +979,11 @@ function startMove(state: GameState, fighter: FighterState, moveId: MoveId): voi
     });
   } else if (move.category === 'special') {
     emitVfx(state, 'moveCallout', fighter.x, fighter.y - 132, {
-      color: def.accentColor,
+      color: move.isEx ? '#ffd700' : def.accentColor,
       label: move.displayName,
       owner: fighter.playerIndex,
     });
   }
-}
-
-function isHoldingBack(fighter: FighterState, input: InputState): boolean {
-  return fighter.facing === 1 ? input.left : input.right;
 }
 
 function canDefenderBlock(
@@ -625,6 +1018,32 @@ function canDefenderBlock(
   return { blocked: true, crouchBlock: crouching };
 }
 
+function canDefenderParry(defender: FighterState): boolean {
+  if (!defender.grounded || defender.parryWindowFrames <= 0) {
+    return false;
+  }
+  return (
+    defender.state === 'idle' ||
+    defender.state === 'walkForward' ||
+    defender.state === 'walkBackward' ||
+    defender.state === 'crouch' ||
+    defender.state === 'parry'
+  );
+}
+
+function hasActiveSuperArmor(defender: FighterState, incomingStrength: MoveStrength): boolean {
+  if (incomingStrength === 'super') return false;
+  if (defender.state !== 'attack' || !defender.currentMove || defender.armorHitsRemaining <= 0) {
+    return false;
+  }
+  const move = getFighterDef(defender.fighterId).moves[defender.currentMove];
+  if (!move.armorFrames) return false;
+  return (
+    defender.moveFrame >= move.armorFrames.start &&
+    defender.moveFrame < move.armorFrames.end
+  );
+}
+
 function getComboDamageScale(comboHitsTaken: number, strength: MoveStrength): number {
   const minScale = strength === 'super' ? 0.5 : 0.4;
   return Math.max(minScale, 1 - (comboHitsTaken - 1) * 0.1);
@@ -651,6 +1070,7 @@ interface HitPayload {
   knockbackX: number;
   knockbackY: number;
   knockdown: boolean;
+  wallBounce?: boolean;
   hitHeight: HitHeight;
   hitstop: number;
   strength: MoveStrength;
@@ -662,16 +1082,72 @@ interface HitPayload {
   contactY: number;
 }
 
+type HitOutcome = 'parried' | 'armored' | 'blocked' | 'hit';
+
 function applyHitResolution(
   state: GameState,
   attacker: FighterState,
   defender: FighterState,
   defenderInput: InputState,
   payload: HitPayload,
-): void {
-  const guard = canDefenderBlock(defender, defenderInput, payload.hitHeight);
+): HitOutcome {
   const attackerDef = getFighterDef(attacker.fighterId);
 
+  // 1. Perfect Parry / Just Guard (zero damage, zero chip, +15 meter, 8f parry hitstop, PARRY! callout)
+  if (canDefenderParry(defender)) {
+    defender.state = 'parry';
+    defender.stateFrame = 0;
+    defender.parryFrames = PARRY_RECOVERY_FRAMES;
+    defender.parryWindowFrames = 0;
+    defender.currentMove = null;
+    defender.flashTimer = 8;
+    defender.vx = payload.attackerFacing * 2.2;
+
+    gainMeter(defender, PARRY_METER_GAIN);
+
+    state.hitstopFrames = Math.max(state.hitstopFrames, PARRY_HITSTOP_FRAMES);
+    triggerScreenShake(state, 4, 6, payload.attackerFacing);
+
+    emitVfx(state, 'parrySpark', payload.contactX, payload.contactY, {
+      facing: payload.attackerFacing,
+      strength: 'special',
+      color: '#00f5ff',
+      owner: defender.playerIndex,
+    });
+    emitCallout(
+      state,
+      'PARRY!',
+      '#00f5ff',
+      defender.playerIndex,
+      defender.x,
+      defender.y - 148,
+    );
+    return 'parried';
+  }
+
+  // 2. Super Armor absorption (Gaius Oni Charge / EX Oni Crusher)
+  if (hasActiveSuperArmor(defender, payload.strength)) {
+    defender.armorHitsRemaining -= 1;
+    const armorDamage = Math.max(1, Math.round(payload.damage * 0.5));
+    defender.health = Math.max(0, defender.health - armorDamage);
+    defender.flashTimer = 6;
+    defender.trainingHpIdleFrames = 0;
+
+    gainMeter(attacker, Math.ceil(payload.meterGainOnHit * 0.5));
+    state.hitstopFrames = Math.max(state.hitstopFrames, 5);
+    triggerScreenShake(state, 5, 6, payload.attackerFacing);
+
+    emitVfx(state, 'armorHit', payload.contactX, payload.contactY, {
+      facing: payload.attackerFacing,
+      strength: payload.strength,
+      color: '#ffb703',
+      owner: defender.playerIndex,
+    });
+    return 'armored';
+  }
+
+  // 3. Normal High/Low Guard
+  const guard = canDefenderBlock(defender, defenderInput, payload.hitHeight);
   if (guard.blocked) {
     defender.state = guard.crouchBlock ? 'blockCrouch' : 'blockStand';
     defender.stateFrame = 0;
@@ -681,6 +1157,7 @@ function applyHitResolution(
 
     if (payload.chipDamage > 0) {
       defender.health = Math.max(0, defender.health - payload.chipDamage);
+      defender.trainingHpIdleFrames = 0;
     }
 
     gainMeter(attacker, payload.meterGainOnBlock);
@@ -702,7 +1179,12 @@ function applyHitResolution(
 
     const blockHitstop = Math.max(3, Math.floor(payload.hitstop * 0.75));
     state.hitstopFrames = Math.max(state.hitstopFrames, blockHitstop);
-    triggerScreenShake(state, Math.max(2, getShakeForStrength(payload.strength).intensity * 0.45), 5, payload.attackerFacing);
+    triggerScreenShake(
+      state,
+      Math.max(2, getShakeForStrength(payload.strength).intensity * 0.45),
+      5,
+      payload.attackerFacing,
+    );
 
     emitVfx(state, 'blockSpark', payload.contactX, payload.contactY, {
       facing: payload.attackerFacing,
@@ -710,26 +1192,88 @@ function applyHitResolution(
       color: '#66d9ff',
       owner: attacker.playerIndex,
     });
-    return;
+    return 'blocked';
   }
 
-  // Clean hit!
+  // 4. Clean Hit! Check Counter Hit / Punish / First Attack before mutating defender state.
+  let isCounterHit = false;
+  let isPunish = false;
+
+  if (defender.state === 'attack' && defender.currentMove) {
+    const defMove = getFighterDef(defender.fighterId).moves[defender.currentMove];
+    if (defender.moveFrame < defMove.startup) {
+      isCounterHit = true;
+    } else if (defender.moveFrame >= defMove.startup + defMove.active) {
+      isPunish = true;
+    }
+  } else if (defender.state === 'throwAttempt' && !defender.throwGrabConnected) {
+    const defThrow = getFighterDef(defender.fighterId).moves.throw;
+    if (defender.moveFrame < defThrow.startup) {
+      isCounterHit = true;
+    } else if (defender.moveFrame >= defThrow.startup + defThrow.active) {
+      isPunish = true;
+    }
+  }
+
+  if (!state.firstAttackAwarded) {
+    state.firstAttackAwarded = true;
+    gainMeter(attacker, 5);
+    emitCallout(
+      state,
+      'FIRST ATTACK!',
+      '#ffd447',
+      attacker.playerIndex,
+      attacker.x,
+      attacker.y - 160,
+    );
+  }
+
+  if (isCounterHit) {
+    emitCallout(
+      state,
+      'COUNTER!',
+      '#ff3b30',
+      attacker.playerIndex,
+      payload.contactX,
+      payload.contactY - 46,
+    );
+  } else if (isPunish) {
+    emitCallout(
+      state,
+      'PUNISH!',
+      '#ff9f1c',
+      attacker.playerIndex,
+      payload.contactX,
+      payload.contactY - 46,
+    );
+  }
+
   const continuingCombo =
     defender.state === 'hitstun' ||
     defender.state === 'knockdown' ||
+    defender.state === 'wallBounce' ||
     defender.comboHitsTaken > 0;
 
   if (continuingCombo) {
     defender.comboHitsTaken += 1;
   } else {
     defender.comboHitsTaken = 1;
+    defender.wallBounceUsed = false;
     attacker.comboDamage = 0;
   }
 
+  const counterMultiplier = isCounterHit ? 1.15 : 1.0;
   const scale = getComboDamageScale(defender.comboHitsTaken, payload.strength);
-  const scaledDamage = Math.max(1, Math.round(payload.damage * scale));
+  const scaledDamage = Math.max(1, Math.round(payload.damage * counterMultiplier * scale));
+  const effectiveHitstun = payload.hitstun + (isCounterHit ? 6 : 0);
+  let effectiveHitstop = payload.hitstop + (isCounterHit ? 4 : 0);
 
   defender.health = Math.max(0, defender.health - scaledDamage);
+  defender.trainingHpIdleFrames = 0;
+  if (state.mode === 'training' && state.trainingConfig.dummyGuard === 'afterFirstHit') {
+    defender.trainingGuardActive = true;
+  }
+
   attacker.comboCount = defender.comboHitsTaken;
   attacker.comboDamage += scaledDamage;
   attacker.comboDisplayTimer = 90;
@@ -740,22 +1284,61 @@ function applyHitResolution(
   defender.currentMove = null;
   defender.consumedHitIds = [];
   defender.blockstunFrames = 0;
+  defender.parryWindowFrames = 0;
+  defender.parryFrames = 0;
+  defender.dashFrames = 0;
+  defender.armorHitsRemaining = 0;
   defender.flashTimer = 6;
   defender.stateFrame = 0;
 
-  defender.vx = payload.attackerFacing * payload.knockbackX;
-  if (payload.knockbackY < 0) {
-    defender.vy = payload.knockbackY;
-    defender.grounded = false;
-  }
+  // Check Corner Wall Bounce (once per combo when near stage wall)
+  const nearRightWall =
+    payload.attackerFacing === 1 && STAGE_RIGHT_BOUND - defender.x < WALL_BOUNCE_DISTANCE;
+  const nearLeftWall =
+    payload.attackerFacing === -1 && defender.x - STAGE_LEFT_BOUND < WALL_BOUNCE_DISTANCE;
 
-  if (payload.knockdown) {
-    defender.state = 'knockdown';
-    defender.knockdownFrames = Math.max(28, payload.hitstun);
-    defender.hitstunFrames = 0;
+  if (payload.wallBounce && !defender.wallBounceUsed && (nearRightWall || nearLeftWall)) {
+    defender.wallBounceUsed = true;
+    defender.state = 'wallBounce';
+    defender.wallBounceFrames = 38;
+    defender.hitstunFrames = 38;
+    defender.knockdownFrames = 0;
+    defender.vx = -payload.attackerFacing * 6.8;
+    defender.vy = -12.8;
+    defender.grounded = false;
+    effectiveHitstop += 3;
+
+    const wallX = nearRightWall ? STAGE_RIGHT_BOUND : STAGE_LEFT_BOUND;
+    emitVfx(state, 'wallBounce', wallX, defender.y - 72, {
+      facing: (-payload.attackerFacing) as Facing,
+      strength: 'special',
+      color: '#ff7b00',
+      owner: attacker.playerIndex,
+    });
+    emitCallout(
+      state,
+      'WALL BOUNCE!',
+      '#ff7b00',
+      attacker.playerIndex,
+      defender.x,
+      defender.y - 148,
+    );
+    triggerScreenShake(state, 12, 12, payload.attackerFacing, 1);
   } else {
-    defender.state = 'hitstun';
-    defender.hitstunFrames = payload.hitstun;
+    defender.vx = payload.attackerFacing * payload.knockbackX;
+    if (payload.knockbackY < 0) {
+      defender.vy = payload.knockbackY;
+      defender.grounded = false;
+    }
+
+    if (payload.knockdown) {
+      defender.state = 'knockdown';
+      defender.knockdownFrames = Math.max(28, effectiveHitstun);
+      defender.hitstunFrames = 0;
+    } else {
+      defender.state = 'hitstun';
+      defender.hitstunFrames = effectiveHitstun;
+    }
   }
 
   if (!payload.isProjectile) {
@@ -768,7 +1351,7 @@ function applyHitResolution(
     }
   }
 
-  state.hitstopFrames = Math.max(state.hitstopFrames, payload.hitstop);
+  state.hitstopFrames = Math.max(state.hitstopFrames, effectiveHitstop);
   const shake = getShakeForStrength(payload.strength);
   triggerScreenShake(state, shake.intensity, shake.frames, payload.attackerFacing);
 
@@ -778,6 +1361,243 @@ function applyHitResolution(
     color: attackerDef.accentColor,
     owner: attacker.playerIndex,
   });
+
+  return 'hit';
+}
+
+function executeThrowTech(
+  state: GameState,
+  f0: FighterState,
+  f1: FighterState,
+): void {
+  const midX = (f0.x + f1.x) / 2;
+  const midY = GROUND_Y - 82;
+
+  for (const f of [f0, f1]) {
+    f.state = 'throwTech';
+    f.stateFrame = 0;
+    f.currentMove = null;
+    f.moveFrame = 0;
+    f.throwGrabConnected = false;
+    f.throwTechWindowFrames = 0;
+    f.thrownFrames = 0;
+    f.throwTechFrames = THROW_TECH_RECOIL_FRAMES;
+    f.vx = -f.facing * 9.5;
+    f.vy = 0;
+    f.grounded = true;
+    f.flashTimer = 6;
+    f.inputBuffer = [];
+  }
+
+  state.hitstopFrames = Math.max(state.hitstopFrames, 6);
+  triggerScreenShake(state, 5, 7, 1);
+
+  emitVfx(state, 'throwTech', midX, midY, {
+    strength: 'heavy',
+    color: '#7cf7ff',
+  });
+  emitCallout(state, 'TECH!', '#7cf7ff', 0, midX, midY - 66);
+}
+
+function completeThrowSlam(
+  state: GameState,
+  attacker: FighterState,
+  defender: FighterState,
+): void {
+  const def = getFighterDef(attacker.fighterId);
+  const move = def.moves.throw;
+
+  if (!state.firstAttackAwarded) {
+    state.firstAttackAwarded = true;
+    gainMeter(attacker, 5);
+    emitCallout(
+      state,
+      'FIRST ATTACK!',
+      '#ffd447',
+      attacker.playerIndex,
+      attacker.x,
+      attacker.y - 160,
+    );
+  }
+
+  defender.health = Math.max(0, defender.health - move.damage);
+  defender.trainingHpIdleFrames = 0;
+  if (state.mode === 'training' && state.trainingConfig.dummyGuard === 'afterFirstHit') {
+    defender.trainingGuardActive = true;
+  }
+
+  attacker.comboCount = 1;
+  attacker.comboDamage = move.damage;
+  attacker.comboDisplayTimer = 90;
+  attacker.moveHitLanded = true;
+
+  gainMeter(attacker, move.meterGainOnHit);
+  gainMeter(defender, 6);
+
+  defender.state = 'knockdown';
+  defender.stateFrame = 0;
+  defender.currentMove = null;
+  defender.thrownFrames = 0;
+  defender.throwTechWindowFrames = 0;
+  defender.knockdownFrames = 32;
+  defender.hitstunFrames = 0;
+  defender.comboHitsTaken = 1;
+  defender.vx = attacker.facing * move.knockbackX;
+  defender.vy = move.knockbackY;
+  defender.grounded = false;
+  defender.flashTimer = 6;
+
+  attacker.state = 'idle';
+  attacker.stateFrame = 0;
+  attacker.currentMove = null;
+  attacker.moveFrame = 0;
+  attacker.throwGrabConnected = false;
+  attacker.throwTechWindowFrames = 0;
+  attacker.vx = 0;
+
+  state.hitstopFrames = Math.max(state.hitstopFrames, 8);
+  triggerScreenShake(state, 9, 10, attacker.facing, 1);
+
+  emitVfx(state, 'hitSpark', defender.x, GROUND_Y - 56, {
+    facing: attacker.facing,
+    strength: 'heavy',
+    color: def.accentColor,
+    owner: attacker.playerIndex,
+  });
+  emitDustPuff(state, defender.x, GROUND_Y, attacker.facing, 5);
+}
+
+function isDefenderThrowable(defender: FighterState): boolean {
+  if (!defender.grounded || defender.invincibleFrames > 0) {
+    return false;
+  }
+  if (
+    defender.state === 'ko' ||
+    defender.state === 'knockdown' ||
+    defender.state === 'wallBounce' ||
+    defender.state === 'thrown' ||
+    defender.state === 'throwTech' ||
+    defender.state === 'victory' ||
+    defender.state === 'dashBackward'
+  ) {
+    return false;
+  }
+  if (defender.state === 'attack' && defender.currentMove) {
+    const defMove = getFighterDef(defender.fighterId).moves[defender.currentMove];
+    if (
+      defMove.invincibleFrames &&
+      defender.moveFrame >= defMove.invincibleFrames.start &&
+      defender.moveFrame < defMove.invincibleFrames.end
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function resolveThrowInteractions(
+  state: GameState,
+  inputs: [InputState, InputState],
+): void {
+  const [f0, f1] = state.fighters;
+  const dist = Math.abs(f1.x - f0.x);
+
+  // 1. Check active grab hold / tech window / slam completion.
+  for (let i = 0; i < 2; i++) {
+    const attacker = state.fighters[i];
+    const defender = state.fighters[1 - i];
+    const defenderIdx = (1 - i) as PlayerIndex;
+
+    if (
+      attacker.state === 'throwAttempt' &&
+      attacker.throwGrabConnected &&
+      defender.state === 'thrown'
+    ) {
+      const defenderPressedThrow =
+        isThrowTriggered(inputs[defenderIdx], defender.prevInput) ||
+        defender.inputBuffer.some(
+          (e) => e.move === 'throw' && e.expiresFrame >= state.frame,
+        );
+
+      if (defenderPressedThrow) {
+        executeThrowTech(state, attacker, defender);
+        return;
+      }
+
+      if (defender.throwTechWindowFrames <= 0) {
+        completeThrowSlam(state, attacker, defender);
+        return;
+      }
+    }
+  }
+
+  // 2. Simultaneous close-range throwAttempt -> immediate Throw Tech!
+  if (
+    f0.state === 'throwAttempt' &&
+    f1.state === 'throwAttempt' &&
+    !f0.throwGrabConnected &&
+    !f1.throwGrabConnected
+  ) {
+    const range = Math.max(
+      getFighterDef(f0.fighterId).moves.throw.throwRange ?? THROW_DEFAULT_RANGE,
+      getFighterDef(f1.fighterId).moves.throw.throwRange ?? THROW_DEFAULT_RANGE,
+    );
+    if (dist < range) {
+      executeThrowTech(state, f0, f1);
+      return;
+    }
+  }
+
+  // 3. New throw grab connection on active frames of throwAttempt.
+  for (let i = 0; i < 2; i++) {
+    const attacker = state.fighters[i];
+    const defender = state.fighters[1 - i];
+    const defenderIdx = (1 - i) as PlayerIndex;
+
+    if (attacker.state !== 'throwAttempt' || attacker.throwGrabConnected) continue;
+
+    const throwMove = getFighterDef(attacker.fighterId).moves.throw;
+    const range = throwMove.throwRange ?? THROW_DEFAULT_RANGE;
+
+    if (
+      attacker.moveFrame >= throwMove.startup &&
+      attacker.moveFrame < throwMove.startup + throwMove.active &&
+      dist < range &&
+      isDefenderThrowable(defender)
+    ) {
+      const defenderPressedThrow =
+        isThrowTriggered(inputs[defenderIdx], defender.prevInput) ||
+        defender.inputBuffer.some(
+          (e) => e.move === 'throw' && e.expiresFrame >= state.frame,
+        );
+
+      if (defenderPressedThrow) {
+        executeThrowTech(state, attacker, defender);
+        return;
+      }
+
+      // Grab connects; open 7-frame throw tech window before slam completes.
+      attacker.throwGrabConnected = true;
+      attacker.moveConnected = true;
+      attacker.throwTechWindowFrames = THROW_TECH_WINDOW_FRAMES;
+
+      defender.state = 'thrown';
+      defender.stateFrame = 0;
+      defender.currentMove = null;
+      defender.moveFrame = 0;
+      defender.blockstunFrames = 0;
+      defender.hitstunFrames = 0;
+      defender.parryWindowFrames = 0;
+      defender.thrownFrames = THROW_TECH_WINDOW_FRAMES;
+      defender.throwTechWindowFrames = THROW_TECH_WINDOW_FRAMES;
+      defender.vx = 0;
+      defender.x = Math.max(
+        STAGE_LEFT_BOUND,
+        Math.min(STAGE_RIGHT_BOUND, attacker.x + attacker.facing * 50),
+      );
+      return;
+    }
+  }
 }
 
 function updateAutoFacing(fighters: [FighterState, FighterState]): void {
@@ -809,6 +1629,9 @@ function updateFighterPreMove(
 
   if (fighter.flashTimer > 0) fighter.flashTimer -= 1;
   if (fighter.invincibleFrames > 0) fighter.invincibleFrames -= 1;
+  if (fighter.parryWindowFrames > 0) fighter.parryWindowFrames -= 1;
+  if (fighter.reversalWindowFrames > 0) fighter.reversalWindowFrames -= 1;
+
   if (fighter.comboDisplayTimer > 0) {
     fighter.comboDisplayTimer -= 1;
     if (fighter.comboDisplayTimer === 0 && opponent.comboHitsTaken === 0) {
@@ -819,11 +1642,14 @@ function updateFighterPreMove(
 
   fighter.stateFrame += 1;
 
+  let requestedDash: 'dashForward' | 'dashBackward' | null = null;
   if (allowControl) {
     recordDirection(fighter, input, state.frame);
+    bufferMoveInput(fighter, input, state.frame);
+    requestedDash = handleTapAndParryInputs(fighter, input, state.frame);
   }
 
-  // Handle stun, knockdown, ko, victory states first.
+  // Handle ko / victory states first.
   if (fighter.state === 'ko' || fighter.state === 'victory') {
     if (fighter.grounded) {
       fighter.vx *= GROUND_FRICTION;
@@ -832,6 +1658,48 @@ function updateFighterPreMove(
     return;
   }
 
+  // Thrown state: countdown throw tech window (resolution handled in resolveThrowInteractions).
+  if (fighter.state === 'thrown') {
+    fighter.vx = 0;
+    if (fighter.throwTechWindowFrames > 0) {
+      fighter.throwTechWindowFrames -= 1;
+    }
+    if (fighter.thrownFrames > 0) {
+      fighter.thrownFrames -= 1;
+    }
+    return;
+  }
+
+  // Throw tech recoil.
+  if (fighter.state === 'throwTech') {
+    fighter.vx *= GROUND_FRICTION;
+    if (Math.abs(fighter.vx) < 0.25) fighter.vx = 0;
+    fighter.throwTechFrames -= 1;
+    if (fighter.throwTechFrames <= 0) {
+      fighter.state = 'idle';
+      fighter.stateFrame = 0;
+      fighter.vx = 0;
+    }
+    return;
+  }
+
+  // Wall bounce juggle state.
+  if (fighter.state === 'wallBounce') {
+    fighter.wallBounceFrames -= 1;
+    if (fighter.hitstunFrames > 0) fighter.hitstunFrames -= 1;
+    if (fighter.wallBounceFrames <= 0 && fighter.grounded) {
+      fighter.state = 'idle';
+      fighter.stateFrame = 0;
+      fighter.comboHitsTaken = 0;
+      fighter.wallBounceUsed = false;
+      fighter.reversalWindowFrames = 3;
+      opponent.comboCount = 0;
+      opponent.comboDamage = 0;
+    }
+    return;
+  }
+
+  // Hitstun state.
   if (fighter.state === 'hitstun') {
     if (fighter.grounded) {
       fighter.vx *= GROUND_FRICTION;
@@ -842,12 +1710,16 @@ function updateFighterPreMove(
       fighter.state = 'idle';
       fighter.stateFrame = 0;
       fighter.comboHitsTaken = 0;
+      fighter.wallBounceUsed = false;
+      fighter.reversalWindowFrames = 3;
       opponent.comboCount = 0;
       opponent.comboDamage = 0;
+    } else {
+      return;
     }
-    return;
   }
 
+  // Knockdown state.
   if (fighter.state === 'knockdown') {
     if (fighter.grounded) {
       fighter.vx *= GROUND_FRICTION;
@@ -858,13 +1730,19 @@ function updateFighterPreMove(
         fighter.stateFrame = 0;
         fighter.invincibleFrames = 10; // Wakeup invincibility
         fighter.comboHitsTaken = 0;
+        fighter.wallBounceUsed = false;
+        fighter.reversalWindowFrames = 3;
         opponent.comboCount = 0;
         opponent.comboDamage = 0;
+      } else {
+        return;
       }
+    } else {
+      return;
     }
-    return;
   }
 
+  // Blockstun state.
   if (fighter.state === 'blockStand' || fighter.state === 'blockCrouch') {
     fighter.vx *= GROUND_FRICTION;
     if (Math.abs(fighter.vx) < 0.25) fighter.vx = 0;
@@ -872,21 +1750,117 @@ function updateFighterPreMove(
     if (fighter.blockstunFrames <= 0) {
       fighter.state = input.down && allowControl ? 'crouch' : 'idle';
       fighter.stateFrame = 0;
+      fighter.reversalWindowFrames = 3;
+    } else {
+      return;
+    }
+  }
+
+  // Throw attempt (startup / active / whiff recovery; grab hold waits for resolveThrowInteractions).
+  if (fighter.state === 'throwAttempt') {
+    fighter.vx *= GROUND_FRICTION;
+    if (Math.abs(fighter.vx) < 0.25) fighter.vx = 0;
+    if (fighter.throwGrabConnected) {
+      if (fighter.throwTechWindowFrames > 0) {
+        fighter.throwTechWindowFrames -= 1;
+      }
+      return;
+    }
+    const throwMove = def.moves.throw;
+    fighter.moveFrame += 1;
+    if (fighter.moveFrame >= throwMove.totalFrames) {
+      fighter.currentMove = null;
+      fighter.moveFrame = 0;
+      fighter.state = 'idle';
+      fighter.stateFrame = 0;
     }
     return;
   }
 
-  // Check attack start / cancel.
+  // Perfect Parry recovery state (allows fast cancel into attacks or chain-parrying).
+  if (fighter.state === 'parry') {
+    fighter.vx *= GROUND_FRICTION;
+    if (Math.abs(fighter.vx) < 0.25) fighter.vx = 0;
+    fighter.parryFrames -= 1;
+
+    if (allowControl) {
+      const buffered = pickBufferedMove(fighter, state.frame, (m) =>
+        canStartMoveFromNeutral(fighter, m),
+      );
+      if (buffered) {
+        startMove(state, fighter, buffered);
+        return;
+      }
+    }
+
+    if (fighter.parryFrames <= 0) {
+      fighter.state = 'idle';
+      fighter.stateFrame = 0;
+    }
+    return;
+  }
+
+  // Forward Dash state.
+  if (fighter.state === 'dashForward') {
+    fighter.dashFrames -= 1;
+    if (fighter.stateFrame % 3 === 0) {
+      emitAfterimage(state, fighter, 'walk', fighter.stateFrame % 4, def.accentColor, 0.5);
+    }
+    if (fighter.dashFrames <= 4) {
+      fighter.vx *= 0.82;
+    }
+
+    if (allowControl) {
+      const buffered = pickBufferedMove(fighter, state.frame, (m) =>
+        canStartMoveFromNeutral(fighter, m),
+      );
+      if (buffered) {
+        startMove(state, fighter, buffered);
+        return;
+      }
+    }
+
+    if (fighter.dashFrames <= 0) {
+      fighter.vx = 0;
+      fighter.state = 'idle';
+      fighter.stateFrame = 0;
+    }
+    return;
+  }
+
+  // Backward Dash state (8f strike invulnerability set on start).
+  if (fighter.state === 'dashBackward') {
+    fighter.dashFrames -= 1;
+    if (fighter.stateFrame % 3 === 0) {
+      emitAfterimage(state, fighter, 'walk', 2, def.secondaryColor, 0.5);
+    }
+    if (fighter.dashFrames <= 5) {
+      fighter.vx *= 0.8;
+    }
+    if (fighter.dashFrames <= 0) {
+      fighter.vx = 0;
+      fighter.state = 'idle';
+      fighter.stateFrame = 0;
+    }
+    return;
+  }
+
+  // Check attack start / cancel via 6-frame input buffer.
   if (allowControl) {
-    const requested = resolveRequestedMove(fighter, input, state.frame);
-    if (requested) {
-      if (fighter.state === 'attack') {
-        if (canCancelInto(fighter, requested)) {
-          startMove(state, fighter, requested);
-          return;
-        }
-      } else if (canStartMoveFromNeutral(fighter, requested)) {
-        startMove(state, fighter, requested);
+    if (fighter.state === 'attack') {
+      const cancelMove = pickBufferedMove(fighter, state.frame, (m) =>
+        canCancelInto(fighter, m),
+      );
+      if (cancelMove) {
+        startMove(state, fighter, cancelMove);
+        return;
+      }
+    } else {
+      const neutralMove = pickBufferedMove(fighter, state.frame, (m) =>
+        canStartMoveFromNeutral(fighter, m),
+      );
+      if (neutralMove) {
+        startMove(state, fighter, neutralMove);
         return;
       }
     }
@@ -896,6 +1870,11 @@ function updateFighterPreMove(
   if (fighter.state === 'attack' && fighter.currentMove) {
     const move = def.moves[fighter.currentMove];
     fighter.moveFrame += 1;
+
+    // Emit golden afterimage ghosts during EX specials.
+    if (move.isEx && fighter.moveFrame % 3 === 0 && fighter.moveFrame < move.startup + move.active) {
+      emitAfterimage(state, fighter, move.anim.sheet, move.anim.frameIndex, '#ffd700', 0.65);
+    }
 
     if (move.velocityImpulses) {
       for (const imp of move.velocityImpulses) {
@@ -938,6 +1917,7 @@ function updateFighterPreMove(
       fighter.moveConnected = false;
       fighter.moveHitLanded = false;
       fighter.consumedHitIds = [];
+      fighter.armorHitsRemaining = 0;
       fighter.state = fighter.grounded ? (input.down && allowControl ? 'crouch' : 'idle') : 'jump';
       fighter.stateFrame = 0;
     }
@@ -954,6 +1934,12 @@ function updateFighterPreMove(
   }
 
   if (fighter.grounded) {
+    // Double-tap dash forward / backdash.
+    if (requestedDash) {
+      startDash(state, fighter, requestedDash);
+      return;
+    }
+
     if (input.up) {
       const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
       fighter.grounded = false;
@@ -961,7 +1947,8 @@ function updateFighterPreMove(
       fighter.vx = moveDir * def.jumpHorizontalSpeed;
       fighter.state = 'jump';
       fighter.stateFrame = 0;
-      emitVfx(state, 'dust', fighter.x, GROUND_Y, { facing: fighter.facing });
+      fighter.parryWindowFrames = 0;
+      emitDustPuff(state, fighter.x, GROUND_Y, fighter.facing, 3);
       return;
     }
 
@@ -1009,6 +1996,7 @@ function spawnProjectile(
     strength: spec.strength,
     hitHeight: spec.hitHeight,
     knockdown: spec.knockdown,
+    wallBounce: spec.wallBounce,
     hitsRemaining: spec.maxHits,
     hitCooldown: 0,
     hitInterval: spec.hitInterval,
@@ -1036,7 +2024,7 @@ function updatePhysicsAndPushboxes(state: GameState): void {
         fighter.y = GROUND_Y;
         fighter.vy = 0;
         fighter.grounded = true;
-        emitVfx(state, 'dust', fighter.x, GROUND_Y, { facing: fighter.facing });
+        emitDustPuff(state, fighter.x, GROUND_Y, fighter.facing, 3);
 
         if (fighter.state === 'jump') {
           fighter.vx = 0;
@@ -1049,6 +2037,12 @@ function updatePhysicsAndPushboxes(state: GameState): void {
           fighter.consumedHitIds = [];
           fighter.state = 'idle';
           fighter.stateFrame = 0;
+        } else if (fighter.state === 'wallBounce') {
+          fighter.vx *= 0.45;
+          fighter.state = 'knockdown';
+          fighter.stateFrame = 0;
+          fighter.knockdownFrames = 20;
+          fighter.wallBounceFrames = 0;
         } else if (fighter.state === 'knockdown') {
           fighter.vx *= 0.5;
           fighter.knockdownFrames = Math.max(fighter.knockdownFrames, 24);
@@ -1066,7 +2060,12 @@ function updatePhysicsAndPushboxes(state: GameState): void {
 
   // Pushbox separation (only when pushboxes overlap both horizontally and vertically).
   const [f0, f1] = state.fighters;
-  if (f0.state !== 'ko' && f1.state !== 'ko') {
+  if (
+    f0.state !== 'ko' &&
+    f1.state !== 'ko' &&
+    f0.state !== 'thrown' &&
+    f1.state !== 'thrown'
+  ) {
     const p0 = getPushbox(f0);
     const p1 = getPushbox(f1);
     if (rectsOverlap(p0, p1)) {
@@ -1115,6 +2114,7 @@ function resolveMeleeCollisions(
     defenderIndex: PlayerIndex;
     window: MoveHitWindow;
     strength: MoveStrength;
+    wallBounce?: boolean;
     contactX: number;
     contactY: number;
   }
@@ -1143,6 +2143,7 @@ function resolveMeleeCollisions(
           defenderIndex,
           window: win,
           strength: move.strength,
+          wallBounce: Boolean(win.wallBounce),
           contactX: contact.x,
           contactY: contact.y,
         });
@@ -1157,8 +2158,7 @@ function resolveMeleeCollisions(
     attacker.consumedHitIds.push(hit.window.hitId);
     attacker.moveConnected = true;
 
-    const beforeHealth = defender.health;
-    applyHitResolution(state, attacker, defender, inputs[hit.defenderIndex], {
+    const outcome = applyHitResolution(state, attacker, defender, inputs[hit.defenderIndex], {
       damage: hit.window.damage,
       chipDamage: hit.window.chipDamage,
       hitstun: hit.window.hitstun,
@@ -1166,6 +2166,7 @@ function resolveMeleeCollisions(
       knockbackX: hit.window.knockbackX,
       knockbackY: hit.window.knockbackY,
       knockdown: hit.window.knockdown,
+      wallBounce: hit.wallBounce,
       hitHeight: hit.window.hitHeight,
       hitstop: hit.window.hitstop,
       strength: hit.strength,
@@ -1176,7 +2177,7 @@ function resolveMeleeCollisions(
       contactX: hit.contactX,
       contactY: hit.contactY,
     });
-    if (defender.health < beforeHealth) {
+    if (outcome === 'hit') {
       attacker.moveHitLanded = true;
     }
   }
@@ -1241,6 +2242,7 @@ function updateProjectiles(
         knockbackX: isFinalProjectileHit ? p.knockbackX : Math.min(p.knockbackX, 4.5),
         knockbackY: isFinalProjectileHit ? p.knockbackY : Math.max(p.knockbackY, -2.5),
         knockdown: p.knockdown && isFinalProjectileHit,
+        wallBounce: p.wallBounce && isFinalProjectileHit,
         hitHeight: p.hitHeight,
         hitstop: p.hitstop,
         strength: p.strength,
@@ -1252,7 +2254,10 @@ function updateProjectiles(
         contactY: contact.y,
       });
 
-      if (attacker.state === 'attack' && attacker.currentMove === 'special1') {
+      if (
+        attacker.state === 'attack' &&
+        (attacker.currentMove === 'special1' || attacker.currentMove === 'exSpecial1')
+      ) {
         attacker.moveConnected = true;
       }
 
@@ -1265,6 +2270,63 @@ function updateProjectiles(
   }
 
   state.projectiles = state.projectiles.filter((p) => p.active);
+}
+
+function updateTrainingMode(state: GameState): void {
+  if (state.mode !== 'training') return;
+
+  // Timer stays frozen at 99 / infinite.
+  state.roundTimerFrames = ROUND_TIME_SECONDS * FPS;
+  state.roundTimerSeconds = ROUND_TIME_SECONDS;
+
+  for (const f of state.fighters) {
+    const inComboOrStun =
+      f.state === 'hitstun' ||
+      f.state === 'knockdown' ||
+      f.state === 'wallBounce' ||
+      f.state === 'thrown' ||
+      f.comboHitsTaken > 0;
+
+    // Reset after-first-hit dummy guard once defender has been idle briefly.
+    if (!inComboOrStun && f.state !== 'blockStand' && f.state !== 'blockCrouch') {
+      if (f.trainingHpIdleFrames >= 30) {
+        f.trainingGuardActive = false;
+      }
+    }
+
+    // Smooth HP regeneration 60 frames after hitstun/combo ends.
+    if (state.trainingConfig.autoRegenHp) {
+      if (inComboOrStun) {
+        f.trainingHpIdleFrames = 0;
+      } else if (f.health < f.maxHealth) {
+        f.trainingHpIdleFrames += 1;
+        if (f.trainingHpIdleFrames >= TRAINING_HP_REGEN_DELAY) {
+          const regenStep = Math.ceil(f.maxHealth * 0.04);
+          f.health = Math.min(f.maxHealth, f.health + regenStep);
+        }
+      } else {
+        f.trainingHpIdleFrames = 0;
+      }
+    }
+
+    // Smooth super meter refill back to 100 after 90 frames of idle.
+    if (state.trainingConfig.autoRegenMeter) {
+      const isBusy =
+        f.state === 'attack' ||
+        f.state === 'throwAttempt' ||
+        inComboOrStun;
+      if (isBusy) {
+        f.trainingMeterIdleFrames = 0;
+      } else if (f.superMeter < f.maxSuperMeter) {
+        f.trainingMeterIdleFrames += 1;
+        if (f.trainingMeterIdleFrames >= TRAINING_METER_REGEN_DELAY) {
+          f.superMeter = Math.min(f.maxSuperMeter, f.superMeter + 5);
+        }
+      } else {
+        f.trainingMeterIdleFrames = 0;
+      }
+    }
+  }
 }
 
 function triggerKo(state: GameState): void {
@@ -1370,7 +2432,10 @@ function handleTimeOver(state: GameState): void {
   finalizeRoundOutcome(state);
 }
 
-function savePrevInputs(fighters: [FighterState, FighterState], inputs: [InputState, InputState]): void {
+function savePrevInputs(
+  fighters: [FighterState, FighterState],
+  inputs: [InputState, InputState],
+): void {
   fighters[0].prevInput = { ...inputs[0] };
   fighters[1].prevInput = { ...inputs[1] };
 }
@@ -1384,7 +2449,9 @@ export function stepGame(
 ): GameState {
   state.frame += 1;
   state.vfxEvents = [];
+  state.sparkEvents = [];
   updateScreenShake(state);
+  updateTransientEffects(state);
 
   // Match End: hold final pose until rematch() is invoked.
   if (state.phase === 'matchEnd') {
@@ -1462,24 +2529,30 @@ export function stepGame(
       state.superFlashOwner = null;
       state.superFlashMoveName = '';
     }
-    // Preserve direction buffers during freeze without consuming rising button edges.
+    // Preserve direction buffers and buffer rising button presses during freeze.
     recordDirection(state.fighters[0], inputs[0], state.frame);
     recordDirection(state.fighters[1], inputs[1], state.frame);
+    bufferMoveInput(state.fighters[0], inputs[0], state.frame);
+    bufferMoveInput(state.fighters[1], inputs[1], state.frame);
+    savePrevInputs(state.fighters, inputs);
     return state;
   }
 
-  // Hitstop freeze frames: pause fighter motion & timers, preserve button presses for cancel buffering.
+  // Hitstop freeze frames: pause fighter motion & timers, buffer cancel/parry inputs cleanly.
   if (state.hitstopFrames > 0) {
     state.hitstopFrames -= 1;
     recordDirection(state.fighters[0], inputs[0], state.frame);
     recordDirection(state.fighters[1], inputs[1], state.frame);
+    bufferMoveInput(state.fighters[0], inputs[0], state.frame);
+    bufferMoveInput(state.fighters[1], inputs[1], state.frame);
+    savePrevInputs(state.fighters, inputs);
     return state;
   }
 
   // 1. Auto-facing for grounded neutral fighters.
   updateAutoFacing(state.fighters);
 
-  // 2. Process inputs, attacks, cancels, and movement intents.
+  // 2. Process inputs, dashes, parries, attacks, cancels, and movement intents.
   updateFighterPreMove(state, state.fighters[0], state.fighters[1], inputs[0], true);
   updateFighterPreMove(state, state.fighters[1], state.fighters[0], inputs[1], true);
 
@@ -1492,22 +2565,31 @@ export function stepGame(
   // 3. Apply velocity, gravity, ground landing, stage wall bounds, and pushbox separation.
   updatePhysicsAndPushboxes(state);
 
-  // 4. Resolve melee hitbox vs hurtbox collisions.
+  // 4. Resolve throws, throw techs, and throw slams.
+  resolveThrowInteractions(state, inputs);
+
+  // 5. Resolve melee hitbox vs hurtbox collisions.
   resolveMeleeCollisions(state, inputs);
 
-  // 5. Advance projectiles and resolve clashes / hits.
+  // 6. Advance projectiles and resolve clashes / hits.
   updateProjectiles(state, inputs);
 
-  // 6. Save previous inputs for rising-edge detection next frame.
+  // 7. Save previous inputs for rising-edge detection next frame.
   savePrevInputs(state.fighters, inputs);
 
-  // 7. Check for KO!
+  // 8. Training mode infinite timer & regeneration (skips KO / time-over).
+  if (state.mode === 'training') {
+    updateTrainingMode(state);
+    return state;
+  }
+
+  // 9. Check for KO!
   if (state.fighters[0].health <= 0 || state.fighters[1].health <= 0) {
     triggerKo(state);
     return state;
   }
 
-  // 8. Tick round timer.
+  // 10. Tick round timer.
   if (state.roundTimerFrames > 0) {
     state.roundTimerFrames -= 1;
     state.roundTimerSeconds = Math.ceil(state.roundTimerFrames / FPS);

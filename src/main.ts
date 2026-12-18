@@ -2,15 +2,17 @@ import './style.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from './engine/ai';
 import { ArcadeAudio } from './engine/audio';
 import { createGameState, rematch, stepGame } from './engine/combat';
-import { getFighterDef } from './engine/fighters';
+import { getFighterDef, ROSTER_ORDER } from './engine/fighters';
 import { GameMode, InputManager } from './engine/input';
 import { ArcadeRenderer } from './engine/renderer';
 import {
   createEmptyInput,
+  EX_METER_COST,
   FighterId,
   FPS,
   GameState,
   MAX_SUPER_METER,
+  StageId,
 } from './engine/types';
 import { ArcadeHud, ScreenMode, UiConfigSnapshot } from './ui/hud';
 
@@ -18,6 +20,7 @@ const STEP_MS = 1000 / FPS;
 const MAX_FRAME_DELTA_MS = 100;
 const MAX_STEPS_PER_FRAME = 4;
 const MATCH_END_MODAL_DELAY_FRAMES = 72; // ~1.2s so victory pose & banner shine first
+const ARCADE_TOTAL_STAGES = 3;
 
 function requireEl<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -27,6 +30,11 @@ function requireEl<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+function buildArcadeLadder(firstOpponent: FighterId): FighterId[] {
+  const others = ROSTER_ORDER.filter((id) => id !== firstOpponent);
+  return [firstOpponent, ...others];
+}
+
 class NeonBreakerApp {
   private renderer: ArcadeRenderer;
   private audio: ArcadeAudio;
@@ -34,11 +42,25 @@ class NeonBreakerApp {
   private hud: ArcadeHud;
 
   private screen: ScreenMode = 'title';
-  private mode: GameMode = '1p';
+  private mode: GameMode = 'arcade';
   private difficulty: AiDifficulty = 'normal';
   private p1Fighter: FighterId = 'kael';
   private p2Fighter: FighterId = 'yumi';
+  private stageId: StageId = 'neon_rooftop';
   private controlsCollapsed = false;
+
+  // Arcade ladder progression
+  private arcadeLadder: FighterId[] = ['yumi', 'gaius', 'kael'];
+  private arcadeStage = 1;
+
+  // Training mode live toggles
+  private debugHitboxes = false;
+  private dummyGuardEnabled = false;
+
+  // Move List modal state
+  private showMoveList = false;
+  private moveListTab: 0 | 1 = 0;
+  private moveListReturnScreen: ScreenMode = 'title';
 
   private state: GameState;
   private aiState: AiState;
@@ -62,7 +84,11 @@ class NeonBreakerApp {
     this.audio = new ArcadeAudio();
     this.renderer = new ArcadeRenderer(canvas);
 
-    this.state = createGameState(this.p1Fighter, this.p2Fighter, { skipIntro: true });
+    this.state = createGameState(this.p1Fighter, this.p2Fighter, {
+      skipIntro: true,
+      mode: this.mode,
+      stageId: this.stageId,
+    });
     this.aiState = createAiState(this.difficulty, Date.now() & 0xffffffff);
 
     this.input = new InputManager(
@@ -78,8 +104,10 @@ class NeonBreakerApp {
         onFirstGesture: () => this.audio.unlock(),
         onPauseToggle: () => this.handlePauseToggle(),
         onTouchVisibilityChange: () => this.syncUi(),
+        onGamepadConnectionChange: () => this.syncUi(),
       },
     );
+    this.input.setMode(this.mode);
 
     this.hud = new ArcadeHud(shellEl, hudLayer, overlayLayer, controlsBar, {
       onSelectMode: (m) => {
@@ -101,15 +129,50 @@ class NeonBreakerApp {
         if (player === 0) this.p1Fighter = id;
         else this.p2Fighter = id;
         // Refresh live background attract fighters on Title/Select screen
-        this.state = createGameState(this.p1Fighter, this.p2Fighter, { skipIntro: true });
+        this.state = createGameState(this.p1Fighter, this.p2Fighter, {
+          skipIntro: true,
+          mode: this.mode,
+          stageId: this.stageId,
+        });
         this.renderer.resetTransientVfx();
         this.syncUi();
       },
+      onSelectStage: (stageId) => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.setStage(stageId);
+        this.syncUi();
+      },
       onStartFight: () => this.startMatch(),
+      onNextArcadeStage: () => this.advanceArcadeStage(),
       onResume: () => this.resumeMatch(),
       onRematch: () => this.rematchCurrent(),
       onBackToSelect: () => this.returnToTitle(),
       onTogglePause: () => this.handlePauseToggle(),
+      onOpenMoveList: (player) => this.openMoveList(player),
+      onCloseMoveList: () => this.closeMoveList(),
+      onSelectMoveListTab: (player) => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.moveListTab = player;
+        this.syncUi();
+      },
+      onToggleHitboxes: () => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.debugHitboxes = !this.debugHitboxes;
+        this.state.debugHitboxes = this.debugHitboxes;
+        this.state.trainingConfig.showHitboxes = this.debugHitboxes;
+        this.syncUi();
+      },
+      onToggleDummyGuard: () => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.dummyGuardEnabled = !this.dummyGuardEnabled;
+        this.state.trainingConfig.dummyGuard = this.dummyGuardEnabled ? 'always' : 'off';
+        this.state.fighters[1].trainingGuardActive = false;
+        this.syncUi();
+      },
       onToggleSfx: () => {
         this.audio.unlock();
         this.audio.toggleSfx();
@@ -153,6 +216,7 @@ class NeonBreakerApp {
 
     window.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (this.showMoveList) return;
       if (this.screen === 'title' && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
         this.startMatch();
@@ -163,7 +227,11 @@ class NeonBreakerApp {
         e.code === 'Enter'
       ) {
         e.preventDefault();
-        this.rematchCurrent();
+        if (this.canAdvanceArcadeStage()) {
+          this.advanceArcadeStage();
+        } else {
+          this.rematchCurrent();
+        }
       }
     });
 
@@ -171,11 +239,23 @@ class NeonBreakerApp {
     requestAnimationFrame(this.loop);
   }
 
+  private canAdvanceArcadeStage(): boolean {
+    return (
+      this.mode === 'arcade' &&
+      this.state.phase === 'matchEnd' &&
+      this.state.matchWinner === 0 &&
+      this.arcadeStage < ARCADE_TOTAL_STAGES
+    );
+  }
+
   private buildUiSnapshot(): UiConfigSnapshot {
     const showMatchEnd =
       this.screen === 'playing' &&
+      !this.showMoveList &&
       this.state.phase === 'matchEnd' &&
       this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES;
+
+    const canAdvanceArcade = showMatchEnd && this.canAdvanceArcadeStage();
 
     let matchEndTitle = 'MATCH COMPLETE';
     let matchEndSubtitle = 'READY FOR ANOTHER ROUND?';
@@ -185,11 +265,23 @@ class NeonBreakerApp {
       const who =
         this.state.matchWinner === 0
           ? 'PLAYER 1'
-          : this.mode === '2p'
+          : this.mode === 'local2p'
             ? 'PLAYER 2'
             : 'CPU';
-      matchEndTitle = `${def.name} WINS!`;
-      matchEndSubtitle = `${who} TAKES THE MATCH (${this.state.roundWins[0]} - ${this.state.roundWins[1]})`;
+      if (
+        this.mode === 'arcade' &&
+        this.state.matchWinner === 0 &&
+        this.arcadeStage >= ARCADE_TOTAL_STAGES
+      ) {
+        matchEndTitle = 'ARCADE CLEAR!';
+        matchEndSubtitle = `${def.name} CONQUERED ALL ${ARCADE_TOTAL_STAGES} STAGES (${this.state.roundWins[0]} - ${this.state.roundWins[1]})`;
+      } else if (canAdvanceArcade) {
+        matchEndTitle = `STAGE ${this.arcadeStage} CLEAR!`;
+        matchEndSubtitle = `${def.name} ADVANCES TO STAGE ${this.arcadeStage + 1}/${ARCADE_TOTAL_STAGES}`;
+      } else {
+        matchEndTitle = `${def.name} WINS!`;
+        matchEndSubtitle = `${who} TAKES THE MATCH (${this.state.roundWins[0]} - ${this.state.roundWins[1]})`;
+      }
     }
 
     return {
@@ -198,11 +290,20 @@ class NeonBreakerApp {
       difficulty: this.difficulty,
       p1Fighter: this.p1Fighter,
       p2Fighter: this.p2Fighter,
+      stageId: this.stageId,
+      arcadeStage: this.arcadeStage,
+      arcadeTotalStages: ARCADE_TOTAL_STAGES,
+      canAdvanceArcade,
       layout: this.input.getLayout(),
       sfxEnabled: this.audio.isSfxEnabled(),
       bgmEnabled: this.audio.isBgmEnabled(),
       touchUiEnabled: this.input.isTouchUiEnabled(),
       controlsCollapsed: this.controlsCollapsed,
+      gamepadConnectedCount: this.input.getConnectedGamepadCount(),
+      debugHitboxes: this.debugHitboxes,
+      dummyGuardEnabled: this.dummyGuardEnabled,
+      showMoveList: this.showMoveList,
+      moveListTab: this.moveListTab,
       showMatchEndModal: showMatchEnd,
       matchEndTitle,
       matchEndSubtitle,
@@ -213,24 +314,81 @@ class NeonBreakerApp {
     if (!this.input || !this.hud) return;
     const snap = this.buildUiSnapshot();
     this.input.setGameplayTouchVisible(
-      this.screen === 'playing' && !snap.showMatchEndModal,
+      this.screen === 'playing' && !this.showMoveList && !snap.showMatchEndModal,
     );
     this.hud.syncOverlaysAndControls(snap);
     this.hud.updateFightHud(this.state, snap);
   }
 
+  public setStage(stageId: StageId): void {
+    this.stageId = stageId;
+    this.state.stageId = stageId;
+    this.renderer.resetTransientVfx();
+  }
+
   private startMatch(): void {
     this.audio.unlock();
     this.audio.playUiConfirm();
+    this.audio.resetClutch();
     this.audio.startBgm();
 
+    if (this.mode === 'arcade') {
+      this.arcadeLadder = buildArcadeLadder(this.p2Fighter);
+      this.arcadeStage = 1;
+      this.p2Fighter = this.arcadeLadder[0];
+    }
+
     this.screen = 'playing';
+    this.showMoveList = false;
     this.matchEndFrames = 0;
     this.input.setMode(this.mode);
     this.input.clearAllInputs();
 
-    this.state = createGameState(this.p1Fighter, this.p2Fighter, { skipIntro: false });
+    const isTraining = this.mode === 'training';
+    this.state = createGameState(this.p1Fighter, this.p2Fighter, {
+      skipIntro: isTraining,
+      mode: this.mode,
+      stageId: this.stageId,
+      debugHitboxes: isTraining ? this.debugHitboxes : false,
+      trainingConfig: {
+        dummyGuard: this.dummyGuardEnabled ? 'always' : 'off',
+        autoRegenHp: true,
+        autoRegenMeter: true,
+        showHitboxes: isTraining ? this.debugHitboxes : false,
+      },
+    });
     this.aiState = createAiState(this.difficulty, (Date.now() ^ 0x9e3779b9) >>> 0);
+    this.renderer.resetTransientVfx();
+    this.hud.resetDrainBars();
+    if (!isTraining) {
+      this.audio.playAnnouncerRound();
+    }
+    this.syncUi();
+  }
+
+  private advanceArcadeStage(): void {
+    if (!this.canAdvanceArcadeStage()) return;
+    this.audio.unlock();
+    this.audio.playUiConfirm();
+    this.audio.resetClutch();
+    this.audio.startBgm();
+
+    this.arcadeStage += 1;
+    const nextOpponent = this.arcadeLadder[(this.arcadeStage - 1) % this.arcadeLadder.length];
+    this.p2Fighter = nextOpponent;
+    this.stageId = this.stageId === 'neon_rooftop' ? 'shibuya_skyrail' : 'neon_rooftop';
+
+    this.screen = 'playing';
+    this.showMoveList = false;
+    this.matchEndFrames = 0;
+    this.input.clearAllInputs();
+
+    this.state = createGameState(this.p1Fighter, this.p2Fighter, {
+      skipIntro: false,
+      mode: 'arcade',
+      stageId: this.stageId,
+    });
+    this.aiState = createAiState(this.difficulty, (Date.now() ^ (this.arcadeStage * 0x27d4eb2d)) >>> 0);
     this.renderer.resetTransientVfx();
     this.hud.resetDrainBars();
     this.audio.playAnnouncerRound();
@@ -240,35 +398,85 @@ class NeonBreakerApp {
   private rematchCurrent(): void {
     this.audio.unlock();
     this.audio.playUiConfirm();
+    this.audio.resetClutch();
     this.audio.startBgm();
 
     this.screen = 'playing';
+    this.showMoveList = false;
     this.matchEndFrames = 0;
     this.input.clearAllInputs();
 
-    rematch(this.state, this.p1Fighter, this.p2Fighter, { skipIntro: false });
+    const isTraining = this.mode === 'training';
+    rematch(this.state, this.p1Fighter, this.p2Fighter, {
+      skipIntro: isTraining,
+      mode: this.mode,
+      stageId: this.stageId,
+      debugHitboxes: isTraining ? this.debugHitboxes : false,
+      trainingConfig: {
+        dummyGuard: this.dummyGuardEnabled ? 'always' : 'off',
+        autoRegenHp: true,
+        autoRegenMeter: true,
+        showHitboxes: isTraining ? this.debugHitboxes : false,
+      },
+    });
     this.aiState = createAiState(this.difficulty, (Date.now() ^ 0x51a7c0de) >>> 0);
     this.renderer.resetTransientVfx();
     this.hud.resetDrainBars();
-    this.audio.playAnnouncerRound();
+    if (!isTraining) {
+      this.audio.playAnnouncerRound();
+    }
     this.syncUi();
   }
 
   private returnToTitle(): void {
     this.audio.unlock();
     this.audio.playUiSelect();
+    this.audio.resetClutch();
     this.audio.stopBgm();
 
     this.screen = 'title';
+    this.showMoveList = false;
     this.matchEndFrames = 0;
     this.input.clearAllInputs();
-    this.state = createGameState(this.p1Fighter, this.p2Fighter, { skipIntro: true });
+    this.state = createGameState(this.p1Fighter, this.p2Fighter, {
+      skipIntro: true,
+      mode: this.mode,
+      stageId: this.stageId,
+    });
     this.renderer.resetTransientVfx();
     this.hud.resetDrainBars();
     this.syncUi();
   }
 
+  private openMoveList(player?: 0 | 1): void {
+    this.audio.unlock();
+    this.audio.playUiSelect();
+    if (!this.showMoveList) {
+      this.moveListReturnScreen = this.screen;
+    }
+    if (this.screen === 'playing') {
+      this.screen = 'paused';
+    }
+    this.moveListTab = player ?? 0;
+    this.showMoveList = true;
+    this.input.clearAllInputs();
+    this.syncUi();
+  }
+
+  private closeMoveList(): void {
+    if (!this.showMoveList) return;
+    this.audio.playUiSelect();
+    this.showMoveList = false;
+    this.screen = this.moveListReturnScreen;
+    this.input.clearAllInputs();
+    this.syncUi();
+  }
+
   private handlePauseToggle(): void {
+    if (this.showMoveList) {
+      this.closeMoveList();
+      return;
+    }
     if (this.screen === 'playing' && this.state.phase !== 'matchEnd') {
       this.audio.playUiSelect();
       this.screen = 'paused';
@@ -282,6 +490,7 @@ class NeonBreakerApp {
   private resumeMatch(): void {
     if (this.screen !== 'paused') return;
     this.audio.playUiSelect();
+    this.showMoveList = false;
     this.screen = 'playing';
     this.input.clearAllInputs();
     this.syncUi();
@@ -289,7 +498,7 @@ class NeonBreakerApp {
 
   private stepSimulation(): void {
     if (this.screen === 'title') {
-      // Gentle idle animation on live rooftop stage behind Title/Character Select
+      // Gentle idle animation on live stage behind Title/Character Select
       for (const f of this.state.fighters) {
         f.stateFrame += 1;
       }
@@ -297,13 +506,13 @@ class NeonBreakerApp {
       return;
     }
 
-    if (this.screen === 'paused') {
+    if (this.screen === 'paused' || this.showMoveList) {
       return;
     }
 
     const p1Input = this.input.samplePlayer1();
     const p2Input =
-      this.mode === '2p'
+      this.mode === 'local2p'
         ? this.input.samplePlayer2()
         : this.state.phase === 'fighting'
           ? computeAiInput(this.state, 1, this.aiState)
@@ -314,8 +523,9 @@ class NeonBreakerApp {
     this.audio.handleStepEvents(prevAudio, this.state);
     this.renderer.ingestSimulationTick(this.state);
 
-    // Update pulsing SUPER touch button glow
+    // Update pulsing SUPER and EX touch button glows
     this.input.setSuperReady(this.state.fighters[0].superMeter >= MAX_SUPER_METER);
+    this.input.setExReady(this.state.fighters[0].superMeter >= EX_METER_COST);
 
     if (this.state.phase === 'matchEnd') {
       this.matchEndFrames += 1;
@@ -326,6 +536,9 @@ class NeonBreakerApp {
   }
 
   private loop = (timestamp: number): void => {
+    // Poll Bluetooth/USB Gamepads every animation frame (even when paused/on title)
+    this.input.pollGamepads();
+
     if (this.lastTimestamp === 0) {
       this.lastTimestamp = timestamp;
     }

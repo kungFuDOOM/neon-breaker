@@ -1,7 +1,7 @@
 import { AiDifficulty } from '../engine/ai';
 import { getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
-import { FighterId, GameState, MAX_SUPER_METER } from '../engine/types';
+import { FighterId, GameState, MAX_SUPER_METER, MoveListEntry, StageId } from '../engine/types';
 
 export type ScreenMode = 'title' | 'playing' | 'paused';
 
@@ -9,11 +9,18 @@ export interface HudCallbacks {
   onSelectMode: (mode: GameMode) => void;
   onSelectDifficulty: (diff: AiDifficulty) => void;
   onSelectFighter: (player: 0 | 1, id: FighterId) => void;
+  onSelectStage: (stageId: StageId) => void;
   onStartFight: () => void;
+  onNextArcadeStage: () => void;
   onResume: () => void;
   onRematch: () => void;
   onBackToSelect: () => void;
   onTogglePause: () => void;
+  onOpenMoveList: (player?: 0 | 1) => void;
+  onCloseMoveList: () => void;
+  onSelectMoveListTab: (player: 0 | 1) => void;
+  onToggleHitboxes: () => void;
+  onToggleDummyGuard: () => void;
   onToggleSfx: () => void;
   onToggleBgm: () => void;
   onToggleLayout: () => void;
@@ -27,26 +34,109 @@ export interface UiConfigSnapshot {
   difficulty: AiDifficulty;
   p1Fighter: FighterId;
   p2Fighter: FighterId;
+  stageId: StageId;
+  arcadeStage: number;
+  arcadeTotalStages: number;
+  canAdvanceArcade: boolean;
   layout: SinglePlayerLayout;
   sfxEnabled: boolean;
   bgmEnabled: boolean;
   touchUiEnabled: boolean;
   controlsCollapsed: boolean;
+  gamepadConnectedCount: number;
+  debugHitboxes: boolean;
+  dummyGuardEnabled: boolean;
+  showMoveList: boolean;
+  moveListTab: 0 | 1;
   showMatchEndModal: boolean;
   matchEndTitle: string;
   matchEndSubtitle: string;
 }
 
-const FIGHTER_STYLE_DESC: Record<FighterId, string> = {
-  kael: 'Ember Wave / Rising Dragon',
-  yumi: 'Phase Slash / Flash Step',
-};
+const MODE_OPTIONS: Array<{ id: GameMode; label: string }> = [
+  { id: 'arcade', label: 'ARCADE' },
+  { id: 'vsCpu', label: 'VS CPU' },
+  { id: 'local2p', label: '2P LOCAL' },
+  { id: 'training', label: 'TRAINING' },
+];
 
 const DIFFICULTY_LABELS: Array<{ id: AiDifficulty; label: string }> = [
   { id: 'easy', label: 'NORMAL' },
   { id: 'normal', label: 'ARCADE' },
   { id: 'hard', label: 'MASTER' },
 ];
+
+const STAGE_OPTIONS: Array<{
+  id: StageId;
+  name: string;
+  sub: string;
+  thumb: string;
+}> = [
+  {
+    id: 'neon_rooftop',
+    name: 'NEO TOKYO ROOFTOP',
+    sub: 'RAIN // NEON SKYLINE',
+    thumb: 'sprites/stage_neon_rooftop.jpg',
+  },
+  {
+    id: 'shibuya_skyrail',
+    name: 'SHIBUYA SKYRAIL',
+    sub: 'SUNSET // BULLET TRAIN',
+    thumb: 'sprites/stage_shibuya_skyrail.jpg',
+  },
+];
+
+const SYSTEM_MECHANICS: Array<{ title: string; input: string; desc: string }> = [
+  {
+    title: 'PERFECT PARRY',
+    input: 'TAP → ON HIT',
+    desc: 'Tap Forward right before impact for 0 damage, +15% meter, and punish advantage.',
+  },
+  {
+    title: 'DASH / BACKDASH',
+    input: '2× → / 2× ←',
+    desc: 'Double-tap Forward to rush in or Back to evade with 8f strike invulnerability.',
+  },
+  {
+    title: 'THROW & TECH',
+    input: 'THROW / L + K',
+    desc: 'Breaks guarding opponents up close. Press Throw right as you are grabbed to Tech.',
+  },
+  {
+    title: 'EX OVERDRIVE',
+    input: 'EX+SP / H+SP',
+    desc: 'Spend 50% Super Meter for armored, faster, or multi-hit powered-up Specials.',
+  },
+  {
+    title: 'WALL BOUNCE',
+    input: 'EX SP2 / CORNER',
+    desc: 'Land EX SP2, Oni Charge, or Oni Haymaker near the corner to bounce & extend combos.',
+  },
+];
+
+function renderStatBar(label: string, value: number): string {
+  const clamped = Math.max(1, Math.min(5, Math.round(value)));
+  let pips = '';
+  for (let i = 1; i <= 5; i++) {
+    pips += `<span class="stat-pip ${i <= clamped ? 'filled' : ''}"></span>`;
+  }
+  return `
+    <div class="stat-row">
+      <span class="stat-label">${label}</span>
+      <span class="stat-bar">${pips}</span>
+    </div>
+  `;
+}
+
+function getMoveTag(entry: MoveListEntry): { label: string; cls: string } {
+  if (entry.category === 'super') return { label: 'SUPER', cls: 'tag-super' };
+  if (entry.id === 'exSpecial1' || entry.id === 'exSpecial2') {
+    return { label: 'EX', cls: 'tag-ex' };
+  }
+  if (entry.category === 'special') return { label: 'SPECIAL', cls: 'tag-special' };
+  if (entry.category === 'throw') return { label: 'THROW', cls: 'tag-throw' };
+  return { label: 'NORMAL', cls: 'tag-normal' };
+}
 
 export class ArcadeHud {
   private hudLayer: HTMLElement;
@@ -79,9 +169,15 @@ export class ArcadeHud {
   private roundBadgeEl!: HTMLElement;
   private utilSfxBtn!: HTMLButtonElement;
   private utilBgmBtn!: HTMLButtonElement;
+  private utilMovesBtn!: HTMLButtonElement;
   private utilTouchBtn!: HTMLButtonElement;
   private utilLegendBtn!: HTMLButtonElement;
   private utilPauseBtn!: HTMLButtonElement;
+  private utilPadBadge!: HTMLElement;
+
+  private trainingBarEl!: HTMLElement;
+  private utilHitboxesBtn!: HTMLButtonElement;
+  private utilGuardBtn!: HTMLButtonElement;
 
   // Smooth red delayed-damage drain state
   private drainRatio: [number, number] = [1, 1];
@@ -90,6 +186,7 @@ export class ArcadeHud {
 
   private lastMountedFighters: [FighterId | null, FighterId | null] = [null, null];
   private lastOverlaySignature = '';
+  private lastControlsSignature = '';
 
   constructor(
     shellEl: HTMLElement,
@@ -139,9 +236,15 @@ export class ArcadeHud {
           <div class="hud-utility-bar">
             <button type="button" id="util-sfx" class="util-btn active" title="Toggle Sound Effects">SFX</button>
             <button type="button" id="util-bgm" class="util-btn active" title="Toggle Fight Music">BGM</button>
+            <button type="button" id="util-moves" class="util-btn" title="Open Fighter Move List">MOVES</button>
             <button type="button" id="util-touch" class="util-btn" title="Toggle Touch Controls">TOUCH</button>
             <button type="button" id="util-legend" class="util-btn" title="Show/Hide Controls Bar">KEYS</button>
-            <button type="button" id="util-pause" class="util-btn" title="Pause Match (Esc)">II</button>
+            <button type="button" id="util-pause" class="util-btn" title="Pause Match (Esc / Start)">II</button>
+            <span id="util-pad-badge" class="pad-badge hidden" title="Bluetooth Gamepad Connected">PAD</span>
+          </div>
+          <div id="hud-training-bar" class="hud-training-bar hidden">
+            <button type="button" id="util-hitboxes" class="util-btn training-pill" title="Toggle Hitbox / Hurtbox Overlay">HITBOXES</button>
+            <button type="button" id="util-guard" class="util-btn training-pill" title="Toggle Training Dummy Auto-Guard">GUARD</button>
           </div>
         </div>
 
@@ -237,15 +340,24 @@ export class ArcadeHud {
 
     this.utilSfxBtn = this.hudLayer.querySelector('#util-sfx')!;
     this.utilBgmBtn = this.hudLayer.querySelector('#util-bgm')!;
+    this.utilMovesBtn = this.hudLayer.querySelector('#util-moves')!;
     this.utilTouchBtn = this.hudLayer.querySelector('#util-touch')!;
     this.utilLegendBtn = this.hudLayer.querySelector('#util-legend')!;
     this.utilPauseBtn = this.hudLayer.querySelector('#util-pause')!;
+    this.utilPadBadge = this.hudLayer.querySelector('#util-pad-badge')!;
+
+    this.trainingBarEl = this.hudLayer.querySelector('#hud-training-bar')!;
+    this.utilHitboxesBtn = this.hudLayer.querySelector('#util-hitboxes')!;
+    this.utilGuardBtn = this.hudLayer.querySelector('#util-guard')!;
 
     this.utilSfxBtn.addEventListener('click', () => this.cb.onToggleSfx());
     this.utilBgmBtn.addEventListener('click', () => this.cb.onToggleBgm());
+    this.utilMovesBtn.addEventListener('click', () => this.cb.onOpenMoveList(0));
     this.utilTouchBtn.addEventListener('click', () => this.cb.onToggleTouchUi());
     this.utilLegendBtn.addEventListener('click', () => this.cb.onToggleControlsBar());
     this.utilPauseBtn.addEventListener('click', () => this.cb.onTogglePause());
+    this.utilHitboxesBtn.addEventListener('click', () => this.cb.onToggleHitboxes());
+    this.utilGuardBtn.addEventListener('click', () => this.cb.onToggleDummyGuard());
   }
 
   public resetDrainBars(): void {
@@ -258,6 +370,8 @@ export class ArcadeHud {
     const showHud = config.screen !== 'title';
     this.hudLayer.classList.toggle('hidden', !showHud);
     if (!showHud) return;
+
+    const isTraining = config.mode === 'training';
 
     // Update fighter metadata if fighters changed
     const f0Id = state.fighters[0].fighterId;
@@ -281,19 +395,30 @@ export class ArcadeHud {
     }
 
     this.p1TagEl.textContent = 'P1';
-    this.p2TagEl.textContent = config.mode === '2p' ? 'P2' : 'CPU';
+    this.p2TagEl.textContent =
+      config.mode === 'local2p' ? 'P2' : isTraining ? 'DUMMY' : 'CPU';
 
     // Update timer & round badge
-    const secs = Math.max(0, Math.min(99, state.roundTimerSeconds));
-    this.timerEl.textContent = secs.toString().padStart(2, '0');
-    this.timerEl.classList.toggle('low', secs <= 10 && state.phase === 'fighting');
+    if (isTraining) {
+      this.timerEl.textContent = '∞';
+      this.timerEl.classList.remove('low');
+      this.timerEl.classList.add('infinite');
+      this.roundBadgeEl.textContent = 'TRAINING MODE';
+    } else {
+      const secs = Math.max(0, Math.min(99, state.roundTimerSeconds));
+      this.timerEl.textContent = secs.toString().padStart(2, '0');
+      this.timerEl.classList.remove('infinite');
+      this.timerEl.classList.toggle('low', secs <= 10 && state.phase === 'fighting');
 
-    const isFinalRound =
-      state.roundWins[0] === state.roundsToWin - 1 &&
-      state.roundWins[1] === state.roundsToWin - 1;
-    this.roundBadgeEl.textContent = isFinalRound
-      ? 'FINAL ROUND'
-      : `ROUND ${state.roundNumber}`;
+      const isFinalRound =
+        state.roundWins[0] === state.roundsToWin - 1 &&
+        state.roundWins[1] === state.roundsToWin - 1;
+      const roundText = isFinalRound ? 'FINAL ROUND' : `ROUND ${state.roundNumber}`;
+      this.roundBadgeEl.textContent =
+        config.mode === 'arcade'
+          ? `STAGE ${config.arcadeStage}/${config.arcadeTotalStages} · ${roundText}`
+          : roundText;
+    }
 
     // Update utility toggle states
     this.utilSfxBtn.classList.toggle('active', config.sfxEnabled);
@@ -304,9 +429,27 @@ export class ArcadeHud {
     this.utilBgmBtn.classList.toggle('muted', !config.bgmEnabled);
     this.utilBgmBtn.textContent = config.bgmEnabled ? 'BGM' : 'BGM OFF';
 
+    this.utilMovesBtn.classList.toggle('active', config.showMoveList);
     this.utilTouchBtn.classList.toggle('active', config.touchUiEnabled);
     this.utilLegendBtn.classList.toggle('active', !config.controlsCollapsed);
     this.utilLegendBtn.style.display = config.touchUiEnabled ? 'none' : '';
+
+    // Gamepad connected badge
+    const hasPad = config.gamepadConnectedCount > 0;
+    this.utilPadBadge.classList.toggle('hidden', !hasPad);
+    if (hasPad) {
+      this.utilPadBadge.textContent =
+        config.gamepadConnectedCount > 1 ? `PAD×${config.gamepadConnectedCount}` : 'PAD';
+    }
+
+    // Training Mode quick-toggle pills
+    this.trainingBarEl.classList.toggle('hidden', !isTraining);
+    if (isTraining) {
+      this.utilHitboxesBtn.classList.toggle('active', config.debugHitboxes);
+      this.utilHitboxesBtn.textContent = config.debugHitboxes ? 'HITBOXES ON' : 'HITBOXES';
+      this.utilGuardBtn.classList.toggle('active', config.dummyGuardEnabled);
+      this.utilGuardBtn.textContent = config.dummyGuardEnabled ? 'GUARD ON' : 'GUARD OFF';
+    }
 
     // Update health bars, smooth delayed drain, round pips, and super meters
     for (let i = 0; i < 2; i++) {
@@ -314,8 +457,8 @@ export class ArcadeHud {
       const ratio = Math.max(0, Math.min(1, f.health / f.maxHealth));
 
       if (ratio > this.lastHealthRatio[i] + 0.05) {
-        // Round reset -> snap drain immediately to full
-        this.drainRatio[i] = ratio;
+        // Round reset or training regen -> snap drain up smoothly
+        this.drainRatio[i] = Math.max(this.drainRatio[i], ratio);
         this.drainHoldFrames[i] = 0;
       } else if (ratio < this.lastHealthRatio[i]) {
         // Fresh damage -> hold red drain bar briefly before easing down
@@ -335,20 +478,23 @@ export class ArcadeHud {
       this.healthFillEls[i].classList.toggle('danger', ratio <= 0.25 && ratio > 0);
       this.healthDrainEls[i].style.width = `${(this.drainRatio[i] * 100).toFixed(2)}%`;
 
-      // Round win pips (best of 3 -> 2 pips)
-      const wins = state.roundWins[i];
+      // Round win pips (hidden in training mode)
       const container = this.pipContainers[i];
-      if (container.childElementCount !== state.roundsToWin) {
-        container.innerHTML = '';
-        for (let p = 0; p < state.roundsToWin; p++) {
-          const span = document.createElement('span');
-          span.className = 'hud-pip';
-          container.appendChild(span);
+      container.style.display = isTraining ? 'none' : '';
+      if (!isTraining) {
+        const wins = state.roundWins[i];
+        if (container.childElementCount !== state.roundsToWin) {
+          container.innerHTML = '';
+          for (let p = 0; p < state.roundsToWin; p++) {
+            const span = document.createElement('span');
+            span.className = 'hud-pip';
+            container.appendChild(span);
+          }
         }
-      }
-      for (let p = 0; p < state.roundsToWin; p++) {
-        const pip = container.children[p];
-        if (pip) pip.classList.toggle('won', p < wins);
+        for (let p = 0; p < state.roundsToWin; p++) {
+          const pip = container.children[p];
+          if (pip) pip.classList.toggle('won', p < wins);
+        }
       }
 
       // Segmented Super Meter
@@ -357,14 +503,23 @@ export class ArcadeHud {
       this.meterFillEls[i].style.width = `${meterPct}%`;
       this.meterTrackEls[i].classList.toggle('ready', ready);
       this.meterLabelEls[i].classList.toggle('ready', ready);
-      this.meterLabelEls[i].textContent = ready ? 'SUPER READY!' : 'SUPER METER';
+      this.meterLabelEls[i].textContent = ready
+        ? 'SUPER READY!'
+        : f.superMeter >= 50
+          ? 'EX READY'
+          : 'SUPER METER';
       this.meterPctEls[i].textContent = `${meterPct}%`;
     }
   }
 
   public syncOverlaysAndControls(config: UiConfigSnapshot): void {
     this.shellEl.classList.toggle('controls-collapsed', config.controlsCollapsed);
-    this.renderControlsBar(config);
+
+    const ctrlSig = `${config.mode}|${config.layout}|${config.gamepadConnectedCount}`;
+    if (ctrlSig !== this.lastControlsSignature) {
+      this.lastControlsSignature = ctrlSig;
+      this.renderControlsBar(config);
+    }
 
     const sig = JSON.stringify({
       screen: config.screen,
@@ -372,9 +527,14 @@ export class ArcadeHud {
       difficulty: config.difficulty,
       p1Fighter: config.p1Fighter,
       p2Fighter: config.p2Fighter,
+      stageId: config.stageId,
+      canAdvanceArcade: config.canAdvanceArcade,
       sfxEnabled: config.sfxEnabled,
       bgmEnabled: config.bgmEnabled,
       touchUiEnabled: config.touchUiEnabled,
+      gamepadConnectedCount: config.gamepadConnectedCount,
+      showMoveList: config.showMoveList,
+      moveListTab: config.moveListTab,
       showMatchEndModal: config.showMatchEndModal,
       matchEndTitle: config.matchEndTitle,
       matchEndSubtitle: config.matchEndSubtitle,
@@ -383,12 +543,15 @@ export class ArcadeHud {
     if (sig === this.lastOverlaySignature) return;
     this.lastOverlaySignature = sig;
 
-    if (config.screen === 'title') {
+    if (config.showMoveList) {
+      this.overlayLayer.classList.add('active');
+      this.renderMoveListModal(config);
+    } else if (config.screen === 'title') {
       this.overlayLayer.classList.add('active');
       this.renderTitleSelect(config);
     } else if (config.screen === 'paused') {
       this.overlayLayer.classList.add('active');
-      this.renderPauseModal();
+      this.renderPauseModal(config);
     } else if (config.showMatchEndModal) {
       this.overlayLayer.classList.add('active');
       this.renderMatchEndModal(config);
@@ -401,6 +564,7 @@ export class ArcadeHud {
   private renderTitleSelect(config: UiConfigSnapshot): void {
     const p1Def = getFighterDef(config.p1Fighter);
     const p2Def = getFighterDef(config.p2Fighter);
+    const showDifficulty = config.mode === 'arcade' || config.mode === 'vsCpu';
 
     const renderFighterCards = (player: 0 | 1, selected: FighterId) =>
       ROSTER_ORDER.map((id) => {
@@ -414,24 +578,30 @@ export class ArcadeHud {
             data-select-fighter="${id}"
             style="--card-accent: ${def.accentColor}; --card-glow: ${def.accentColor}77;"
           >
-            <img
-              class="fighter-card-portrait"
-              src="${import.meta.env.BASE_URL}sprites/${id}/portrait.png"
-              alt="${def.name}"
-              draggable="false"
-            />
-            <div class="fighter-card-info">
+            <div class="fighter-card-top">
+              <img
+                class="fighter-card-portrait"
+                src="${import.meta.env.BASE_URL}sprites/${id}/portrait.png"
+                alt="${def.name}"
+                draggable="false"
+              />
+              <span class="fighter-archetype-badge">${def.archetype}</span>
+            </div>
+            <div class="fighter-card-meta">
               <span class="fighter-card-name">${def.name}</span>
               <span class="fighter-card-title">${def.title}</span>
-              <span class="fighter-card-style">${FIGHTER_STYLE_DESC[id]}</span>
+            </div>
+            <div class="fighter-stats">
+              ${renderStatBar('PWR', def.stats.power)}
+              ${renderStatBar('SPD', def.stats.speed)}
+              ${renderStatBar('RNG', def.stats.range)}
             </div>
           </button>
         `;
       }).join('');
 
-    const diffHtml =
-      config.mode === '1p'
-        ? `
+    const rightConfigHtml = showDifficulty
+      ? `
           <div class="config-group">
             <span class="config-label">CPU</span>
             ${DIFFICULTY_LABELS.map(
@@ -447,7 +617,54 @@ export class ArcadeHud {
             ).join('')}
           </div>
         `
-        : `<div class="config-group"><span class="config-label">LOCAL VERSUS // ZERO KEY CONFLICT</span></div>`;
+      : config.mode === 'training'
+        ? `<div class="config-group"><span class="config-badge training">∞ TIME · AUTO REFILL · HITBOXES &amp; GUARD</span></div>`
+        : `<div class="config-group"><span class="config-badge local">LOCAL VERSUS · KEYBOARD OR 2 PADS</span></div>`;
+
+    const p2SideLabel =
+      config.mode === 'local2p'
+        ? 'PLAYER 2'
+        : config.mode === 'training'
+          ? 'TRAINING DUMMY'
+          : 'CPU RIVAL';
+
+    const stagesHtml = STAGE_OPTIONS.map((stage) => {
+      const active = config.stageId === stage.id;
+      return `
+        <button
+          type="button"
+          class="stage-card ${active ? 'selected' : ''}"
+          data-stage="${stage.id}"
+        >
+          <img
+            class="stage-card-thumb"
+            src="${import.meta.env.BASE_URL}${stage.thumb}"
+            alt="${stage.name}"
+            draggable="false"
+          />
+          <div class="stage-card-info">
+            <span class="stage-card-name">${stage.name}</span>
+            <span class="stage-card-sub">${stage.sub}</span>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    const padBadgeHtml =
+      config.gamepadConnectedCount > 0
+        ? `<span class="pad-badge" title="Bluetooth Gamepad Connected">${
+            config.gamepadConnectedCount > 1
+              ? `PAD×${config.gamepadConnectedCount}`
+              : 'PAD READY'
+          }</span>`
+        : '';
+
+    const ctaText =
+      config.mode === 'training'
+        ? 'TRAIN!'
+        : config.mode === 'arcade'
+          ? 'START ARCADE'
+          : 'FIGHT!';
 
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop">
@@ -455,9 +672,11 @@ export class ArcadeHud {
           <div class="title-header">
             <div class="title-brand">
               <h1 class="game-logo">NEON BREAKER</h1>
-              <div class="game-subtitle">2D ANIME ARCADE FIGHTER // BEST OF 3</div>
+              <div class="game-subtitle">2D ANIME ARCADE FIGHTER // V2</div>
             </div>
             <div class="title-audio-row">
+              ${padBadgeHtml}
+              <button type="button" class="util-btn" data-title-action="moves">MOVES</button>
               <button type="button" class="util-btn ${config.sfxEnabled ? 'active' : 'muted'}" data-title-action="sfx">
                 ${config.sfxEnabled ? 'SFX ON' : 'SFX OFF'}
               </button>
@@ -473,21 +692,22 @@ export class ArcadeHud {
           <div class="config-row">
             <div class="config-group">
               <span class="config-label">MODE</span>
-              <button type="button" class="pill-btn ${config.mode === '1p' ? 'active' : ''}" data-mode="1p">
-                <span>1P VS CPU</span>
-              </button>
-              <button type="button" class="pill-btn ${config.mode === '2p' ? 'active' : ''}" data-mode="2p">
-                <span>2P LOCAL</span>
-              </button>
+              ${MODE_OPTIONS.map(
+                (m) => `
+                  <button type="button" class="pill-btn ${config.mode === m.id ? 'active' : ''}" data-mode="${m.id}">
+                    <span>${m.label}</span>
+                  </button>
+                `,
+              ).join('')}
             </div>
-            ${diffHtml}
+            ${rightConfigHtml}
           </div>
 
           <div class="roster-grid">
             <div class="side-selector p1">
               <div class="side-header">
                 <span class="side-tag">PLAYER 1</span>
-                <span class="side-picked-name">${p1Def.name}</span>
+                <span class="side-picked-name">${p1Def.name} · <small>${p1Def.archetype}</small></span>
               </div>
               <div class="fighter-cards">
                 ${renderFighterCards(0, config.p1Fighter)}
@@ -498,8 +718,8 @@ export class ArcadeHud {
 
             <div class="side-selector p2">
               <div class="side-header">
-                <span class="side-tag">${config.mode === '2p' ? 'PLAYER 2' : 'CPU RIVAL'}</span>
-                <span class="side-picked-name">${p2Def.name}</span>
+                <span class="side-tag">${p2SideLabel}</span>
+                <span class="side-picked-name">${p2Def.name} · <small>${p2Def.archetype}</small></span>
               </div>
               <div class="fighter-cards">
                 ${renderFighterCards(1, config.p2Fighter)}
@@ -507,12 +727,17 @@ export class ArcadeHud {
             </div>
           </div>
 
+          <div class="stage-select-row">
+            <span class="stage-row-label">STAGE</span>
+            <div class="stage-cards">${stagesHtml}</div>
+          </div>
+
           <div class="select-footer">
             <div class="select-tips">
-              <strong>TIP:</strong> Hold <strong>BACK</strong> to guard highs, <strong>DOWN+BACK</strong> to guard sweeps. Cancel normals into <strong>SP1 / SP2 / SUPER</strong>!
+              <strong>SYSTEM:</strong> Tap <strong>→</strong> to <strong>PARRY</strong> · <strong>2×→/←</strong> to <strong>DASH</strong> · <strong>L+K</strong> to <strong>THROW</strong> · <strong>EX+SP</strong> at 50% Meter!
             </div>
             <button type="button" id="btn-start-fight" class="fight-cta">
-              <span>FIGHT!</span>
+              <span>${ctaText}</span>
             </button>
           </div>
         </div>
@@ -543,6 +768,16 @@ export class ArcadeHud {
         });
       });
 
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-stage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const stage = btn.dataset.stage as StageId;
+        this.cb.onSelectStage(stage);
+      });
+    });
+
+    this.overlayLayer
+      .querySelector('[data-title-action="moves"]')
+      ?.addEventListener('click', () => this.cb.onOpenMoveList(0));
     this.overlayLayer
       .querySelector('[data-title-action="sfx"]')
       ?.addEventListener('click', () => this.cb.onToggleSfx());
@@ -558,15 +793,17 @@ export class ArcadeHud {
       ?.addEventListener('click', () => this.cb.onStartFight());
   }
 
-  private renderPauseModal(): void {
+  private renderPauseModal(config: UiConfigSnapshot): void {
+    const rematchLabel = config.mode === 'training' ? 'RESET POSITIONS' : 'REMATCH';
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop">
         <div class="modal-card">
           <div class="modal-title">PAUSED</div>
-          <div class="modal-sub">PRESS ESC TO RESUME</div>
+          <div class="modal-sub">PRESS ESC OR START TO RESUME</div>
           <div class="modal-actions">
             <button type="button" class="modal-btn primary" data-modal="resume"><span>RESUME FIGHT</span></button>
-            <button type="button" class="modal-btn" data-modal="rematch"><span>REMATCH</span></button>
+            <button type="button" class="modal-btn" data-modal="moves"><span>MOVE LIST</span></button>
+            <button type="button" class="modal-btn" data-modal="rematch"><span>${rematchLabel}</span></button>
             <button type="button" class="modal-btn" data-modal="select"><span>CHARACTER SELECT</span></button>
           </div>
         </div>
@@ -577,6 +814,9 @@ export class ArcadeHud {
       .querySelector('[data-modal="resume"]')
       ?.addEventListener('click', () => this.cb.onResume());
     this.overlayLayer
+      .querySelector('[data-modal="moves"]')
+      ?.addEventListener('click', () => this.cb.onOpenMoveList(0));
+    this.overlayLayer
       .querySelector('[data-modal="rematch"]')
       ?.addEventListener('click', () => this.cb.onRematch());
     this.overlayLayer
@@ -584,20 +824,138 @@ export class ArcadeHud {
       ?.addEventListener('click', () => this.cb.onBackToSelect());
   }
 
+  private renderMoveListModal(config: UiConfigSnapshot): void {
+    const activeTab = config.moveListTab;
+    const p1Def = getFighterDef(config.p1Fighter);
+    const p2Def = getFighterDef(config.p2Fighter);
+    const activeDef = activeTab === 0 ? p1Def : p2Def;
+    const p2Prefix =
+      config.mode === 'local2p' ? 'P2' : config.mode === 'training' ? 'DUMMY' : 'CPU';
+
+    const movesRowsHtml = activeDef.moveList
+      .map((entry) => {
+        const tag = getMoveTag(entry);
+        const costBadge =
+          entry.meterCost && entry.meterCost > 0
+            ? `<span class="move-cost">${entry.meterCost}%</span>`
+            : '';
+        return `
+          <div class="move-row">
+            <div class="move-row-main">
+              <span class="move-tag ${tag.cls}">${tag.label}</span>
+              <span class="move-name">${entry.name}</span>
+              ${costBadge}
+              <span class="move-input">${entry.input}</span>
+            </div>
+            <div class="move-desc">${entry.description}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const systemRowsHtml = SYSTEM_MECHANICS.map(
+      (sys) => `
+        <div class="system-item">
+          <div class="system-item-head">
+            <span class="system-item-title">${sys.title}</span>
+            <span class="system-item-input">${sys.input}</span>
+          </div>
+          <div class="system-item-desc">${sys.desc}</div>
+        </div>
+      `,
+    ).join('');
+
+    this.overlayLayer.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="movelist-modal" style="--fighter-accent: ${activeDef.accentColor}; --fighter-glow: ${activeDef.accentColor}77;">
+          <div class="movelist-header">
+            <div class="movelist-tabs">
+              <button type="button" class="pill-btn ${activeTab === 0 ? 'active' : ''}" data-ml-tab="0">
+                <span>P1 · ${p1Def.name}</span>
+              </button>
+              <button type="button" class="pill-btn diff ${activeTab === 1 ? 'active' : ''}" data-ml-tab="1">
+                <span>${p2Prefix} · ${p2Def.name}</span>
+              </button>
+            </div>
+            <button type="button" class="util-btn movelist-close" data-ml-close>CLOSE ✕</button>
+          </div>
+
+          <div class="movelist-body">
+            <div class="movelist-fighter-col">
+              <div class="movelist-fighter-banner">
+                <img
+                  class="movelist-portrait"
+                  src="${import.meta.env.BASE_URL}sprites/${activeDef.id}/portrait.png"
+                  alt="${activeDef.name}"
+                  draggable="false"
+                />
+                <div class="movelist-fighter-info">
+                  <div class="movelist-fighter-name-row">
+                    <span class="movelist-fighter-name">${activeDef.name}</span>
+                    <span class="fighter-archetype-badge">${activeDef.archetype}</span>
+                  </div>
+                  <div class="movelist-fighter-title">${activeDef.title}</div>
+                </div>
+                <div class="movelist-fighter-stats">
+                  ${renderStatBar('PWR', activeDef.stats.power)}
+                  ${renderStatBar('SPD', activeDef.stats.speed)}
+                  ${renderStatBar('RNG', activeDef.stats.range)}
+                </div>
+              </div>
+              <div class="movelist-scroll">
+                ${movesRowsHtml}
+              </div>
+            </div>
+
+            <div class="movelist-system-col">
+              <div class="movelist-section-title">UNIVERSAL MECHANICS</div>
+              <div class="system-list">
+                ${systemRowsHtml}
+              </div>
+              <div class="movelist-pad-ref">
+                <strong>GAMEPAD:</strong> X/Y/A/B = L/H/K/SP1 · LB = Throw · RB = SP2 · LT = EX · RT = Super · Start = Pause
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-ml-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = Number(btn.dataset.mlTab) as 0 | 1;
+        this.cb.onSelectMoveListTab(tab);
+      });
+    });
+
+    this.overlayLayer
+      .querySelector('[data-ml-close]')
+      ?.addEventListener('click', () => this.cb.onCloseMoveList());
+  }
+
   private renderMatchEndModal(config: UiConfigSnapshot): void {
+    const nextStageBtnHtml = config.canAdvanceArcade
+      ? `<button type="button" class="modal-btn primary" data-modal="next-arcade"><span>NEXT STAGE</span></button>`
+      : '';
+    const rematchPrimary = config.canAdvanceArcade ? '' : 'primary';
+
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop" style="background: rgba(5, 7, 17, 0.35); backdrop-filter: none;">
         <div class="modal-card match-end">
           <div class="modal-title">${config.matchEndTitle}</div>
           <div class="modal-sub">${config.matchEndSubtitle}</div>
           <div class="modal-actions">
-            <button type="button" class="modal-btn primary" data-modal="rematch"><span>REMATCH</span></button>
+            ${nextStageBtnHtml}
+            <button type="button" class="modal-btn ${rematchPrimary}" data-modal="rematch"><span>REMATCH</span></button>
             <button type="button" class="modal-btn" data-modal="select"><span>CHARACTER SELECT</span></button>
           </div>
         </div>
       </div>
     `;
 
+    this.overlayLayer
+      .querySelector('[data-modal="next-arcade"]')
+      ?.addEventListener('click', () => this.cb.onNextArcadeStage());
     this.overlayLayer
       .querySelector('[data-modal="rematch"]')
       ?.addEventListener('click', () => this.cb.onRematch());
@@ -608,41 +966,52 @@ export class ArcadeHud {
 
   private renderControlsBar(config: UiConfigSnapshot): void {
     let legendHtml = '';
-    if (config.mode === '2p') {
+    if (config.mode === 'local2p') {
       legendHtml = `
-        <span class="controls-chip"><strong>P1:</strong> <span class="kbd">WASD</span> Move</span>
-        <span class="controls-chip"><span class="kbd">F</span><span class="kbd">G</span><span class="kbd">H</span> L/H/K</span>
-        <span class="controls-chip"><span class="kbd">R</span><span class="kbd">T</span><span class="kbd">Y</span> Sp1/Sp2/Super</span>
-        <span class="controls-chip">| <strong>P2:</strong> <span class="kbd">ARROWS</span> Move</span>
-        <span class="controls-chip"><span class="kbd">J</span><span class="kbd">K</span><span class="kbd">L</span> L/H/K</span>
-        <span class="controls-chip"><span class="kbd">U</span><span class="kbd">I</span><span class="kbd">O</span> Sp1/Sp2/Super</span>
+        <span class="controls-chip"><strong>P1:</strong> <span class="kbd">WASD</span> <span class="kbd">F</span><span class="kbd">G</span><span class="kbd">H</span> <span class="kbd">R</span><span class="kbd">T</span><span class="kbd">Y</span> <span class="kbd">V</span>Thrw <span class="kbd">E</span>EX</span>
+        <span class="controls-chip">| <strong>P2:</strong> <span class="kbd">ARROWS</span> <span class="kbd">J</span><span class="kbd">K</span><span class="kbd">L</span> <span class="kbd">U</span><span class="kbd">I</span><span class="kbd">O</span> <span class="kbd">M</span>/<span class="kbd">Num0</span>Thrw <span class="kbd">N</span>/<span class="kbd">Num.</span>EX</span>
+        <span class="controls-chip">| <span class="kbd">2×→</span>Dash <span class="kbd">→</span>Parry</span>
       `;
     } else if (config.layout === 'classic') {
       legendHtml = `
-        <span class="controls-chip"><span class="kbd">ARROWS</span> Move / Jump / Guard</span>
-        <span class="controls-chip"><span class="kbd">Z</span> Light <span class="kbd">X</span> Heavy <span class="kbd">C</span> Kick</span>
-        <span class="controls-chip"><span class="kbd">A</span> Sp1 <span class="kbd">S</span> Sp2 <span class="kbd">D</span> Super</span>
-        <span class="controls-chip"><span class="kbd">↓+C</span> Sweep</span>
+        <span class="controls-chip"><span class="kbd">ARROWS</span> Move</span>
+        <span class="controls-chip"><span class="kbd">Z</span><span class="kbd">X</span><span class="kbd">C</span> L/H/K</span>
+        <span class="controls-chip"><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span> SP1/SP2/SUP</span>
+        <span class="controls-chip"><span class="kbd">Y</span>/<span class="kbd">V</span> Throw</span>
+        <span class="controls-chip"><span class="kbd">H</span>/<span class="kbd">G</span> EX</span>
+        <span class="controls-chip"><span class="kbd">2×→/←</span> Dash</span>
+        <span class="controls-chip"><span class="kbd">→</span> Parry</span>
       `;
     } else {
       legendHtml = `
-        <span class="controls-chip"><span class="kbd">WASD</span> / <span class="kbd">ARROWS</span> Move &amp; Guard</span>
-        <span class="controls-chip"><span class="kbd">J</span>/<span class="kbd">Z</span> Light <span class="kbd">K</span>/<span class="kbd">X</span> Heavy <span class="kbd">L</span>/<span class="kbd">C</span> Kick</span>
-        <span class="controls-chip"><span class="kbd">U</span> Sp1 <span class="kbd">I</span> Sp2 <span class="kbd">O</span> Super</span>
-        <span class="controls-chip"><span class="kbd">↓+L</span> Sweep</span>
+        <span class="controls-chip"><span class="kbd">WASD</span>/<span class="kbd">ARROWS</span> Move</span>
+        <span class="controls-chip"><span class="kbd">J</span><span class="kbd">K</span><span class="kbd">L</span> L/H/K</span>
+        <span class="controls-chip"><span class="kbd">U</span><span class="kbd">I</span><span class="kbd">O</span> SP1/SP2/SUP</span>
+        <span class="controls-chip"><span class="kbd">Y</span>/<span class="kbd">V</span> Throw</span>
+        <span class="controls-chip"><span class="kbd">H</span>/<span class="kbd">G</span> EX</span>
+        <span class="controls-chip"><span class="kbd">2×→/←</span> Dash</span>
+        <span class="controls-chip"><span class="kbd">→</span> Parry</span>
       `;
     }
 
+    const padBadgeHtml =
+      config.gamepadConnectedCount > 0
+        ? `<span class="pad-badge" title="Bluetooth Gamepad Connected">${
+            config.gamepadConnectedCount > 1 ? `PAD×${config.gamepadConnectedCount}` : 'PAD'
+          }</span>`
+        : '';
+
     const layoutBtnHtml =
-      config.mode === '1p'
+      config.mode !== 'local2p'
         ? `<button type="button" class="util-btn active" id="bar-layout-toggle" title="Switch 1P Keyboard Layout">
-             ${config.layout === 'standard' ? 'LAYOUT: WASD+JKL' : 'LAYOUT: ARROWS+ZXC'}
+             ${config.layout === 'standard' ? 'WASD+JKL' : 'ARROWS+ZXC'}
            </button>`
         : '';
 
     this.controlsBar.innerHTML = `
       <div class="controls-legend-items">${legendHtml}</div>
       <div class="controls-bar-actions">
+        ${padBadgeHtml}
         ${layoutBtnHtml}
         <button type="button" class="util-btn" id="bar-hide-legend">HIDE</button>
       </div>

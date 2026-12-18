@@ -1,5 +1,7 @@
+import { getFighterDef } from './fighters';
 import {
   createEmptyInput,
+  EX_METER_COST,
   GameState,
   InputState,
   MAX_SUPER_METER,
@@ -17,6 +19,18 @@ type AiIntent =
   | 'jumpForward'
   | 'crouch';
 
+type QueuedAction =
+  | 'light'
+  | 'heavy'
+  | 'kick'
+  | 'sweep'
+  | 'throw'
+  | 'special1'
+  | 'special2'
+  | 'exSpecial1'
+  | 'exSpecial2'
+  | 'super';
+
 export interface AiState {
   difficulty: AiDifficulty;
   rngState: number;
@@ -25,21 +39,30 @@ export interface AiState {
   decisionCooldown: number;
   projectileCooldown: number;
   antiAirCooldown: number;
+  dashCooldown: number;
+  throwCooldown: number;
+  parryCooldown: number;
   /** Tracks how many frames the opponent has been airborne so reactions feel human. */
   opponentAirFrames: number;
   /** Tracks how many frames an incoming threat has been visible before blocking. */
   threatFrames: number;
-  queuedButton: 'light' | 'heavy' | 'kick' | 'sweep' | 'special1' | 'special2' | 'super' | null;
+  queuedButton: QueuedAction | null;
   queuedDelay: number;
+  /** Multi-frame tap sequence for crisp forward/backward dashes. */
+  dashSequence: Array<'forward' | 'backward' | 'none'>;
 }
 
 interface DifficultyTuning {
   reactionIntervalMin: number;
   reactionIntervalMax: number;
   blockChance: number;
+  parryChance: number;
   antiAirChance: number;
   antiAirMinAirFrames: number;
   cancelComboChance: number;
+  exUseChance: number;
+  throwChance: number;
+  dashChance: number;
   superUseChance: number;
   aggression: number;
 }
@@ -49,9 +72,13 @@ const TUNING: Record<AiDifficulty, DifficultyTuning> = {
     reactionIntervalMin: 14,
     reactionIntervalMax: 24,
     blockChance: 0.3,
+    parryChance: 0,
     antiAirChance: 0.25,
     antiAirMinAirFrames: 10,
     cancelComboChance: 0.25,
+    exUseChance: 0.05,
+    throwChance: 0.1,
+    dashChance: 0.14,
     superUseChance: 0.35,
     aggression: 0.45,
   },
@@ -59,9 +86,13 @@ const TUNING: Record<AiDifficulty, DifficultyTuning> = {
     reactionIntervalMin: 8,
     reactionIntervalMax: 15,
     blockChance: 0.52,
+    parryChance: 0.04,
     antiAirChance: 0.55,
     antiAirMinAirFrames: 7,
     cancelComboChance: 0.58,
+    exUseChance: 0.38,
+    throwChance: 0.22,
+    dashChance: 0.28,
     superUseChance: 0.65,
     aggression: 0.65,
   },
@@ -69,9 +100,13 @@ const TUNING: Record<AiDifficulty, DifficultyTuning> = {
     reactionIntervalMin: 5,
     reactionIntervalMax: 10,
     blockChance: 0.72,
+    parryChance: 0.24,
     antiAirChance: 0.76,
     antiAirMinAirFrames: 5,
     cancelComboChance: 0.82,
+    exUseChance: 0.58,
+    throwChance: 0.3,
+    dashChance: 0.38,
     superUseChance: 0.85,
     aggression: 0.8,
   },
@@ -89,10 +124,14 @@ export function createAiState(
     decisionCooldown: 10,
     projectileCooldown: 0,
     antiAirCooldown: 0,
+    dashCooldown: 0,
+    throwCooldown: 0,
+    parryCooldown: 0,
     opponentAirFrames: 0,
     threatFrames: 0,
     queuedButton: null,
     queuedDelay: 0,
+    dashSequence: [],
   };
 }
 
@@ -121,6 +160,29 @@ function applyDirection(
   } else if (toward === 'backward') {
     if (facing === 1) input.left = true;
     else input.right = true;
+  }
+}
+
+function applyQueuedAction(input: InputState, action: QueuedAction): void {
+  switch (action) {
+    case 'sweep':
+      input.down = true;
+      input.kick = true;
+      break;
+    case 'throw':
+      input.throwBtn = true;
+      break;
+    case 'exSpecial1':
+      input.exBtn = true;
+      input.special1 = true;
+      break;
+    case 'exSpecial2':
+      input.exBtn = true;
+      input.special2 = true;
+      break;
+    default:
+      input[action] = true;
+      break;
   }
 }
 
@@ -153,7 +215,26 @@ export function computeAiInput(
 
   const self = state.fighters[playerIndex];
   const opp = state.fighters[1 - playerIndex];
+
+  // Training mode dummy behavior: passive by default, or auto-guard when configured.
+  if (state.mode === 'training') {
+    const guardMode = state.trainingConfig.dummyGuard;
+    const shouldGuard =
+      guardMode === 'always' ||
+      (guardMode === 'afterFirstHit' && self.trainingGuardActive);
+    if (shouldGuard) {
+      applyDirection(input, self.facing, 'backward');
+      if (opp.state === 'attack' && opp.currentMove === 'sweep') {
+        input.down = true;
+      }
+    }
+    return input;
+  }
+
   const tuning = TUNING[ai.difficulty];
+  const selfDef = getFighterDef(self.fighterId);
+  const isPower = selfDef.archetype === 'POWER';
+  const isRushdown = selfDef.archetype === 'RUSHDOWN';
 
   if (self.state === 'ko' || self.state === 'victory') {
     return input;
@@ -161,8 +242,18 @@ export function computeAiInput(
 
   if (ai.projectileCooldown > 0) ai.projectileCooldown -= 1;
   if (ai.antiAirCooldown > 0) ai.antiAirCooldown -= 1;
+  if (ai.dashCooldown > 0) ai.dashCooldown -= 1;
+  if (ai.throwCooldown > 0) ai.throwCooldown -= 1;
+  if (ai.parryCooldown > 0) ai.parryCooldown -= 1;
   if (ai.decisionCooldown > 0) ai.decisionCooldown -= 1;
   if (ai.intentFrames > 0) ai.intentFrames -= 1;
+
+  // Continue an in-progress double-tap dash sequence.
+  if (ai.dashSequence.length > 0) {
+    const step = ai.dashSequence.shift()!;
+    applyDirection(input, self.facing, step);
+    return input;
+  }
 
   const dist = Math.abs(opp.x - self.x);
   const incomingProj = hasApproachingProjectile(state, playerIndex);
@@ -180,6 +271,15 @@ export function computeAiInput(
     ai.threatFrames = 0;
   }
 
+  // Throw tech defense on Arcade/Master if grabbed.
+  if (self.state === 'thrown' && self.throwTechWindowFrames > 0) {
+    const techChance = ai.difficulty === 'hard' ? 0.35 : ai.difficulty === 'normal' ? 0.16 : 0;
+    if (techChance > 0 && nextRand(ai) < techChance) {
+      input.throwBtn = true;
+      return input;
+    }
+  }
+
   // Execute a queued button press when its delay reaches 0 (ensuring clean rising edge).
   if (ai.queuedButton) {
     if (ai.queuedDelay > 0) {
@@ -187,17 +287,12 @@ export function computeAiInput(
     } else {
       const btn = ai.queuedButton;
       ai.queuedButton = null;
-      if (btn === 'sweep') {
-        input.down = true;
-        input.kick = true;
-      } else {
-        input[btn] = true;
-      }
+      applyQueuedAction(input, btn);
       return input;
     }
   }
 
-  // Hit-confirm combo cancel: when our normal lands, occasionally cancel into Special or Super.
+  // Hit-confirm combo cancel: when our normal lands, cancel into Special, EX Special, or Super.
   if (
     self.state === 'attack' &&
     self.moveHitLanded &&
@@ -210,7 +305,7 @@ export function computeAiInput(
   ) {
     if (
       self.superMeter >= MAX_SUPER_METER &&
-      dist < 170 &&
+      dist < 175 &&
       nextRand(ai) < tuning.superUseChance
     ) {
       input.super = true;
@@ -218,9 +313,17 @@ export function computeAiInput(
       return input;
     }
     if (nextRand(ai) < tuning.cancelComboChance) {
-      if (dist < 118 && nextRand(ai) < 0.5) {
+      const useEx =
+        self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance;
+      if (dist < 130 && nextRand(ai) < (isPower ? 0.72 : 0.55)) {
+        if (useEx) {
+          input.exBtn = true;
+        }
         input.special2 = true;
       } else {
+        if (useEx) {
+          input.exBtn = true;
+        }
         input.special1 = true;
         ai.projectileCooldown = 40;
       }
@@ -228,6 +331,18 @@ export function computeAiInput(
       return input;
     }
     ai.decisionCooldown = 12;
+  }
+
+  // Punish opportunity after a successful Perfect Parry!
+  if (self.state === 'parry' && self.stateFrame >= 3 && dist < 135) {
+    if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance) {
+      input.exBtn = true;
+      input.special2 = true;
+    } else {
+      input.heavy = true;
+    }
+    ai.decisionCooldown = 12;
+    return input;
   }
 
   // Air attack during our own jump-in.
@@ -238,7 +353,7 @@ export function computeAiInput(
     }
   }
 
-  // Keep holding block if already in blockstun or committed to a brief guard intent.
+  // Keep holding block if already in blockstun.
   if (self.state === 'blockStand') {
     applyDirection(input, self.facing, 'backward');
     return input;
@@ -249,8 +364,32 @@ export function computeAiInput(
     return input;
   }
 
+  // Master-level occasional Perfect Parry reaction against incoming strike/projectile.
+  if (
+    ai.difficulty === 'hard' &&
+    ai.parryCooldown <= 0 &&
+    self.grounded &&
+    self.state === 'idle' &&
+    ai.threatFrames >= 1 &&
+    ai.threatFrames <= 4 &&
+    nextRand(ai) < tuning.parryChance
+  ) {
+    ai.parryCooldown = randRangeInt(ai, 26, 44);
+    ai.intent = 'idle';
+    ai.intentFrames = 0;
+    applyDirection(input, self.facing, 'forward');
+    return input;
+  }
+
   // Periodic decision making (human-like reaction cadence, never frame-perfect input reading).
-  if (ai.decisionCooldown <= 0 && self.grounded && self.state !== 'attack') {
+  if (
+    ai.decisionCooldown <= 0 &&
+    self.grounded &&
+    self.state !== 'attack' &&
+    self.state !== 'dashForward' &&
+    self.state !== 'dashBackward' &&
+    self.state !== 'throwAttempt'
+  ) {
     ai.decisionCooldown = randRangeInt(
       ai,
       tuning.reactionIntervalMin,
@@ -268,6 +407,12 @@ export function computeAiInput(
         ai.antiAirCooldown = 36;
         ai.intent = 'idle';
         ai.intentFrames = 0;
+        if (
+          self.superMeter >= EX_METER_COST &&
+          nextRand(ai) < tuning.exUseChance * 0.6
+        ) {
+          input.exBtn = true;
+        }
         input.special2 = true;
         return input;
       }
@@ -276,9 +421,31 @@ export function computeAiInput(
     // 2. Defensive reaction to visible attack or approaching projectile.
     if (ai.threatFrames >= 3) {
       if (incomingProj && dist > 180 && nextRand(ai) < 0.28) {
-        // Occasionally jump forward over a far fireball.
         ai.intent = 'jumpForward';
         ai.intentFrames = 6;
+      } else if (
+        isPower &&
+        dist < 190 &&
+        dist > 90 &&
+        oppAttackingClose &&
+        nextRand(ai) < 0.28
+      ) {
+        // Gaius uses armored Oni Charge / EX Oni Crusher to power through pokes!
+        if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance) {
+          input.exBtn = true;
+        }
+        input.special2 = true;
+        return input;
+      } else if (
+        ai.dashCooldown <= 0 &&
+        oppAttackingClose &&
+        dist < 110 &&
+        nextRand(ai) < tuning.dashChance * 0.45
+      ) {
+        // Backdash to evade pressure with strike invulnerability.
+        ai.dashCooldown = 38;
+        ai.dashSequence = ['none', 'backward', 'none', 'backward'];
+        return input;
       } else if (nextRand(ai) < tuning.blockChance) {
         const oppDoingLow = opp.state === 'attack' && opp.currentMove === 'sweep';
         const oppOverhead = !opp.grounded;
@@ -306,17 +473,27 @@ export function computeAiInput(
       return input;
     }
 
-    // 4. Neutral footsies, spacing, and offense by distance band.
+    // 4. Neutral footsies, spacing, dashes, throws, EX specials, and offense by distance band.
     if (ai.intentFrames <= 0) {
       const roll = nextRand(ai);
 
       if (dist > 260) {
-        // Far range: approach or throw a fireball.
-        if (ai.projectileCooldown <= 0 && roll < 0.32 * tuning.aggression) {
+        // Far range: approach, forward dash in, or launch projectile / EX projectile.
+        if (ai.projectileCooldown <= 0 && roll < 0.34 * tuning.aggression) {
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+            input.exBtn = true;
+          }
           input.special1 = true;
           ai.projectileCooldown = randRangeInt(ai, 52, 84);
           return input;
-        } else if (roll < 0.82) {
+        } else if (
+          ai.dashCooldown <= 0 &&
+          roll < (isRushdown ? 0.62 : 0.5)
+        ) {
+          ai.dashCooldown = randRangeInt(ai, 32, 52);
+          ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+          return input;
+        } else if (roll < 0.85) {
           ai.intent = 'approach';
           ai.intentFrames = randRangeInt(ai, 16, 30);
         } else {
@@ -324,25 +501,42 @@ export function computeAiInput(
           ai.intentFrames = 5;
         }
       } else if (dist > 125) {
-        // Mid footsie range: shimmy, poke, sweep, or occasional projectile.
-        if (roll < 0.24 * tuning.aggression) {
+        // Mid footsie range: poke, sweep, Gaius Oni Charge, forward dash, or projectile.
+        if (isPower && roll < 0.24 * tuning.aggression) {
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.65) {
+            input.exBtn = true;
+          }
+          input.special2 = true;
+          return input;
+        } else if (roll < 0.26 * tuning.aggression) {
           ai.queuedButton = nextRand(ai) < 0.55 ? 'heavy' : 'kick';
           ai.queuedDelay = randRangeInt(ai, 1, 3);
-        } else if (roll < 0.40 * tuning.aggression) {
+        } else if (roll < 0.42 * tuning.aggression) {
           ai.queuedButton = 'sweep';
           ai.queuedDelay = randRangeInt(ai, 1, 3);
         } else if (
           ai.projectileCooldown <= 0 &&
           dist > 165 &&
-          roll < 0.52 * tuning.aggression
+          roll < 0.54 * tuning.aggression
         ) {
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.45) {
+            input.exBtn = true;
+          }
           input.special1 = true;
           ai.projectileCooldown = randRangeInt(ai, 56, 90);
           return input;
-        } else if (roll < 0.76) {
+        } else if (
+          ai.dashCooldown <= 0 &&
+          roll < 0.66 &&
+          nextRand(ai) < tuning.dashChance
+        ) {
+          ai.dashCooldown = randRangeInt(ai, 30, 48);
+          ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+          return input;
+        } else if (roll < 0.8) {
           ai.intent = 'approach';
           ai.intentFrames = randRangeInt(ai, 10, 20);
-        } else if (roll < 0.90) {
+        } else if (roll < 0.92) {
           ai.intent = 'retreat';
           ai.intentFrames = randRangeInt(ai, 8, 16);
         } else {
@@ -350,7 +544,23 @@ export function computeAiInput(
           ai.intentFrames = 5;
         }
       } else {
-        // Close range: fast jabs, heavies, low sweeps, or spacing backstep.
+        // Close range: throw mixups, fast jabs, heavies, low sweeps, or backdash/block.
+        const oppBlocking =
+          opp.state === 'blockStand' || opp.state === 'blockCrouch';
+        const effectiveThrowChance =
+          tuning.throwChance * (isPower ? 1.45 : 1.0) * (oppBlocking ? 1.65 : 1.0);
+
+        if (
+          dist < 88 &&
+          opp.grounded &&
+          ai.throwCooldown <= 0 &&
+          nextRand(ai) < effectiveThrowChance
+        ) {
+          ai.throwCooldown = randRangeInt(ai, 42, 72);
+          input.throwBtn = true;
+          return input;
+        }
+
         if (roll < 0.34 * tuning.aggression) {
           input.light = true;
           return input;
@@ -361,7 +571,15 @@ export function computeAiInput(
           input.down = true;
           input.kick = true;
           return input;
-        } else if (roll < 0.80) {
+        } else if (
+          ai.dashCooldown <= 0 &&
+          roll < 0.76 &&
+          nextRand(ai) < tuning.dashChance * 0.5
+        ) {
+          ai.dashCooldown = 36;
+          ai.dashSequence = ['none', 'backward', 'none', 'backward'];
+          return input;
+        } else if (roll < 0.86) {
           ai.intent = 'blockCrouch';
           ai.intentFrames = randRangeInt(ai, 10, 16);
         } else {

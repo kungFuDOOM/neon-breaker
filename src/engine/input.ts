@@ -1,8 +1,19 @@
-import { createEmptyInput, InputState } from './types';
+import { createEmptyInput, GameMode, InputState } from './types';
 
-export type GameMode = '1p' | '2p';
+export type { GameMode };
 export type SinglePlayerLayout = 'standard' | 'classic';
-type TouchButtonAction = 'light' | 'heavy' | 'kick' | 'special1' | 'special2' | 'super';
+type TouchButtonAction =
+  | 'light'
+  | 'heavy'
+  | 'kick'
+  | 'special1'
+  | 'special2'
+  | 'super'
+  | 'throwBtn'
+  | 'exBtn';
+
+const GAMEPAD_STICK_DEADZONE = 0.28;
+const GAMEPAD_TRIGGER_THRESHOLD = 0.35;
 
 const GAME_KEYS = new Set([
   'ArrowUp',
@@ -14,12 +25,15 @@ const GAME_KEYS = new Set([
   'KeyA',
   'KeyS',
   'KeyD',
+  'KeyE',
   'KeyF',
   'KeyG',
   'KeyH',
   'KeyR',
   'KeyT',
   'KeyY',
+  'KeyV',
+  'KeyB',
   'KeyJ',
   'KeyK',
   'KeyL',
@@ -29,6 +43,10 @@ const GAME_KEYS = new Set([
   'KeyZ',
   'KeyX',
   'KeyC',
+  'KeyM',
+  'KeyN',
+  'Numpad0',
+  'NumpadDecimal',
 ]);
 
 export interface TouchElements {
@@ -40,9 +58,85 @@ export interface TouchElements {
   buttonsZoneEl: HTMLElement;
 }
 
+export interface InputCallbacks {
+  onFirstGesture?: () => void;
+  onPauseToggle?: () => void;
+  onTouchVisibilityChange?: (visible: boolean) => void;
+  onGamepadConnectionChange?: (connectedCount: number) => void;
+}
+
+function isGamepadBtnPressed(pad: Gamepad, index: number, analog = false): boolean {
+  const btn = pad.buttons[index];
+  if (!btn) return false;
+  if (analog) {
+    return btn.pressed || btn.value > GAMEPAD_TRIGGER_THRESHOLD;
+  }
+  return btn.pressed || btn.value > 0.5;
+}
+
+function readGamepadInput(pad: Gamepad | null): InputState {
+  const input = createEmptyInput();
+  if (!pad || !pad.connected) return input;
+
+  const axisX = pad.axes[0] ?? 0;
+  const axisY = pad.axes[1] ?? 0;
+
+  // Left Stick (deadzone 0.28) + D-Pad (buttons 12=up, 13=down, 14=left, 15=right)
+  input.up = axisY < -GAMEPAD_STICK_DEADZONE || isGamepadBtnPressed(pad, 12);
+  input.down = axisY > GAMEPAD_STICK_DEADZONE || isGamepadBtnPressed(pad, 13);
+  input.left = axisX < -GAMEPAD_STICK_DEADZONE || isGamepadBtnPressed(pad, 14);
+  input.right = axisX > GAMEPAD_STICK_DEADZONE || isGamepadBtnPressed(pad, 15);
+
+  // Face buttons: X/Square (2)=Light, Y/Triangle (3)=Heavy, A/Cross (0)=Kick, B/Circle (1)=SP1
+  input.light = isGamepadBtnPressed(pad, 2);
+  input.heavy = isGamepadBtnPressed(pad, 3);
+  input.kick = isGamepadBtnPressed(pad, 0);
+  input.special1 = isGamepadBtnPressed(pad, 1);
+
+  // Bumpers & Triggers: LB (4)=Throw, RB (5)=SP2, LT (6)=EX, RT (7)=Super
+  input.throwBtn = isGamepadBtnPressed(pad, 4);
+  input.special2 = isGamepadBtnPressed(pad, 5);
+  input.exBtn = isGamepadBtnPressed(pad, 6, true);
+  input.super = isGamepadBtnPressed(pad, 7, true);
+
+  return input;
+}
+
+function hasAnyGamepadActivity(input: InputState): boolean {
+  return Boolean(
+    input.left ||
+      input.right ||
+      input.up ||
+      input.down ||
+      input.light ||
+      input.heavy ||
+      input.kick ||
+      input.special1 ||
+      input.special2 ||
+      input.super ||
+      input.throwBtn ||
+      input.exBtn,
+  );
+}
+
+function mergeInputs(target: InputState, source: InputState): void {
+  target.left = target.left || source.left;
+  target.right = target.right || source.right;
+  target.up = target.up || source.up;
+  target.down = target.down || source.down;
+  target.light = target.light || source.light;
+  target.heavy = target.heavy || source.heavy;
+  target.kick = target.kick || source.kick;
+  target.special1 = target.special1 || source.special1;
+  target.special2 = target.special2 || source.special2;
+  target.super = target.super || source.super;
+  target.throwBtn = Boolean(target.throwBtn || source.throwBtn);
+  target.exBtn = Boolean(target.exBtn || source.exBtn);
+}
+
 export class InputManager {
   private keys = new Set<string>();
-  private mode: GameMode = '1p';
+  private mode: GameMode = 'vsCpu';
   private layout: SinglePlayerLayout = 'standard';
 
   private touchOverride: boolean | null = null;
@@ -65,29 +159,34 @@ export class InputManager {
     special1: false,
     special2: false,
     super: false,
+    throwBtn: false,
+    exBtn: false,
   };
   private superBtnEl: HTMLElement | null = null;
+  private exBtnEl: HTMLElement | null = null;
+
+  // Standard Web Gamepad API state (Bluetooth Xbox / PlayStation / Nintendo / iOS controllers)
+  private connectedGamepadCount = 0;
+  private prevPadStartPressed: [boolean, boolean] = [false, false];
+  private cachedPadInputs: [InputState, InputState] = [createEmptyInput(), createEmptyInput()];
 
   private onFirstGesture?: () => void;
   private onPauseToggle?: () => void;
   private onTouchVisibilityChange?: (visible: boolean) => void;
+  private onGamepadConnectionChange?: (connectedCount: number) => void;
 
-  constructor(
-    els: TouchElements,
-    callbacks: {
-      onFirstGesture?: () => void;
-      onPauseToggle?: () => void;
-      onTouchVisibilityChange?: (visible: boolean) => void;
-    } = {},
-  ) {
+  constructor(els: TouchElements, callbacks: InputCallbacks = {}) {
     this.els = els;
     this.onFirstGesture = callbacks.onFirstGesture;
     this.onPauseToggle = callbacks.onPauseToggle;
     this.onTouchVisibilityChange = callbacks.onTouchVisibilityChange;
+    this.onGamepadConnectionChange = callbacks.onGamepadConnectionChange;
     this.superBtnEl = els.buttonsZoneEl.querySelector<HTMLElement>('[data-action="super"]');
+    this.exBtnEl = els.buttonsZoneEl.querySelector<HTMLElement>('[data-action="exBtn"]');
 
     this.bindKeyboard();
     this.bindTouchControls();
+    this.bindGamepadEvents();
     this.updateAutoTouchVisibility();
     window.addEventListener('resize', this.handleResize);
   }
@@ -117,6 +216,14 @@ export class InputManager {
     return this.touchActive;
   }
 
+  public isGamepadConnected(): boolean {
+    return this.connectedGamepadCount > 0;
+  }
+
+  public getConnectedGamepadCount(): number {
+    return this.connectedGamepadCount;
+  }
+
   public setGameplayTouchVisible(visible: boolean): void {
     this.touchVisibleInGameplay = visible;
     this.syncTouchDomVisibility();
@@ -133,12 +240,97 @@ export class InputManager {
     this.superBtnEl.classList.toggle('ready', ready);
   }
 
+  public setExReady(ready: boolean): void {
+    if (!this.exBtnEl) return;
+    this.exBtnEl.classList.toggle('ready', ready);
+  }
+
   public clearAllInputs(): void {
     this.keys.clear();
     this.resetStick();
     this.activeButtonPointers.forEach(({ el }) => el.classList.remove('pressed'));
     this.activeButtonPointers.clear();
     this.recomputeTouchButtons();
+    this.cachedPadInputs = [createEmptyInput(), createEmptyInput()];
+  }
+
+  /**
+   * Polls connected Web Gamepads once per frame (including while paused/on title)
+   * so Start/Options (btn 9) toggles pause cleanly and PAD badge stays up to date.
+   */
+  public pollGamepads(): void {
+    const pads = this.getConnectedGamepads();
+    const count = pads.length;
+    if (count !== this.connectedGamepadCount) {
+      this.connectedGamepadCount = count;
+      if (this.onGamepadConnectionChange) {
+        this.onGamepadConnectionChange(count);
+      }
+    }
+
+    const pad0 = pads[0] ?? null;
+    const pad1 = pads[1] ?? null;
+
+    this.cachedPadInputs[0] = readGamepadInput(pad0);
+    this.cachedPadInputs[1] = readGamepadInput(pad1);
+
+    const start0 = pad0 ? isGamepadBtnPressed(pad0, 9) : false;
+    const start1 = pad1 && this.mode === 'local2p' ? isGamepadBtnPressed(pad1, 9) : false;
+
+    const freshStart =
+      (start0 && !this.prevPadStartPressed[0]) ||
+      (start1 && !this.prevPadStartPressed[1]);
+
+    this.prevPadStartPressed[0] = start0;
+    this.prevPadStartPressed[1] = start1;
+
+    if (
+      hasAnyGamepadActivity(this.cachedPadInputs[0]) ||
+      (this.mode === 'local2p' && hasAnyGamepadActivity(this.cachedPadInputs[1])) ||
+      freshStart
+    ) {
+      if (this.onFirstGesture) this.onFirstGesture();
+    }
+
+    if (freshStart && this.onPauseToggle) {
+      this.onPauseToggle();
+    }
+  }
+
+  private getConnectedGamepads(): Gamepad[] {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      return [];
+    }
+    try {
+      const raw = navigator.getGamepads();
+      if (!raw) return [];
+      const connected: Gamepad[] = [];
+      for (let i = 0; i < raw.length; i++) {
+        const pad = raw[i];
+        if (pad && pad.connected) {
+          connected.push(pad);
+        }
+      }
+      return connected;
+    } catch {
+      return [];
+    }
+  }
+
+  private bindGamepadEvents(): void {
+    if (typeof window === 'undefined') return;
+    const syncCount = () => {
+      const count = this.getConnectedGamepads().length;
+      if (count !== this.connectedGamepadCount) {
+        this.connectedGamepadCount = count;
+        if (this.onGamepadConnectionChange) {
+          this.onGamepadConnectionChange(count);
+        }
+      }
+    };
+    window.addEventListener('gamepadconnected', syncCount);
+    window.addEventListener('gamepaddisconnected', syncCount);
+    syncCount();
   }
 
   private detectTouchEnvironment(): boolean {
@@ -227,7 +419,6 @@ export class InputManager {
       }
 
       const rect = stickZoneEl.getBoundingClientRect();
-      // Clamp floating stick base inside zone with padding so it stays crisp and visible
       const rawX = e.clientX - rect.left;
       const rawY = e.clientY - rect.top;
       this.stickOriginX = Math.max(62, Math.min(rect.width - 62, rawX));
@@ -259,8 +450,8 @@ export class InputManager {
     stickZoneEl.addEventListener('pointercancel', endStick);
     stickZoneEl.addEventListener('lostpointercapture', endStick);
 
-    // Ergonomic Right-Side Arcade Buttons (multi-touch safe)
-    const buttons = buttonsZoneEl.querySelectorAll<HTMLElement>('.touch-btn');
+    // Ergonomic Right-Side Arcade Buttons & Pills (multi-touch safe)
+    const buttons = buttonsZoneEl.querySelectorAll<HTMLElement>('.touch-btn, .touch-pill');
     buttons.forEach((btn) => {
       const action = btn.dataset.action as TouchButtonAction | undefined;
       if (!action) return;
@@ -337,6 +528,8 @@ export class InputManager {
     this.touchButtons.special1 = false;
     this.touchButtons.special2 = false;
     this.touchButtons.super = false;
+    this.touchButtons.throwBtn = false;
+    this.touchButtons.exBtn = false;
 
     this.activeButtonPointers.forEach(({ action }) => {
       this.touchButtons[action] = true;
@@ -350,8 +543,8 @@ export class InputManager {
   public samplePlayer1(): InputState {
     const input = createEmptyInput();
 
-    if (this.mode === '2p') {
-      // 2P Local P1: WASD + F/G/H (L/H/K) + R/T/Y (Sp1/Sp2/Super)
+    if (this.mode === 'local2p') {
+      // 2P Local P1: WASD + F/G/H (L/H/K) + R/T/Y (Sp1/Sp2/Super) + V (Throw) + E/B (EX)
       input.left = this.isDown('KeyA');
       input.right = this.isDown('KeyD');
       input.up = this.isDown('KeyW');
@@ -362,8 +555,10 @@ export class InputManager {
       input.special1 = this.isDown('KeyR');
       input.special2 = this.isDown('KeyT');
       input.super = this.isDown('KeyY');
+      input.throwBtn = this.isDown('KeyV');
+      input.exBtn = this.isDown('KeyE') || this.isDown('KeyB');
     } else if (this.layout === 'classic') {
-      // 1P Classic: Arrows + Z/X/C (L/H/K) + A/S/D (Sp1/Sp2/Super) (also J/K/L/U/I/O)
+      // 1P Classic: Arrows + Z/X/C (L/H/K) + A/S/D (Sp1/Sp2/Super) + Y/V (Throw) + H/G (EX)
       input.left = this.isDown('ArrowLeft');
       input.right = this.isDown('ArrowRight');
       input.up = this.isDown('ArrowUp');
@@ -374,8 +569,10 @@ export class InputManager {
       input.special1 = this.isDown('KeyA') || this.isDown('KeyU');
       input.special2 = this.isDown('KeyS') || this.isDown('KeyI');
       input.super = this.isDown('KeyD') || this.isDown('KeyO');
+      input.throwBtn = this.isDown('KeyY') || this.isDown('KeyV');
+      input.exBtn = this.isDown('KeyH') || this.isDown('KeyG');
     } else {
-      // 1P Standard: WASD or Arrows + J/K/L (L/H/K) + U/I/O (Sp1/Sp2/Super) + Z/X/C aliases
+      // 1P Standard: WASD or Arrows + J/K/L (L/H/K) + U/I/O (Sp1/Sp2/Super) + Y/V (Throw) + H/G (EX)
       input.left = this.isDown('KeyA') || this.isDown('ArrowLeft');
       input.right = this.isDown('KeyD') || this.isDown('ArrowRight');
       input.up = this.isDown('KeyW') || this.isDown('ArrowUp');
@@ -386,6 +583,8 @@ export class InputManager {
       input.special1 = this.isDown('KeyU');
       input.special2 = this.isDown('KeyI');
       input.super = this.isDown('KeyO');
+      input.throwBtn = this.isDown('KeyY') || this.isDown('KeyV');
+      input.exBtn = this.isDown('KeyH') || this.isDown('KeyG');
     }
 
     // Merge virtual touch controls cleanly into P1 input
@@ -400,7 +599,12 @@ export class InputManager {
       input.special1 = input.special1 || this.touchButtons.special1;
       input.special2 = input.special2 || this.touchButtons.special2;
       input.super = input.super || this.touchButtons.super;
+      input.throwBtn = Boolean(input.throwBtn || this.touchButtons.throwBtn);
+      input.exBtn = Boolean(input.exBtn || this.touchButtons.exBtn);
     }
+
+    // Merge Gamepad 0 into P1 input
+    mergeInputs(input, this.cachedPadInputs[0]);
 
     // SOCD neutralizer (if both left & right pressed simultaneously, neutralize)
     if (input.left && input.right) {
@@ -413,9 +617,9 @@ export class InputManager {
 
   public samplePlayer2(): InputState {
     const input = createEmptyInput();
-    if (this.mode !== '2p') return input;
+    if (this.mode !== 'local2p') return input;
 
-    // 2P Local P2: Arrows + J/K/L (L/H/K) + U/I/O (Sp1/Sp2/Super)
+    // 2P Local P2: Arrows + J/K/L (L/H/K) + U/I/O (Sp1/Sp2/Super) + Numpad0/M (Throw) + NumpadDecimal/N (EX)
     input.left = this.isDown('ArrowLeft');
     input.right = this.isDown('ArrowRight');
     input.up = this.isDown('ArrowUp');
@@ -426,6 +630,11 @@ export class InputManager {
     input.special1 = this.isDown('KeyU');
     input.special2 = this.isDown('KeyI');
     input.super = this.isDown('KeyO');
+    input.throwBtn = this.isDown('Numpad0') || this.isDown('KeyM');
+    input.exBtn = this.isDown('NumpadDecimal') || this.isDown('KeyN');
+
+    // Merge Gamepad 1 into P2 input
+    mergeInputs(input, this.cachedPadInputs[1]);
 
     if (input.left && input.right) {
       input.left = false;

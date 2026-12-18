@@ -8,9 +8,10 @@ import {
   rematch,
   stepGame,
 } from './combat';
-import { KAEL_DEF, YUMI_DEF } from './fighters';
+import { FIGHTER_LIST, FIGHTERS, GAIUS_DEF, KAEL_DEF, YUMI_DEF } from './fighters';
 import {
   createEmptyInput,
+  EX_METER_COST,
   GameState,
   GROUND_Y,
   HITSTOP_BY_STRENGTH,
@@ -20,6 +21,7 @@ import {
   MAX_SUPER_METER,
   ROUND_END_FRAMES,
   ROUND_INTRO_FRAMES,
+  ROUND_TIME_SECONDS,
   STAGE_LEFT_BOUND,
   STAGE_RIGHT_BOUND,
 } from './types';
@@ -562,5 +564,370 @@ describe('Deterministic Fair CPU Opponent AI', () => {
     const totalDamageDealt =
       MAX_HEALTH - runA.fighters[0].health + (MAX_HEALTH - runA.fighters[1].health);
     expect(totalDamageDealt).toBeGreaterThan(0);
+  });
+
+  it('plays Gaius cleanly on hard difficulty and stays idle or auto-guards in training mode', () => {
+    const vsState = createGameState('gaius', 'yumi', { skipIntro: true });
+    const ai1 = createAiState('hard', 77777);
+    const ai2 = createAiState('hard', 88888);
+
+    for (let i = 0; i < 420; i++) {
+      const in1 = computeAiInput(vsState, 0, ai1);
+      const in2 = computeAiInput(vsState, 1, ai2);
+      stepGame(vsState, [in1, in2]);
+    }
+    const damageDone =
+      GAIUS_DEF.maxHealth - vsState.fighters[0].health + (MAX_HEALTH - vsState.fighters[1].health);
+    expect(damageDone).toBeGreaterThan(0);
+
+    // Training mode passive dummy.
+    const trainIdle = createGameState('kael', 'gaius', {
+      mode: 'training',
+      trainingConfig: { dummyGuard: 'off' },
+    });
+    const dummyAi = createAiState('hard', 101);
+    const idleInput = computeAiInput(trainIdle, 1, dummyAi);
+    expect(idleInput.left).toBe(false);
+    expect(idleInput.right).toBe(false);
+    expect(idleInput.light).toBe(false);
+    expect(idleInput.special1).toBe(false);
+
+    // Training mode afterFirstHit dummy guard.
+    const trainGuard = createGameState('kael', 'gaius', {
+      mode: 'training',
+      trainingConfig: { dummyGuard: 'afterFirstHit' },
+    });
+    trainGuard.fighters[0].x = 400;
+    trainGuard.fighters[1].x = 480;
+    // Before first hit, dummy does not guard.
+    expect(computeAiInput(trainGuard, 1, dummyAi).right).toBe(false);
+    stepGame(trainGuard, [makeInput({ light: true }), computeAiInput(trainGuard, 1, dummyAi)]);
+    for (let i = 0; i < 12; i++) {
+      stepGame(trainGuard, [makeInput(), computeAiInput(trainGuard, 1, dummyAi)]);
+    }
+    expect(trainGuard.fighters[1].trainingGuardActive).toBe(true);
+    expect(computeAiInput(trainGuard, 1, dummyAi).right).toBe(true);
+  });
+});
+
+describe('Fighter 3: GAIUS "IRON ONI"', () => {
+  it('registers Gaius in FIGHTERS and FIGHTER_LIST with POWER stats, 1120 HP, and wider boxes', () => {
+    expect(FIGHTER_LIST.map((f) => f.id)).toEqual(['kael', 'yumi', 'gaius']);
+    expect(FIGHTERS.gaius).toBe(GAIUS_DEF);
+    expect(GAIUS_DEF.archetype).toBe('POWER');
+    expect(GAIUS_DEF.maxHealth).toBe(1120);
+    expect(GAIUS_DEF.accentColor).toBe('#e63946');
+    expect(GAIUS_DEF.secondaryColor).toBe('#ffb703');
+    expect(GAIUS_DEF.pushbox.width).toBeGreaterThan(KAEL_DEF.pushbox.width);
+    expect(GAIUS_DEF.hurtboxStand.width).toBeGreaterThan(KAEL_DEF.hurtboxStand.width);
+    for (const def of FIGHTER_LIST) {
+      expect(def.moveList.length).toBeGreaterThanOrEqual(8);
+      expect(def.stats.power).toBeGreaterThanOrEqual(1);
+      expect(def.stats.power).toBeLessThanOrEqual(5);
+    }
+
+    const state = createGameState('gaius', 'kael', { skipIntro: true });
+    expect(state.fighters[0].health).toBe(1120);
+    expect(state.fighters[0].maxHealth).toBe(1120);
+  });
+
+  it('launches Seismic Slam ground shockwave, armored Oni Charge, and Earthshaker Super', () => {
+    // 1. Seismic Slam (special1) spawns 'seismicWave' projectile and hits opponent.
+    const slamState = createGameState('gaius', 'kael', { skipIntro: true });
+    slamState.fighters[0].x = 260;
+    slamState.fighters[1].x = 560;
+    stepGame(slamState, [makeInput({ special1: true }), makeInput()]);
+    runFrames(slamState, 15);
+    expect(slamState.projectiles.length).toBe(1);
+    expect(slamState.projectiles[0].visualType).toBe('seismicWave');
+    runFrames(slamState, 45);
+    expect(slamState.fighters[1].health).toBe(MAX_HEALTH - GAIUS_DEF.moves.special1.damage);
+
+    // 2. Oni Charge (special2) super armor absorbs an incoming light jab and charges through!
+    const chargeState = createGameState('gaius', 'kael', { skipIntro: true });
+    chargeState.fighters[0].x = 400;
+    chargeState.fighters[1].x = 495;
+    stepGame(chargeState, [makeInput({ special2: true }), makeInput({ light: true })]);
+    let sawArmorHit = false;
+    for (let i = 0; i < 30; i++) {
+      stepGame(chargeState, [makeInput(), makeInput()]);
+      if (chargeState.vfxEvents.some((e) => e.type === 'armorHit')) {
+        sawArmorHit = true;
+      }
+    }
+    expect(sawArmorHit).toBe(true);
+    expect(chargeState.fighters[1].health).toBeLessThan(MAX_HEALTH - 100);
+
+    // 3. Earthshaker (super) spends 100 meter, flashes EARTHSHAKER, and deals massive multi-hit damage.
+    const superState = createGameState('gaius', 'kael', { skipIntro: true });
+    superState.fighters[0].x = 380;
+    superState.fighters[1].x = 490;
+    superState.fighters[0].superMeter = MAX_SUPER_METER;
+
+    stepGame(superState, [makeInput({ super: true }), makeInput()]);
+    expect(superState.fighters[0].superMeter).toBe(0);
+    expect(superState.superFlashMoveName).toBe('EARTHSHAKER');
+    runFrames(superState, 130);
+    expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 240);
+  });
+});
+
+describe('NEON BREAKER v2 Core Combat Mechanics', () => {
+  it('executes Forward Dash and Backdash with dust puffs, afterimages, and 8f backdash strike invulnerability', () => {
+    // 1. Forward Dash via double-tap right within 14 frames.
+    const fwdState = createGameState('kael', 'yumi', { skipIntro: true });
+    const startX = fwdState.fighters[0].x;
+    stepGame(fwdState, [makeInput({ right: true }), makeInput()]);
+    stepGame(fwdState, [makeInput(), makeInput()]);
+    stepGame(fwdState, [makeInput({ right: true }), makeInput()]);
+
+    expect(fwdState.fighters[0].state).toBe('dashForward');
+    expect(fwdState.dustPuffs.length).toBeGreaterThan(0);
+    expect(fwdState.afterimages.length).toBeGreaterThan(0);
+
+    runFrames(fwdState, 12);
+    expect(fwdState.fighters[0].x).toBeGreaterThan(startX + 90);
+    expect(fwdState.fighters[0].state).toBe('idle');
+
+    // 2. Backdash via double-tap left: grants 8f strike invulnerability so incoming punch whiffs!
+    const backState = createGameState('kael', 'yumi', { skipIntro: true });
+    backState.fighters[0].x = 400;
+    backState.fighters[1].x = 472;
+
+    // P1 prepares a double-tap left while P2 throws a fast 3f light attack.
+    stepGame(backState, [makeInput({ left: true }), makeInput()]);
+    stepGame(backState, [makeInput(), makeInput()]);
+    stepGame(backState, [makeInput({ left: true }), makeInput({ light: true })]);
+
+    expect(backState.fighters[0].state).toBe('dashBackward');
+    expect(getHurtbox(backState.fighters[0])).toBeNull();
+    expect(backState.afterimages.length).toBeGreaterThan(0);
+    expect(backState.dustPuffs.length).toBeGreaterThan(0);
+
+    // Run through the attack's active frames (frames 3..6) while P1 is strike-invulnerable.
+    runFrames(backState, 8);
+    expect(backState.fighters[0].health).toBe(MAX_HEALTH);
+    // After 8f invulnerability expires, hurtbox returns during recovery of backdash.
+    expect(getHurtbox(backState.fighters[0])).not.toBeNull();
+  });
+
+  it('triggers Perfect Parry on fresh forward tap within 6f for 0 damage, +15 meter, 8f hitstop, and PARRY! callout', () => {
+    const state = createGameState('kael', 'yumi', { skipIntro: true });
+    state.fighters[0].x = 400;
+    state.fighters[1].x = 480;
+
+    // P1 starts Heavy Straight (7f startup).
+    stepGame(state, [makeInput({ heavy: true }), makeInput()]);
+    // Advance 4 frames, then P2 taps forward (left for facing -1) 3 frames before impact!
+    runFrames(state, 4);
+    stepGame(state, [makeInput(), makeInput({ left: true })]);
+
+    let sawParrySpark = false;
+    let sawParryState = false;
+    let peakHitstop = 0;
+
+    for (let i = 0; i < 8; i++) {
+      stepGame(state, [makeInput(), makeInput()]);
+      peakHitstop = Math.max(peakHitstop, state.hitstopFrames);
+      if (state.vfxEvents.some((e) => e.type === 'parrySpark')) sawParrySpark = true;
+      if (state.fighters[1].state === 'parry') sawParryState = true;
+    }
+
+    expect(sawParryState).toBe(true);
+    expect(sawParrySpark).toBe(true);
+    expect(state.fighters[1].health).toBe(MAX_HEALTH);
+    expect(state.fighters[1].superMeter).toBe(15);
+    expect(peakHitstop).toBeGreaterThanOrEqual(8);
+    expect(state.callouts.some((c) => c.text === 'PARRY!')).toBe(true);
+
+    // Holding forward continuously long before the attack should NOT parry.
+    const heldState = createGameState('kael', 'yumi', { skipIntro: true });
+    heldState.fighters[0].x = 380;
+    heldState.fighters[1].x = 475;
+    runFrames(heldState, 10, {}, { left: true });
+    stepGame(heldState, [makeInput({ light: true }), makeInput({ left: true })]);
+    runFrames(heldState, 8, {}, { left: true });
+    expect(heldState.fighters[1].health).toBeLessThan(MAX_HEALTH);
+  });
+
+  it('throws blocking opponents and cancels into throwTech with TECH! callout when defender techs within 7f', () => {
+    // 1. Throw beats a blocking opponent!
+    const throwState = createGameState('kael', 'yumi', { skipIntro: true });
+    throwState.fighters[0].x = 400;
+    throwState.fighters[1].x = 470;
+
+    // P2 holds right (blocking), P1 presses throwBtn.
+    stepGame(throwState, [makeInput({ throwBtn: true }), makeInput({ right: true })]);
+    expect(throwState.fighters[0].state).toBe('throwAttempt');
+
+    runFrames(throwState, 20, {}, { right: true });
+    expect(throwState.fighters[1].health).toBe(MAX_HEALTH - KAEL_DEF.moves.throw.damage);
+
+    // 2. Throw via light + kick simultaneous shortcut also works.
+    const lkThrow = createGameState('yumi', 'kael', { skipIntro: true });
+    lkThrow.fighters[0].x = 400;
+    lkThrow.fighters[1].x = 470;
+    stepGame(lkThrow, [makeInput({ light: true, kick: true }), makeInput({ right: true, down: true })]);
+    expect(lkThrow.fighters[0].state).toBe('throwAttempt');
+    runFrames(lkThrow, 20, {}, { right: true, down: true });
+    expect(lkThrow.fighters[1].health).toBe(MAX_HEALTH - YUMI_DEF.moves.throw.damage);
+
+    // 3. Throw Tech: defender presses throw 3 frames after grab connects -> TECH!, 0 damage, pushed apart!
+    const techState = createGameState('kael', 'yumi', { skipIntro: true });
+    techState.fighters[0].x = 400;
+    techState.fighters[1].x = 468;
+
+    stepGame(techState, [makeInput({ throwBtn: true }), makeInput()]);
+    // Wait until grab connects on frame 4, then 3 frames later P2 techs!
+    runFrames(techState, 6);
+    expect(techState.fighters[1].state).toBe('thrown');
+    const distBeforeTech = Math.abs(techState.fighters[1].x - techState.fighters[0].x);
+
+    stepGame(techState, [makeInput(), makeInput({ throwBtn: true })]);
+    expect(techState.fighters[0].state).toBe('throwTech');
+    expect(techState.fighters[1].state).toBe('throwTech');
+    expect(techState.vfxEvents.some((e) => e.type === 'throwTech')).toBe(true);
+    expect(techState.callouts.some((c) => c.text === 'TECH!')).toBe(true);
+
+    runFrames(techState, 20);
+    expect(techState.fighters[0].health).toBe(MAX_HEALTH);
+    expect(techState.fighters[1].health).toBe(MAX_HEALTH);
+    expect(Math.abs(techState.fighters[1].x - techState.fighters[0].x)).toBeGreaterThan(
+      distBeforeTech + 40,
+    );
+  });
+
+  it('executes EX Specials spending 50 meter, spawning golden afterimages and EX! callout', () => {
+    const state = createGameState('kael', 'yumi', { skipIntro: true });
+    state.fighters[0].x = 300;
+    state.fighters[1].x = 560;
+    state.fighters[0].superMeter = 75;
+
+    stepGame(state, [makeInput({ exBtn: true, special1: true }), makeInput()]);
+    expect(state.fighters[0].currentMove).toBe('exSpecial1');
+    expect(state.fighters[0].superMeter).toBe(75 - EX_METER_COST);
+    expect(state.callouts.some((c) => c.text === 'EX!')).toBe(true);
+    expect(state.afterimages.some((g) => g.color === '#ffd700')).toBe(true);
+
+    runFrames(state, 12);
+    expect(state.projectiles.length).toBe(1);
+    expect(state.projectiles[0].visualType).toBe('exEmberWave');
+    expect(state.projectiles[0].hitsRemaining).toBe(2);
+
+    // Also verify heavy + special2 shortcut triggers exSpecial2 when meter >= 50.
+    const ex2State = createGameState('yumi', 'kael', { skipIntro: true });
+    ex2State.fighters[0].superMeter = 50;
+    stepGame(ex2State, [makeInput({ heavy: true, special2: true }), makeInput()]);
+    expect(ex2State.fighters[0].currentMove).toBe('exSpecial2');
+    expect(ex2State.fighters[0].superMeter).toBe(0);
+    expect(ex2State.callouts.some((c) => c.text === 'EX!')).toBe(true);
+  });
+
+  it('triggers Counter Hit (1.15x damage, +4 hitstop, +6 hitstun, COUNTER!), Punish, First Attack, and 6f input buffer', () => {
+    // 1. Counter Hit: Yumi 3f light hits Gaius during 9f heavy startup.
+    const counterState = createGameState('yumi', 'gaius', { skipIntro: true });
+    counterState.fighters[0].x = 400;
+    counterState.fighters[1].x = 480;
+
+    stepGame(counterState, [makeInput({ light: true }), makeInput({ heavy: true })]);
+    let peakHitstop = 0;
+    let sawCounterHitstun = 0;
+    for (let i = 0; i < 8; i++) {
+      stepGame(counterState, [makeInput(), makeInput()]);
+      peakHitstop = Math.max(peakHitstop, counterState.hitstopFrames);
+      if (counterState.fighters[1].state === 'hitstun') {
+        sawCounterHitstun = Math.max(sawCounterHitstun, counterState.fighters[1].hitstunFrames);
+      }
+    }
+
+    const expectedCounterDmg = Math.round(YUMI_DEF.moves.light.damage * 1.15);
+    expect(counterState.fighters[1].health).toBe(GAIUS_DEF.maxHealth - expectedCounterDmg);
+    expect(peakHitstop).toBe(HITSTOP_BY_STRENGTH.light + 4);
+    expect(sawCounterHitstun).toBeGreaterThanOrEqual(YUMI_DEF.moves.light.hitstun + 5);
+    expect(counterState.callouts.some((c) => c.text === 'COUNTER!')).toBe(true);
+    expect(counterState.callouts.some((c) => c.text === 'FIRST ATTACK!')).toBe(true);
+
+    // 2. Punish: hitting opponent during move recovery emits PUNISH! callout.
+    const punishState = createGameState('yumi', 'gaius', { skipIntro: true });
+    punishState.fighters[0].x = 300;
+    punishState.fighters[1].x = 500;
+    // Gaius whiffs sweep (8f startup + 5f active + 19f recovery) out of range.
+    stepGame(punishState, [makeInput(), makeInput({ down: true, kick: true })]);
+    runFrames(punishState, 14);
+    // Now Gaius is in recovery; Yumi steps in and punishes with light.
+    punishState.fighters[0].x = 435;
+    stepGame(punishState, [makeInput({ light: true }), makeInput()]);
+    runFrames(punishState, 6);
+    expect(punishState.callouts.some((c) => c.text === 'PUNISH!')).toBe(true);
+
+    // 3. 6-frame Input Buffer: press special2 DURING hitstop, release, and verify cancel fires right after hitstop!
+    const bufState = createGameState('kael', 'yumi', { skipIntro: true });
+    bufState.fighters[0].x = 400;
+    bufState.fighters[1].x = 475;
+    stepGame(bufState, [makeInput({ heavy: true }), makeInput()]);
+    for (let i = 0; i < 12; i++) {
+      stepGame(bufState, [makeInput(), makeInput()]);
+      if (bufState.hitstopFrames > 0) break;
+    }
+    expect(bufState.hitstopFrames).toBeGreaterThan(2);
+    // Press special2 2 frames before hitstop ends, then release.
+    runFrames(bufState, bufState.hitstopFrames - 2);
+    stepGame(bufState, [makeInput({ special2: true }), makeInput()]);
+    // Release and step through remaining hitstop + 1 frame.
+    runFrames(bufState, 3);
+    expect(bufState.fighters[0].currentMove).toBe('special2');
+  });
+
+  it('triggers Corner Wall Bounce once per combo when wallBounce move hits near stage wall', () => {
+    const state = createGameState('gaius', 'kael', { skipIntro: true });
+    state.fighters[1].x = STAGE_RIGHT_BOUND - 40;
+    state.fighters[0].x = STAGE_RIGHT_BOUND - 130;
+
+    stepGame(state, [makeInput({ special2: true }), makeInput()]);
+    let sawWallBounce = false;
+    let reboundVx = 0;
+    let reboundVy = 0;
+
+    for (let i = 0; i < 25; i++) {
+      stepGame(state, [makeInput(), makeInput()]);
+      if (state.fighters[1].state === 'wallBounce') {
+        sawWallBounce = true;
+        reboundVx = state.fighters[1].vx;
+        reboundVy = state.fighters[1].vy;
+        break;
+      }
+    }
+
+    expect(sawWallBounce).toBe(true);
+    expect(reboundVx).toBeLessThan(0); // Bounced inward away from right wall
+    expect(reboundVy).toBeLessThan(0); // Launched upward for juggle follow-ups
+    expect(state.fighters[1].wallBounceUsed).toBe(true);
+    expect(state.callouts.some((c) => c.text === 'WALL BOUNCE!')).toBe(true);
+    expect(getHurtbox(state.fighters[1])).not.toBeNull(); // Juggleable!
+  });
+
+  it('keeps timer infinite and regenerates defender HP (60f) and meter (90f) in Training Mode', () => {
+    const state = createGameState('kael', 'yumi', { mode: 'training' });
+    expect(state.phase).toBe('fighting');
+    expect(state.roundTimerSeconds).toBe(ROUND_TIME_SECONDS);
+
+    // Spend 50 meter on an EX move and deal damage to P2.
+    state.fighters[0].x = 400;
+    state.fighters[1].x = 475;
+    state.fighters[0].superMeter = 100;
+
+    stepGame(state, [makeInput({ exBtn: true, special2: true }), makeInput()]);
+    expect(state.fighters[0].superMeter).toBe(50);
+
+    // Let EX Rising Dragon connect and finish, plus let P2 recover from knockdown.
+    runFrames(state, 90);
+    expect(state.roundTimerSeconds).toBe(ROUND_TIME_SECONDS);
+    expect(state.fighters[1].health).toBeLessThan(MAX_HEALTH);
+
+    // Wait 95 idle frames -> P2 HP should regenerate back to full (60f delay + regen) and P1 meter back to 100 (90f delay + refill).
+    runFrames(state, 120);
+    expect(state.roundTimerSeconds).toBe(ROUND_TIME_SECONDS);
+    expect(state.fighters[1].health).toBe(MAX_HEALTH);
+    expect(state.fighters[0].superMeter).toBe(MAX_SUPER_METER);
   });
 });

@@ -7,6 +7,7 @@ export const FPS = 60;
 
 export const MAX_HEALTH = 1000;
 export const MAX_SUPER_METER = 100;
+export const EX_METER_COST = 50;
 export const ROUND_TIME_SECONDS = 99;
 export const ROUNDS_TO_WIN = 2;
 
@@ -23,7 +24,10 @@ export const HITSTOP_BY_STRENGTH: Record<MoveStrength, number> = {
   super: 12,
 };
 
-export type FighterId = 'kael' | 'yumi';
+export type FighterId = 'kael' | 'yumi' | 'gaius';
+export type StageId = 'neon_rooftop' | 'shibuya_skyrail';
+export type GameMode = 'arcade' | 'vsCpu' | 'local2p' | 'training';
+export type FighterArchetype = 'SHOTO' | 'RUSHDOWN' | 'POWER';
 export type PlayerIndex = 0 | 1;
 export type Facing = 1 | -1;
 
@@ -33,11 +37,14 @@ export type MoveId =
   | 'kick'
   | 'sweep'
   | 'jumpAttack'
+  | 'throw'
   | 'special1'
   | 'special2'
+  | 'exSpecial1'
+  | 'exSpecial2'
   | 'super';
 
-export type MoveCategory = 'normal' | 'special' | 'super';
+export type MoveCategory = 'normal' | 'throw' | 'special' | 'super';
 export type MoveStrength = 'light' | 'heavy' | 'special' | 'super';
 export type HitHeight = 'high' | 'mid' | 'low' | 'overhead';
 
@@ -55,6 +62,13 @@ export type FighterActionState =
   | 'walkBackward'
   | 'crouch'
   | 'jump'
+  | 'dashForward'
+  | 'dashBackward'
+  | 'parry'
+  | 'throwAttempt'
+  | 'thrown'
+  | 'throwTech'
+  | 'wallBounce'
   | 'attack'
   | 'blockStand'
   | 'blockCrouch'
@@ -80,7 +94,100 @@ export type RoundBannerType =
   | 'win'
   | null;
 
-export type ProjectileVisualType = 'emberWave' | 'phaseSlash' | 'infernoWave';
+export type ProjectileVisualType =
+  | 'emberWave'
+  | 'phaseSlash'
+  | 'infernoWave'
+  | 'seismicWave'
+  | 'exEmberWave'
+  | 'exPhaseSlash'
+  | 'exSeismicWave';
+
+export type CombatCalloutText =
+  | 'FIRST ATTACK!'
+  | 'COUNTER!'
+  | 'PARRY!'
+  | 'TECH!'
+  | 'REVERSAL!'
+  | 'PUNISH!'
+  | 'EX!'
+  | 'WALL BOUNCE!';
+
+export interface CombatCallout {
+  id: number;
+  text: CombatCalloutText;
+  color: string;
+  playerIndex: PlayerIndex;
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface AfterimageGhost {
+  x: number;
+  y: number;
+  facing: Facing;
+  sheet: SpriteSheetKey;
+  frameIndex: number;
+  alpha: number;
+  color: string;
+  fighterId: FighterId;
+}
+
+export interface DustPuff {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  color?: string;
+}
+
+export interface SparkEvent {
+  id: number;
+  type: VfxEventType;
+  x: number;
+  y: number;
+  facing?: Facing;
+  strength?: MoveStrength;
+  color?: string;
+  label?: string;
+  owner?: PlayerIndex;
+  frame: number;
+}
+
+export type DummyGuardMode = 'off' | 'afterFirstHit' | 'always';
+
+export interface TrainingConfig {
+  dummyGuard: DummyGuardMode;
+  autoRegenHp: boolean;
+  autoRegenMeter: boolean;
+  showHitboxes: boolean;
+  showFrameData: boolean;
+}
+
+export interface FighterStats {
+  /** 1..5 */
+  power: number;
+  /** 1..5 */
+  speed: number;
+  /** 1..5 */
+  range: number;
+}
+
+export interface MoveListEntry {
+  id: MoveId;
+  name: string;
+  input: string;
+  description: string;
+  category: MoveCategory;
+  meterCost?: number;
+}
 
 /** World-space axis-aligned bounding box (top-left origin). */
 export interface Rect {
@@ -130,6 +237,7 @@ export interface ProjectileSpawnSpec {
   strength: MoveStrength;
   hitHeight: HitHeight;
   knockdown: boolean;
+  wallBounce?: boolean;
   maxHits: number;
   hitInterval: number;
   lifetime: number;
@@ -152,6 +260,7 @@ export interface MoveHitWindow {
   knockbackX: number;
   knockbackY: number;
   knockdown: boolean;
+  wallBounce?: boolean;
   hitHeight: HitHeight;
   hitstop: number;
   meterGainOnHit: number;
@@ -185,10 +294,15 @@ export interface MoveDefinition {
   knockbackX: number;
   knockbackY: number;
   knockdown: boolean;
+  wallBounce?: boolean;
+  isEx?: boolean;
+  isThrow?: boolean;
+  throwRange?: number;
   hitstop: number;
   hitbox: LocalBox | null;
   hitWindows: MoveHitWindow[];
   invincibleFrames?: { start: number; end: number };
+  armorFrames?: { start: number; end: number; maxHits?: number };
   cancelInto: MoveCategory[];
   meterCost: number;
   meterGainOnWhiff: number;
@@ -213,6 +327,8 @@ export interface FighterDefinition {
   id: FighterId;
   name: string;
   title: string;
+  archetype: FighterArchetype;
+  stats: FighterStats;
   accentColor: string;
   secondaryColor: string;
   maxHealth: number;
@@ -226,6 +342,7 @@ export interface FighterDefinition {
   hurtboxCrouch: LocalBox;
   hurtboxAir: LocalBox;
   spriteConfig: FighterSpriteConfig;
+  moveList: MoveListEntry[];
   moves: Record<MoveId, MoveDefinition>;
 }
 
@@ -240,7 +357,11 @@ export interface InputState {
   special1: boolean;
   special2: boolean;
   super: boolean;
+  throwBtn?: boolean;
+  exBtn?: boolean;
 }
+
+export type InputFrame = InputState;
 
 /** Fighting-game numpad notation relative to facing (6 = forward, 4 = back, 2 = down). */
 export type NumpadDirection = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -248,6 +369,12 @@ export type NumpadDirection = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 export interface DirectionBufferEntry {
   dir: NumpadDirection;
   frame: number;
+}
+
+export interface BufferedMoveEntry {
+  move: MoveId;
+  frame: number;
+  expiresFrame: number;
 }
 
 export interface FighterState {
@@ -275,6 +402,37 @@ export interface FighterState {
   blockstunFrames: number;
   knockdownFrames: number;
   invincibleFrames: number;
+  /** Remaining frames in dashForward / dashBackward. */
+  dashFrames: number;
+  /** Remaining active window (up to 6 frames) after fresh forward tap for Perfect Parry. */
+  parryWindowFrames: number;
+  /** Remaining frames in parry recovery state. */
+  parryFrames: number;
+  /** Remaining frames where an active grab can be teched by the defender. */
+  throwTechWindowFrames: number;
+  /** Remaining frames in thrown lock before slam/knockdown. */
+  thrownFrames: number;
+  /** Remaining frames in throwTech recoil. */
+  throwTechFrames: number;
+  /** True once a throw attempt has grabbed the opponent and is waiting out the tech window. */
+  throwGrabConnected: boolean;
+  /** Remaining frames in wallBounce juggle state. */
+  wallBounceFrames: number;
+  /** Prevents multiple wall bounces within a single combo. */
+  wallBounceUsed: boolean;
+  /** Remaining hits that current super-armor move can absorb. */
+  armorHitsRemaining: number;
+  /** Grace window right after recovering from knockdown/hitstun/blockstun for REVERSAL! callout. */
+  reversalWindowFrames: number;
+  /** Tracks double-tap direction for dash forward/backward. */
+  lastTapDir: 'forward' | 'backward' | null;
+  lastTapFrame: number;
+  /** 6-frame input buffer for attacks, specials, throws, EX, and supers. */
+  inputBuffer: BufferedMoveEntry[];
+  /** Training mode idle counters for HP/meter regeneration and dummy guard. */
+  trainingHpIdleFrames: number;
+  trainingMeterIdleFrames: number;
+  trainingGuardActive: boolean;
   /** Active combo hits landed by this fighter on the opponent. */
   comboCount: number;
   /** Cumulative damage of the active combo landed by this fighter. */
@@ -283,7 +441,7 @@ export interface FighterState {
   comboDisplayTimer: number;
   /** Hits taken during current uninterrupted hitstun/knockdown sequence (for scaling). */
   comboHitsTaken: number;
-  /** Short flash timer for hit/block visual feedback. */
+  /** Short flash timer for hit/block/parry visual feedback. */
   flashTimer: number;
   directionBuffer: DirectionBufferEntry[];
   prevInput: InputState;
@@ -310,6 +468,7 @@ export interface ProjectileState {
   strength: MoveStrength;
   hitHeight: HitHeight;
   knockdown: boolean;
+  wallBounce?: boolean;
   hitsRemaining: number;
   hitCooldown: number;
   hitInterval: number;
@@ -326,6 +485,11 @@ export interface ProjectileState {
 export type VfxEventType =
   | 'hitSpark'
   | 'blockSpark'
+  | 'parrySpark'
+  | 'throwTech'
+  | 'wallBounce'
+  | 'exFlash'
+  | 'armorHit'
   | 'superFlash'
   | 'dust'
   | 'koBurst'
@@ -358,6 +522,10 @@ export interface ScreenShakeState {
 
 export interface GameState {
   frame: number;
+  mode: GameMode;
+  stageId: StageId;
+  trainingConfig: TrainingConfig;
+  debugHitboxes?: boolean;
   phase: MatchPhase;
   phaseTimer: number;
   roundNumber: number;
@@ -371,9 +539,14 @@ export interface GameState {
   roundWinner: PlayerIndex | 'draw' | null;
   matchWinner: PlayerIndex | 'draw' | null;
   perfectRound: boolean;
+  firstAttackAwarded: boolean;
   fighters: [FighterState, FighterState];
   projectiles: ProjectileState[];
   vfxEvents: VfxEvent[];
+  callouts: CombatCallout[];
+  afterimages: AfterimageGhost[];
+  dustPuffs: DustPuff[];
+  sparkEvents: SparkEvent[];
   hitstopFrames: number;
   superFlashFrames: number;
   superFlashOwner: PlayerIndex | null;
@@ -382,6 +555,18 @@ export interface GameState {
   koSlowMoAccumulator: number;
   screenShake: ScreenShakeState;
   nextEntityId: number;
+}
+
+export type MatchState = GameState;
+
+export function createDefaultTrainingConfig(): TrainingConfig {
+  return {
+    dummyGuard: 'off',
+    autoRegenHp: true,
+    autoRegenMeter: true,
+    showHitboxes: false,
+    showFrameData: false,
+  };
 }
 
 export function createEmptyInput(): InputState {
@@ -396,5 +581,7 @@ export function createEmptyInput(): InputState {
     special1: false,
     special2: false,
     super: false,
+    throwBtn: false,
+    exBtn: false,
   };
 }
