@@ -26,7 +26,7 @@
           <div id="hud-layer" class="hud-layer" aria-live="off"></div>
         </div>
 
-        <!-- Touch Controls Overlay (Floating Left Stick + Right Arcade Buttons) -->
+        <!-- Touch Controls Overlay (Floating Left Stick + Right Y/X/B/A Diamond + contextual SUPER) -->
         <div id="touch-layer" class="touch-layer hidden" aria-label="Touch Controls">
           <div id="touch-stick-zone" class="touch-stick-zone">
             <div id="touch-stick-hint" class="touch-stick-hint">MOVE</div>
@@ -36,25 +36,11 @@
             </div>
           </div>
           <div id="touch-buttons-zone" class="touch-buttons-zone">
-            <div class="touch-shoulder-arc" aria-label="Shoulder and Trigger Buttons">
-              <button type="button" class="touch-pill touch-pill-lb touch-pill-throw" data-action="throwBtn">
-                <span class="touch-pill-key">LB</span>
-                <span class="touch-pill-sub">THW</span>
-              </button>
-              <button type="button" class="touch-pill touch-pill-lt touch-pill-ex" data-action="exBtn">
-                <span class="touch-pill-key">LT</span>
-                <span class="touch-pill-sub">EX</span>
-              </button>
-              <button type="button" class="touch-pill touch-pill-rb touch-pill-sp2" data-action="special2">
-                <span class="touch-pill-key">RB</span>
-                <span class="touch-pill-sub">SP2</span>
-              </button>
-              <button type="button" class="touch-pill touch-pill-rt touch-pill-super" data-action="super">
-                <span class="touch-pill-key">RT</span>
-                <span class="touch-pill-sub">SUP</span>
-              </button>
-            </div>
             <div class="touch-xbox-diamond" aria-label="Xbox Face Buttons">
+              <!-- Contextual SUPER: only shown (and tappable) while P1 Super Meter is 100% -->
+              <button type="button" class="touch-btn touch-super-btn" data-action="super" aria-label="Super">
+                <span class="touch-btn-label">SUPER</span>
+              </button>
               <button type="button" class="touch-btn touch-btn-y" data-action="heavy">
                 <span class="touch-btn-label">Y</span>
                 <span class="touch-btn-sub">HVY</span>
@@ -65,7 +51,7 @@
               </button>
               <button type="button" class="touch-btn touch-btn-b" data-action="special1">
                 <span class="touch-btn-label">B</span>
-                <span class="touch-btn-sub">SP1</span>
+                <span class="touch-btn-sub">SPC</span>
               </button>
               <button type="button" class="touch-btn touch-btn-a" data-action="kick">
                 <span class="touch-btn-label">A</span>

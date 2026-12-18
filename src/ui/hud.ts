@@ -210,13 +210,13 @@ const MOVE_LIST_GUIDE_GROUPS: MoveGuideGroup[] = [
     items: [
       {
         title: 'SPECIAL-TO-SPECIAL',
-        input: 'B > RB / RB > B',
-        desc: 'Cancel any Special on hit into another Special (up to 2 cancels per combo).',
+        input: 'B > B / B > RB',
+        desc: 'Cancel any Special on hit into another Special (up to 2 cancels per combo). Press B again on hit to keep the Rekka going.',
       },
       {
         title: 'DIRECTIONAL SPECIALS',
-        input: '→ + B / ↓ + B',
-        desc: 'Use →+B for an advancing rush special and ↓+B for a low or anti-air variant.',
+        input: '→+B / ←+B / ↓+B / ↘+B',
+        desc: 'B = SP1, →+B = advancing rush, ← or ↓ +B = SP2 (works while blocking), ↘+B = low / anti-air variant.',
       },
       {
         title: 'AIR SPECIALS',
@@ -225,8 +225,8 @@ const MOVE_LIST_GUIDE_GROUPS: MoveGuideGroup[] = [
       },
       {
         title: 'SPECIAL > EX FOLLOW-UP',
-        input: 'SP HIT > LT (25%)',
-        desc: 'Press LT on hit of any Special (ground or air) for an armored EX follow-up hit.',
+        input: 'SP HIT > LT / Y+B (25%)',
+        desc: 'Press LT (or Y+B) on hit of any Special (ground or air) for an armored EX follow-up hit.',
       },
       {
         title: 'SPECIAL > SUPER CANCEL',
@@ -256,7 +256,7 @@ const MOVE_LIST_GUIDE_GROUPS: MoveGuideGroup[] = [
       {
         title: 'THROW & TECH',
         input: 'LB / X + A',
-        desc: 'Breaks guarding opponents up close. Press LB or X+A right as you are grabbed to Tech.',
+        desc: 'Breaks guarding opponents up close. X+A is lenient (~6f apart). Press LB or X+A right as you are grabbed to Tech.',
       },
       {
         title: 'EX OVERDRIVE',
@@ -1709,6 +1709,9 @@ export class ArcadeHud {
               </div>
               <div class="movelist-pad-ref">
                 <strong>XBOX / PAD:</strong> X = Light · Y = Heavy · A = Kick · B = SP1 · LB = Throw · RB = SP2 · LT = EX · RT = Super · Start = Pause
+              </div>
+              <div class="movelist-pad-ref movelist-touch-ref">
+                <strong>Touch:</strong> X+A Throw · Back/Down+B SP2 · SUPER glows at 100%
               </div>
             </div>
           </div>

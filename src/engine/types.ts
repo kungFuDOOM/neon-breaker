@@ -20,6 +20,8 @@ export const KO_SLOWMO_RATE = 4; // 0.25x simulation speed (1 sim step per 4 fra
 export const ROUND_END_FRAMES = 120; // 2.0s victory pose before next round
 
 export const INPUT_BUFFER_FRAMES = 8;
+/** Lenient X + A (Light + Kick) throw chord: the second button may arrive up to this many frames late. */
+export const THROW_CHORD_WINDOW_FRAMES = 6;
 
 export const HITSTOP_BY_STRENGTH: Record<MoveStrength, number> = {
   light: 3,
@@ -518,6 +520,15 @@ export interface FighterState {
   isBurstDash: boolean;
   /** Frame number when the current move started (prevents same-frame self-cancels). */
   moveStartFrame: number;
+  /** Frame of the most recent fresh Light (X) press, used for the lenient X + A throw chord. */
+  lastLightPressFrame: number;
+  /** Frame of the most recent fresh Kick (A) press, used for the lenient X + A throw chord. */
+  lastKickPressFrame: number;
+  /**
+   * Last frame on which a late X + A throw chord may still convert the current Light/Kick
+   * normal (started from neutral, still in startup and not connected) into a Throw. -1 = none.
+   */
+  chordThrowEligibleUntil: number;
   /** Consecutive airborne juggle hits taken for gravity scaling and infinite prevention. */
   juggleCount: number;
   /** Direction of the last attack that hit this fighter (for directional knockback tilt). */

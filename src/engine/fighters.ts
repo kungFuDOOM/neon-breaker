@@ -5102,7 +5102,7 @@ function normalizeXboxInput(id: BaseMoveId, original: string): string {
     case 'special1':
       return 'B / ↓↘→+X';
     case 'special2':
-      return 'RB / ↑+B';
+      return 'RB / ←+B / ↓+B';
     case 'exSpecial1':
       return 'LT + B';
     case 'exSpecial2':
@@ -5672,7 +5672,7 @@ function expandFighterDef(
     {
       id: 'specialDown',
       name: spec.specialDown.displayName,
-      input: '↓ + B',
+      input: '↘ + B',
       description: spec.specialDown.desc,
       category: 'special',
     },
@@ -5693,7 +5693,7 @@ function expandFighterDef(
     {
       id: 'exFollowup',
       name: spec.exFollowup.displayName,
-      input: 'SP HIT > LT',
+      input: 'SP HIT > LT / Y+B',
       description: spec.exFollowup.desc,
       category: 'special',
       meterCost: EX_FOLLOWUP_METER_COST,

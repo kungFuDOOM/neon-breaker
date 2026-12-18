@@ -2934,6 +2934,14 @@ body {
   color: #6bffc1;
 }
 
+.movelist-touch-ref {
+  border-color: rgba(255, 212, 71, 0.36);
+}
+
+.movelist-touch-ref strong {
+  color: #ffd447;
+}
+
 /* ==========================================================================
    FLOATING VIRTUAL STICK + RIGHT-SIDE ARCADE TOUCH CONTROLS (EDGE-ANCHORED)
    ========================================================================== */
@@ -3058,79 +3066,6 @@ body {
   -webkit-touch-callout: none;
 }
 
-.touch-btn-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.touch-btn-row-top {
-  margin-right: 8px;
-}
-
-.touch-pill-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 7px;
-  margin-right: 12px;
-  margin-bottom: -1px;
-}
-
-.touch-pill {
-  appearance: none;
-  height: 28px;
-  min-width: 62px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 2px solid rgba(255, 255, 255, 0.55);
-  background: rgba(11, 17, 38, 0.82);
-  color: #ffffff;
-  font-family: var(--font-display);
-  font-size: 12px;
-  font-style: italic;
-  letter-spacing: 0.1em;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  touch-action: none;
-  -webkit-touch-callout: none;
-  box-shadow:
-    0 3px 10px rgba(0, 0, 0, 0.6),
-    inset 0 1px 4px rgba(255, 255, 255, 0.18);
-  transition: transform 0.06s, box-shadow 0.08s, filter 0.08s, opacity 0.12s;
-}
-
-.touch-pill span {
-  pointer-events: none;
-}
-
-.touch-pill-throw {
-  border-color: #ff79c6;
-  background: linear-gradient(135deg, rgba(196, 46, 134, 0.56), rgba(22, 10, 38, 0.88));
-}
-
-.touch-pill-ex {
-  border-color: rgba(255, 212, 71, 0.45);
-  background: linear-gradient(135deg, rgba(95, 78, 28, 0.52), rgba(16, 16, 30, 0.86));
-  opacity: 0.7;
-}
-
-.touch-pill-ex.ready {
-  opacity: 1;
-  border-color: #fff3a6;
-  background: linear-gradient(135deg, rgba(255, 208, 48, 0.9), rgba(235, 112, 24, 0.95));
-  color: #160902;
-  box-shadow: 0 0 16px var(--gold-glow);
-}
-
-.touch-pill.pressed {
-  transform: scale(0.92);
-  filter: brightness(1.4);
-  box-shadow: 0 0 18px rgba(255, 255, 255, 0.82);
-}
-
 .touch-btn {
   appearance: none;
   position: relative;
@@ -3168,57 +3103,6 @@ body {
   letter-spacing: 0.08em;
   opacity: 0.84;
   pointer-events: none;
-}
-
-.touch-btn-light {
-  border-color: #6ef5ff;
-  background: radial-gradient(circle at 35% 30%, rgba(0, 229, 255, 0.4), rgba(7, 16, 36, 0.84));
-}
-
-.touch-btn-heavy {
-  border-color: #ff7a45;
-  background: radial-gradient(circle at 35% 30%, rgba(255, 90, 38, 0.44), rgba(26, 10, 20, 0.86));
-}
-
-.touch-btn-kick {
-  border-color: #ff3e66;
-  background: radial-gradient(circle at 35% 30%, rgba(255, 46, 76, 0.44), rgba(28, 8, 22, 0.86));
-}
-
-.touch-btn-sp1 {
-  width: clamp(46px, 5.6vw, 56px);
-  height: clamp(46px, 5.6vw, 56px);
-  border-color: #4dc8ff;
-  background: radial-gradient(circle at 35% 30%, rgba(0, 150, 255, 0.4), rgba(8, 16, 40, 0.84));
-}
-
-.touch-btn-sp2 {
-  width: clamp(46px, 5.6vw, 56px);
-  height: clamp(46px, 5.6vw, 56px);
-  border-color: #d67bff;
-  background: radial-gradient(circle at 35% 30%, rgba(192, 77, 255, 0.4), rgba(22, 10, 42, 0.84));
-}
-
-.touch-btn-super {
-  width: clamp(52px, 6.4vw, 64px);
-  height: clamp(52px, 6.4vw, 64px);
-  border-color: rgba(255, 212, 71, 0.45);
-  background: radial-gradient(circle at 35% 30%, rgba(80, 70, 35, 0.48), rgba(14, 14, 28, 0.82));
-  opacity: 0.64;
-}
-
-.touch-btn-super .touch-btn-label {
-  font-size: clamp(11px, 1.4vw, 14px);
-}
-
-.touch-btn-super.ready {
-  opacity: 1;
-  border-color: #fff6b8;
-  background: radial-gradient(circle at 35% 30%, #ffe666 0%, #ff5a26 60%, #9c1230 100%);
-  box-shadow:
-    0 0 22px var(--gold-glow),
-    0 0 34px rgba(0, 229, 255, 0.55);
-  animation: touchSuperPulse 0.65s ease-in-out infinite alternate;
 }
 
 @keyframes touchSuperPulse {
@@ -3460,41 +3344,9 @@ body {
     gap: 5px;
   }
 
-  .touch-pill-row {
-    gap: 5px;
-    margin-right: 8px;
-    margin-bottom: 0;
-  }
-
-  .touch-pill {
-    height: 23px;
-    min-width: 54px;
-    padding: 0 9px;
-    font-size: 11px;
-  }
-
-  .touch-btn-row {
-    gap: 6px;
-  }
-
-  .touch-btn-row-top {
-    margin-right: 6px;
-  }
-
   .touch-btn {
     width: 45px;
     height: 45px;
-  }
-
-  .touch-btn-sp1,
-  .touch-btn-sp2 {
-    width: 42px;
-    height: 42px;
-  }
-
-  .touch-btn-super {
-    width: 48px;
-    height: 48px;
   }
 
   .touch-btn-label {
@@ -3503,10 +3355,6 @@ body {
 
   .touch-btn-sub {
     font-size: 6.8px;
-  }
-
-  .touch-btn-super .touch-btn-label {
-    font-size: 11px;
   }
 
   /* Compact Landscape Title / Splash Screen (fits 932x430 with ZERO scroll) */
@@ -4159,50 +4007,13 @@ body {
     padding: 0 4px 0 6px;
   }
 
-  .touch-pill-row {
-    margin-right: 4px;
-    margin-bottom: 2px;
-    gap: 8px;
-  }
-
-  .touch-pill {
-    height: 32px;
-    min-width: 72px;
-    padding: 0 12px;
-    font-size: 13px;
-  }
-
-  .touch-btn-row {
-    gap: 7px;
-    justify-content: flex-end;
-  }
-
-  .touch-btn-row-top {
-    margin-right: 4px;
-  }
-
   .touch-btn {
     width: clamp(48px, 14vw, 60px);
     height: clamp(48px, 14vw, 60px);
   }
 
-  .touch-btn-sp1,
-  .touch-btn-sp2 {
-    width: clamp(46px, 13vw, 56px);
-    height: clamp(46px, 13vw, 56px);
-  }
-
-  .touch-btn-super {
-    width: clamp(52px, 14.8vw, 62px);
-    height: clamp(52px, 14.8vw, 62px);
-  }
-
   .touch-btn-label {
     font-size: 17px;
-  }
-
-  .touch-btn-super .touch-btn-label {
-    font-size: 13px;
   }
 
   /* ========================================================================
@@ -4749,7 +4560,6 @@ body {
   }
 }
 
-
 /* zoom-lock: only explicitly scrollable move list areas may pan vertically */
 .movelist-scroll,
 .movelist-scroll *,
@@ -4760,110 +4570,43 @@ body {
   touch-action: pan-y;
 }
 
-
 /* ==========================================================================
    XBOX CONTROLLER Y/X/B/A DIAMOND TOUCH LAYOUT & GAMEPAD MENU FOCUS
    ========================================================================== */
 
+/* Clean 4-button deck: lifted ~16px (+ safe-area) clear of the iOS home indicator */
 #touch-buttons-zone,
 .touch-buttons-zone {
-  right: max(10px, env(safe-area-inset-right, 0px));
-  bottom: max(10px, env(safe-area-inset-bottom, 0px));
-  gap: 6px;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  gap: 0;
   align-items: flex-end;
-}
-
-.touch-shoulder-arc {
-  display: grid;
-  grid-template-columns: repeat(4, auto);
-  align-items: center;
-  justify-content: flex-end;
-  gap: 5px;
-  margin-right: 2px;
-}
-
-.touch-shoulder-arc .touch-pill {
-  height: 28px;
-  min-width: 44px;
-  padding: 0 7px;
-  border-radius: 999px;
-  gap: 3px;
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.touch-pill-key {
-  font-family: var(--font-display);
-  font-style: italic;
-  font-weight: 900;
-  font-size: 11px;
-  line-height: 1;
-}
-
-.touch-pill-sub {
-  font-size: 7.5px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  opacity: 0.85;
-  line-height: 1;
-}
-
-.touch-pill-lb {
-  border-color: #ff79c6;
-  background: linear-gradient(135deg, rgba(196, 46, 134, 0.52), rgba(22, 10, 38, 0.88));
-}
-
-.touch-pill-rb {
-  border-color: #d67bff;
-  background: linear-gradient(135deg, rgba(154, 64, 232, 0.52), rgba(22, 10, 42, 0.88));
-}
-
-.touch-pill-lt {
-  border-color: rgba(255, 212, 71, 0.5);
-  background: linear-gradient(135deg, rgba(95, 78, 28, 0.52), rgba(16, 16, 30, 0.86));
-  opacity: 0.78;
-}
-
-.touch-pill-lt.ready {
-  opacity: 1;
-  border-color: #fff3a6;
-  background: linear-gradient(135deg, rgba(255, 208, 48, 0.92), rgba(235, 112, 24, 0.95));
-  color: #160902;
-  box-shadow: 0 0 14px var(--gold-glow);
-}
-
-.touch-pill-rt {
-  border-color: rgba(255, 190, 64, 0.45);
-  background: linear-gradient(135deg, rgba(84, 52, 24, 0.52), rgba(18, 12, 26, 0.86));
-  opacity: 0.72;
-}
-
-.touch-pill-rt.ready {
-  opacity: 1;
-  border-color: #fff6b8;
-  background: linear-gradient(135deg, #ffe666 0%, #ff5a26 60%, #9c1230 100%);
-  color: #ffffff;
-  box-shadow: 0 0 16px var(--gold-glow), 0 0 24px rgba(0, 229, 255, 0.45);
-  animation: touchSuperPulse 0.65s ease-in-out infinite alternate;
 }
 
 /* Classic Xbox Controller Y (Top) / X (Left) / B (Right) / A (Bottom) Diamond */
 .touch-xbox-diamond {
+  --face-size: 62px;
+  --super-size: 52px;
   position: relative;
-  width: 158px;
-  height: 158px;
+  width: 172px;
+  height: 172px;
   flex-shrink: 0;
   touch-action: none;
 }
 
 .touch-xbox-diamond .touch-btn {
   position: absolute;
-  width: 56px;
-  height: 56px;
-  border-width: 2.5px;
+  width: var(--face-size);
+  height: var(--face-size);
+  border-width: 3px;
+}
+
+.touch-xbox-diamond .touch-btn-label {
+  font-size: 20px;
+}
+
+.touch-xbox-diamond .touch-btn-sub {
+  font-size: 8px;
 }
 
 .touch-btn-y {
@@ -4914,82 +4657,89 @@ body {
   transform: translateX(-50%) scale(0.9);
 }
 
+/* Contextual SUPER: up-left of Y, outside the diamond's button circles.
+   Fully removed (display:none, no tap target) until P1 Super Meter hits 100%. */
+.touch-xbox-diamond .touch-super-btn {
+  display: none;
+  pointer-events: none;
+  width: var(--super-size);
+  height: var(--super-size);
+  left: calc(50% - var(--face-size) / 2 - var(--super-size) - 8px);
+  top: calc(var(--super-size) * -0.66);
+  z-index: 2;
+  border: 3px solid #fff6b8;
+  background: radial-gradient(circle at 35% 30%, #fff3a0 0%, #ffc42e 42%, #ff8a1f 68%, #00b8d9 100%);
+  color: #1a0d00;
+}
+
+.touch-xbox-diamond .touch-super-btn.ready {
+  display: flex;
+  pointer-events: auto;
+  animation: touchSuperPulse 0.65s ease-in-out infinite alternate;
+}
+
+.touch-xbox-diamond .touch-super-btn .touch-btn-label {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 6px rgba(255, 255, 255, 0.85);
+}
+
+.touch-xbox-diamond .touch-super-btn.pressed {
+  animation-play-state: paused;
+  filter: brightness(1.35);
+}
+
 /* Compact Phone Landscape (e.g. 932x430) — never overlaps fighters or HUD */
 @media (max-height: 500px) and (orientation: landscape) {
   #touch-buttons-zone,
   .touch-buttons-zone {
-    right: max(10px, env(safe-area-inset-right, 0px));
-    bottom: max(6px, env(safe-area-inset-bottom, 0px));
-    gap: 5px;
-  }
-
-  .touch-shoulder-arc {
-    gap: 4px;
-  }
-
-  .touch-shoulder-arc .touch-pill {
-    height: 23px;
-    min-width: 40px;
-    padding: 0 6px;
-  }
-
-  .touch-pill-key {
-    font-size: 10px;
-  }
-
-  .touch-pill-sub {
-    font-size: 6.5px;
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   }
 
   .touch-xbox-diamond {
-    width: 132px;
-    height: 132px;
-  }
-
-  .touch-xbox-diamond .touch-btn {
-    width: 46px;
-    height: 46px;
+    --face-size: 52px;
+    --super-size: 46px;
+    width: 146px;
+    height: 146px;
   }
 
   .touch-xbox-diamond .touch-btn-label {
-    font-size: 15px;
+    font-size: 16px;
   }
 
   .touch-xbox-diamond .touch-btn-sub {
-    font-size: 6.5px;
+    font-size: 7px;
+  }
+
+  .touch-xbox-diamond .touch-super-btn .touch-btn-label {
+    font-size: 10px;
   }
 }
 
 /* Portrait Handheld Control Deck below 16:9 Canvas */
+@media (orientation: portrait) and (max-width: 900px) {
+  .touch-layer {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 @media (orientation: portrait) and (max-width: 640px) {
   #touch-buttons-zone,
   .touch-buttons-zone {
     align-items: center;
     justify-content: center;
-    gap: 10px;
     padding: 0 6px;
   }
 
-  .touch-shoulder-arc {
-    grid-template-columns: repeat(2, auto);
-    gap: 6px 8px;
-    margin-right: 0;
-  }
-
-  .touch-shoulder-arc .touch-pill {
-    height: 30px;
-    min-width: 68px;
-    padding: 0 10px;
-  }
-
   .touch-xbox-diamond {
-    width: 162px;
-    height: 162px;
-  }
-
-  .touch-xbox-diamond .touch-btn {
-    width: 56px;
-    height: 56px;
+    --face-size: min(64px, 17vw);
+    --super-size: min(52px, 14vw);
+    width: min(176px, 46vw);
+    height: min(176px, 46vw);
+    /* Leave headroom so the SUPER button (above-left of Y) is never clipped. */
+    margin-top: calc(var(--super-size) * 0.66);
   }
 }
 

@@ -2,15 +2,11 @@ import { createEmptyInput, GameMode, InputState } from './types';
 
 export type { GameMode };
 export type SinglePlayerLayout = 'standard' | 'classic';
-type TouchButtonAction =
-  | 'light'
-  | 'heavy'
-  | 'kick'
-  | 'special1'
-  | 'special2'
-  | 'super'
-  | 'throwBtn'
-  | 'exBtn';
+/**
+ * On-screen touch deck actions: the 4-button Xbox diamond (Y/X/B/A) plus the contextual SUPER.
+ * Throw (X + A), Special 2 (Back/Down + B) and EX Follow-up (Y + B) are chords resolved in combat.
+ */
+type TouchButtonAction = 'light' | 'heavy' | 'kick' | 'special1' | 'super';
 
 const GAMEPAD_STICK_DEADZONE = 0.28;
 const GAMEPAD_TRIGGER_THRESHOLD = 0.35;
@@ -170,23 +166,17 @@ export class InputManager {
     heavy: false,
     kick: false,
     special1: false,
-    special2: false,
     super: false,
-    throwBtn: false,
-    exBtn: false,
   };
   private touchButtonsLatched: Record<TouchButtonAction, boolean> = {
     light: false,
     heavy: false,
     kick: false,
     special1: false,
-    special2: false,
     super: false,
-    throwBtn: false,
-    exBtn: false,
   };
   private superBtnEl: HTMLElement | null = null;
-  private exBtnEl: HTMLElement | null = null;
+  private superReady = false;
 
   // Standard Web Gamepad API state (Bluetooth Xbox / PlayStation / Nintendo / iOS controllers)
   private connectedGamepadCount = 0;
@@ -210,7 +200,7 @@ export class InputManager {
     this.onGamepadConnectionChange = callbacks.onGamepadConnectionChange;
     this.onGamepadMenuAction = callbacks.onGamepadMenuAction;
     this.superBtnEl = els.buttonsZoneEl.querySelector<HTMLElement>('[data-action="super"]');
-    this.exBtnEl = els.buttonsZoneEl.querySelector<HTMLElement>('[data-action="exBtn"]');
+    this.superBtnEl?.setAttribute('aria-hidden', 'true');
 
     this.bindKeyboard();
     this.bindTouchControls();
@@ -270,14 +260,24 @@ export class InputManager {
     return this.touchActive;
   }
 
+  /**
+   * Shows the contextual glowing SUPER touch button only while P1 meter is full. When hidden it
+   * is display:none (no invisible tap target) and any finger still on it is released.
+   */
   public setSuperReady(ready: boolean): void {
-    if (!this.superBtnEl) return;
-    this.superBtnEl.classList.toggle('ready', ready);
-  }
-
-  public setExReady(ready: boolean): void {
-    if (!this.exBtnEl) return;
-    this.exBtnEl.classList.toggle('ready', ready);
+    const el = this.superBtnEl;
+    if (!el || ready === this.superReady) return;
+    this.superReady = ready;
+    el.classList.toggle('ready', ready);
+    el.setAttribute('aria-hidden', ready ? 'false' : 'true');
+    if (!ready) {
+      const held: number[] = [];
+      this.activeButtonPointers.forEach((entry, pointerId) => {
+        if (entry.el === el) held.push(pointerId);
+      });
+      held.forEach((pointerId) => this.releaseButtonPointer(pointerId));
+      this.touchButtonsLatched.super = false;
+    }
   }
 
   public clearAllInputs(): void {
@@ -552,24 +552,11 @@ export class InputManager {
     stickZoneEl.addEventListener('pointercancel', endStick);
     stickZoneEl.addEventListener('lostpointercapture', endStick);
 
-    const releaseButtonPointer = (pointerId: number): void => {
-      const entry = this.activeButtonPointers.get(pointerId);
-      if (!entry) return;
-      this.activeButtonPointers.delete(pointerId);
+    const releaseButtonPointer = (pointerId: number): void => this.releaseButtonPointer(pointerId);
 
-      // Only remove pressed visual if no other active finger is still holding the same button
-      let stillHeld = false;
-      this.activeButtonPointers.forEach((other) => {
-        if (other.el === entry.el) stillHeld = true;
-      });
-      if (!stillHeld) {
-        entry.el.classList.remove('pressed');
-      }
-      this.recomputeTouchButtons();
-    };
-
-    // Ergonomic Right-Side Arcade Buttons & Pills (multi-touch safe, instant pointerdown trigger)
-    const buttons = buttonsZoneEl.querySelectorAll<HTMLElement>('.touch-btn, .touch-pill');
+    // Y/X/B/A diamond + contextual SUPER. Each finger is tracked by its own pointerId, so the
+    // stick and any number of buttons (e.g. X + A two-finger Throw) register simultaneously.
+    const buttons = buttonsZoneEl.querySelectorAll<HTMLElement>('.touch-btn');
     buttons.forEach((btn) => {
       const action = btn.dataset.action as TouchButtonAction | undefined;
       if (!action) return;
@@ -616,6 +603,22 @@ export class InputManager {
         releaseButtonPointer(e.pointerId);
       }
     });
+  }
+
+  private releaseButtonPointer(pointerId: number): void {
+    const entry = this.activeButtonPointers.get(pointerId);
+    if (!entry) return;
+    this.activeButtonPointers.delete(pointerId);
+
+    // Only remove pressed visual if no other active finger is still holding the same button
+    let stillHeld = false;
+    this.activeButtonPointers.forEach((other) => {
+      if (other.el === entry.el) stillHeld = true;
+    });
+    if (!stillHeld) {
+      entry.el.classList.remove('pressed');
+    }
+    this.recomputeTouchButtons();
   }
 
   private updateStickVector(dx: number, dy: number, rawX?: number, rawY?: number): void {
@@ -686,10 +689,7 @@ export class InputManager {
     this.touchButtonsLatched.heavy = false;
     this.touchButtonsLatched.kick = false;
     this.touchButtonsLatched.special1 = false;
-    this.touchButtonsLatched.special2 = false;
     this.touchButtonsLatched.super = false;
-    this.touchButtonsLatched.throwBtn = false;
-    this.touchButtonsLatched.exBtn = false;
   }
 
   private recomputeTouchButtons(): void {
@@ -697,10 +697,7 @@ export class InputManager {
     this.touchButtons.heavy = false;
     this.touchButtons.kick = false;
     this.touchButtons.special1 = false;
-    this.touchButtons.special2 = false;
     this.touchButtons.super = false;
-    this.touchButtons.throwBtn = false;
-    this.touchButtons.exBtn = false;
 
     this.activeButtonPointers.forEach(({ action }) => {
       this.touchButtons[action] = true;
@@ -769,15 +766,7 @@ export class InputManager {
       input.kick = input.kick || this.touchButtons.kick || this.touchButtonsLatched.kick;
       input.special1 =
         input.special1 || this.touchButtons.special1 || this.touchButtonsLatched.special1;
-      input.special2 =
-        input.special2 || this.touchButtons.special2 || this.touchButtonsLatched.special2;
       input.super = input.super || this.touchButtons.super || this.touchButtonsLatched.super;
-      input.throwBtn = Boolean(
-        input.throwBtn || this.touchButtons.throwBtn || this.touchButtonsLatched.throwBtn,
-      );
-      input.exBtn = Boolean(
-        input.exBtn || this.touchButtons.exBtn || this.touchButtonsLatched.exBtn,
-      );
       this.clearLatchedTouchButtons();
     }
 

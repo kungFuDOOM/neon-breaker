@@ -13,7 +13,6 @@ import { GameMode, GamepadMenuAction, InputManager } from './engine/input';
 import { ArcadeRenderer } from './engine/renderer';
 import {
   createEmptyInput,
-  EX_METER_COST,
   FighterId,
   FPS,
   GameState,
@@ -1132,9 +1131,8 @@ class NeonBreakerApp {
     this.audio.handleStepEvents(prevAudio, this.state);
     this.renderer.ingestSimulationTick(this.state);
 
-    // Update pulsing SUPER and EX touch button glows
+    // Show / glow the contextual touch SUPER button only while P1 meter is full
     this.input.setSuperReady(this.state.fighters[0].superMeter >= MAX_SUPER_METER);
-    this.input.setExReady(this.state.fighters[0].superMeter >= EX_METER_COST);
 
     if (this.state.phase === 'matchEnd') {
       this.matchEndFrames += 1;

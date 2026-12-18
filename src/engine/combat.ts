@@ -42,6 +42,7 @@ import {
   STAGE_RIGHT_BOUND,
   STAGE_WIDTH,
   StageId,
+  THROW_CHORD_WINDOW_FRAMES,
   TrainingConfig,
   VfxEventType,
 } from './types';
@@ -436,6 +437,9 @@ function createFighterState(
     burstDashBufferFrames: 0,
     isBurstDash: false,
     moveStartFrame: 0,
+    lastLightPressFrame: -100,
+    lastKickPressFrame: -100,
+    chordThrowEligibleUntil: -1,
     juggleCount: 0,
     lastHitDir: 1,
     trainingHpIdleFrames: 0,
@@ -809,22 +813,93 @@ function justPressed(
   return Boolean(input[key]) && !Boolean(prev[key]);
 }
 
-function isThrowTriggered(input: InputState, prev: InputState): boolean {
+/** Normals that a late X + A (Light + Kick) chord may convert into a Throw during startup. */
+const CHORD_THROW_SOURCE_MOVES: ReadonlySet<MoveId> = new Set<MoveId>([
+  'light',
+  'kick',
+  'forwardLight',
+  'forwardKick',
+  'crouchLight',
+  'sweep',
+]);
+
+/** Order used when B is pressed again during a Special hit to continue the Rekka chain. */
+const REKKA_B_ORDER: readonly MoveId[] = ['special1', 'specialFwd', 'special2', 'specialDown'];
+
+/**
+ * Throw input: LB / throw key, or X + A (Light + Kick). The X + A chord is lenient:
+ * both buttons held with one freshly pressed, or the second button freshly pressed within
+ * THROW_CHORD_WINDOW_FRAMES of the first.
+ */
+function isThrowTriggered(fighter: FighterState, input: InputState, frame: number): boolean {
+  const prev = fighter.prevInput;
   if (justPressed(input, prev, 'throwBtn')) return true;
-  if (
-    input.light &&
-    input.kick &&
-    (justPressed(input, prev, 'light') || justPressed(input, prev, 'kick'))
-  ) {
-    return true;
+  const pressedLight = justPressed(input, prev, 'light');
+  const pressedKick = justPressed(input, prev, 'kick');
+  if (!pressedLight && !pressedKick) return false;
+  if (input.light && input.kick) return true;
+  return isLateThrowChord(fighter, input, frame);
+}
+
+/** True when only the lenient (staggered) part of the X + A chord fired this frame. */
+function isLateThrowChord(fighter: FighterState, input: InputState, frame: number): boolean {
+  const prev = fighter.prevInput;
+  if (justPressed(input, prev, 'light') && !input.kick) {
+    return frame - fighter.lastKickPressFrame <= THROW_CHORD_WINDOW_FRAMES;
+  }
+  if (justPressed(input, prev, 'kick') && !input.light) {
+    return frame - fighter.lastLightPressFrame <= THROW_CHORD_WINDOW_FRAMES;
   }
   return false;
+}
+
+/**
+ * Records fresh X / A presses for the lenient throw chord. A press that completed a throw
+ * chord clears both timestamps so one chord can never fire two throws.
+ */
+function trackThrowChordPresses(fighter: FighterState, input: InputState, frame: number): void {
+  const prev = fighter.prevInput;
+  const pressedLight = justPressed(input, prev, 'light');
+  const pressedKick = justPressed(input, prev, 'kick');
+  if (!pressedLight && !pressedKick) return;
+  if (isThrowTriggered(fighter, input, frame)) {
+    fighter.lastLightPressFrame = -100;
+    fighter.lastKickPressFrame = -100;
+    return;
+  }
+  if (pressedLight) fighter.lastLightPressFrame = frame;
+  if (pressedKick) fighter.lastKickPressFrame = frame;
+}
+
+/**
+ * Pressing B again during a Special hit continues the Special-to-Special Rekka chain:
+ * if the requested B variant is the current or an already-chained special, advance to the
+ * next unused one instead of silently dropping the input.
+ */
+function continueRekkaChain(fighter: FighterState, variant: MoveId): MoveId {
+  if (
+    fighter.state !== 'attack' ||
+    !isNonExSpecial(fighter.currentMove) ||
+    !fighter.moveHitLanded
+  ) {
+    return variant;
+  }
+  const isUsed = (m: MoveId) =>
+    m === fighter.currentMove || fighter.usedSpecialChainMoves.includes(m);
+  if (!isUsed(variant)) return variant;
+  const start = Math.max(0, REKKA_B_ORDER.indexOf(fighter.currentMove as MoveId));
+  for (let i = 1; i <= REKKA_B_ORDER.length; i++) {
+    const candidate = REKKA_B_ORDER[(start + i) % REKKA_B_ORDER.length];
+    if (!isUsed(candidate)) return candidate;
+  }
+  return variant;
 }
 
 function resolveRequestedMove(
   fighter: FighterState,
   input: InputState,
   frame: number,
+  allowThrow = true,
 ): MoveId | null {
   const prev = fighter.prevInput;
   const def = getFighterDef(fighter.fighterId);
@@ -836,10 +911,19 @@ function resolveRequestedMove(
   const pressedSpecial2 = justPressed(input, prev, 'special2');
   const pressedSuper = justPressed(input, prev, 'super');
   const pressedEx = justPressed(input, prev, 'exBtn');
-  const throwPressed = isThrowTriggered(input, prev);
+  const throwPressed = allowThrow && isThrowTriggered(fighter, input, frame);
   const anyNormal = pressedLight || pressedHeavy || pressedKick;
   const fwdHeld = isForwardPressed(fighter, input);
+  const backHeld = isHoldingBack(fighter, input);
   const inNonExSpecial = fighter.state === 'attack' && isNonExSpecial(fighter.currentMove);
+  // Y + B chord (Heavy + Special): EX Follow-up on a Special hit, otherwise EX Special 1.
+  const heavySpecialChord =
+    input.heavy && input.special1 && (pressedHeavy || pressedSpecial1);
+  const canExFollowupViaYB =
+    inNonExSpecial &&
+    fighter.moveHitLanded &&
+    heavySpecialChord &&
+    fighter.superMeter >= EX_FOLLOWUP_METER_COST;
   const inBurstEligible =
     fighter.state === 'attack' && fighter.grounded && isBurstDashEligible(fighter.currentMove);
 
@@ -867,6 +951,11 @@ function resolveRequestedMove(
       !input.special1 &&
       !input.special2 &&
       fighter.superMeter >= BURST_DASH_METER_COST;
+
+    // Special hit -> Y + B EX Follow-up (25 meter), the 4-button equivalent of LT.
+    if (!isBurstDashChord && canExFollowupViaYB) {
+      return 'exFollowup';
+    }
 
     // EX / Overdrive Specials (50 meter): exBtn + direction/special, or heavy + special1/special2.
     if (!isBurstDashChord && fighter.superMeter >= EX_METER_COST) {
@@ -913,21 +1002,27 @@ function resolveRequestedMove(
       return 'throw';
     }
 
-    // Specials & Directional Special Variants
-    if (pressedSpecial2 || (input.up && pressedSpecial1)) {
+    // Specials & Directional Special Variants.
+    // B alone: Neutral = SP1, Forward = Forward SP, Back / Down / Up (incl. Down-Back) = SP2,
+    // Down-Forward = Down SP. Facing-relative, so P2 (facing left) mirrors correctly.
+    if (pressedSpecial2) {
       return 'special2';
     }
     if (anyNormal && hasMotionDp(fighter, frame)) {
       return 'special2';
     }
-    if (input.down && pressedSpecial1) {
-      return 'specialDown';
-    }
-    if (fwdHeld && !input.down && !input.up && pressedSpecial1) {
-      return 'specialFwd';
-    }
     if (pressedSpecial1) {
-      return 'special1';
+      let variant: MoveId;
+      if (input.up || backHeld || (input.down && !fwdHeld)) {
+        variant = 'special2';
+      } else if (input.down && fwdHeld) {
+        variant = 'specialDown';
+      } else if (fwdHeld) {
+        variant = 'specialFwd';
+      } else {
+        variant = 'special1';
+      }
+      return continueRekkaChain(fighter, variant);
     }
     if (anyNormal && hasMotionQcf(fighter, frame)) {
       return 'special1';
@@ -978,7 +1073,7 @@ function resolveRequestedMove(
       return 'light';
     }
   } else {
-    // Airborne: EX Follow-up after Air Special -> LT (25 meter)
+    // Airborne: EX Follow-up after Air Special -> LT or Y + B (25 meter)
     if (
       inNonExSpecial &&
       pressedEx &&
@@ -986,6 +1081,9 @@ function resolveRequestedMove(
       !input.special2 &&
       fighter.superMeter >= EX_FOLLOWUP_METER_COST
     ) {
+      return 'exFollowup';
+    }
+    if (canExFollowupViaYB) {
       return 'exFollowup';
     }
     if (fighter.superMeter >= EX_METER_COST && !def.moves.exSpecial2.groundOnly) {
@@ -1071,6 +1169,19 @@ function bufferMoveInput(fighter: FighterState, input: InputState, frame: number
       frame,
       expiresFrame: frame + INPUT_BUFFER_FRAMES,
     });
+  }
+
+  // A staggered X ... A chord also buffers the plain normal, so if the first normal already
+  // connected the X > A target string / gatling still works instead of being eaten by the throw.
+  if (requested === 'throw' && isLateThrowChord(fighter, input, frame)) {
+    const fallback = resolveRequestedMove(fighter, input, frame, false);
+    if (fallback && fallback !== 'throw') {
+      fighter.inputBuffer.push({
+        move: fallback,
+        frame,
+        expiresFrame: frame + INPUT_BUFFER_FRAMES,
+      });
+    }
   }
 }
 
@@ -1450,6 +1561,10 @@ function startMove(
   }
 
   fighter.moveStartFrame = state.frame;
+  fighter.chordThrowEligibleUntil =
+    !isCancel && fighter.grounded && CHORD_THROW_SOURCE_MOVES.has(moveId)
+      ? state.frame + THROW_CHORD_WINDOW_FRAMES
+      : -1;
   fighter.isBurstDash = false;
   fighter.jumpCancelBufferFrames = 0;
   fighter.burstDashBufferFrames = 0;
@@ -2165,7 +2280,7 @@ function resolveThrowInteractions(
       defender.state === 'thrown'
     ) {
       const defenderPressedThrow =
-        isThrowTriggered(inputs[defenderIdx], defender.prevInput) ||
+        isThrowTriggered(defender, inputs[defenderIdx], state.frame) ||
         defender.inputBuffer.some(
           (e) => e.move === 'throw' && e.expiresFrame >= state.frame,
         );
@@ -2217,7 +2332,7 @@ function resolveThrowInteractions(
       isDefenderThrowable(defender)
     ) {
       const defenderPressedThrow =
-        isThrowTriggered(inputs[defenderIdx], defender.prevInput) ||
+        isThrowTriggered(defender, inputs[defenderIdx], state.frame) ||
         defender.inputBuffer.some(
           (e) => e.move === 'throw' && e.expiresFrame >= state.frame,
         );
@@ -2518,6 +2633,24 @@ function updateFighterPreMove(
   // Check attack start / gatling chain cancel / Burst Dash Cancel / Jump Cancel via 8-frame input buffer.
   if (allowControl) {
     if (fighter.state === 'attack') {
+      // 0. Lenient X ... A throw chord: a Light/Kick normal started from neutral that has not
+      // landed a hit (still in startup, whiffed, or blocked) converts into Throw when the partner
+      // button arrives within the chord window. On hit the X > A string is kept instead.
+      if (
+        fighter.chordThrowEligibleUntil >= 0 &&
+        fighter.grounded &&
+        !fighter.moveHitLanded &&
+        fighter.inputBuffer.some(
+          (e) =>
+            e.move === 'throw' &&
+            e.frame >= fighter.moveStartFrame &&
+            e.frame <= fighter.chordThrowEligibleUntil,
+        )
+      ) {
+        startMove(state, fighter, 'throw', false);
+        return;
+      }
+
       // 1. Burst Dash Cancel (25 meter) on hit of Heavy or Special via 2x Forward or Forward + LT!
       if (
         fighter.burstDashBufferFrames > 0 &&
@@ -3426,7 +3559,10 @@ function handleTimeOver(state: GameState): void {
 function savePrevInputs(
   fighters: [FighterState, FighterState],
   inputs: [InputState, InputState],
+  frame: number,
 ): void {
+  trackThrowChordPresses(fighters[0], inputs[0], frame);
+  trackThrowChordPresses(fighters[1], inputs[1], frame);
   fighters[0].prevInput = { ...inputs[0] };
   fighters[1].prevInput = { ...inputs[1] };
 }
@@ -3450,7 +3586,7 @@ export function stepGame(
       f.stateFrame += 1;
     }
     updatePhysicsAndPushboxes(state);
-    savePrevInputs(state.fighters, inputs);
+    savePrevInputs(state.fighters, inputs, state.frame);
     return state;
   }
 
@@ -3476,7 +3612,7 @@ export function stepGame(
       state.bannerText = '';
       state.bannerSubtext = '';
     }
-    savePrevInputs(state.fighters, inputs);
+    savePrevInputs(state.fighters, inputs, state.frame);
     return state;
   }
 
@@ -3491,7 +3627,7 @@ export function stepGame(
       state.roundNumber += 1;
       resetRound(state, { skipIntro: false, preserveMeter: true });
     }
-    savePrevInputs(state.fighters, inputs);
+    savePrevInputs(state.fighters, inputs, state.frame);
     return state;
   }
 
@@ -3509,7 +3645,7 @@ export function stepGame(
     if (state.koSlowMoFrames <= 0) {
       finalizeRoundOutcome(state);
     }
-    savePrevInputs(state.fighters, inputs);
+    savePrevInputs(state.fighters, inputs, state.frame);
     return state;
   }
 
@@ -3525,7 +3661,7 @@ export function stepGame(
     recordDirection(state.fighters[1], inputs[1], state.frame);
     bufferMoveInput(state.fighters[0], inputs[0], state.frame);
     bufferMoveInput(state.fighters[1], inputs[1], state.frame);
-    savePrevInputs(state.fighters, inputs);
+    savePrevInputs(state.fighters, inputs, state.frame);
     return state;
   }
 
@@ -3542,7 +3678,7 @@ export function stepGame(
     recordDirection(state.fighters[1], inputs[1], state.frame);
     bufferMoveInput(state.fighters[0], inputs[0], state.frame);
     bufferMoveInput(state.fighters[1], inputs[1], state.frame);
-    savePrevInputs(state.fighters, inputs);
+    savePrevInputs(state.fighters, inputs, state.frame);
     return state;
   }
 
@@ -3555,7 +3691,7 @@ export function stepGame(
 
   // If a super flash just started on this frame, pause collision/physics until flash completes.
   if (state.superFlashFrames > 0) {
-    savePrevInputs(state.fighters, inputs);
+    savePrevInputs(state.fighters, inputs, state.frame);
     return state;
   }
 
@@ -3572,7 +3708,7 @@ export function stepGame(
   updateProjectiles(state, inputs);
 
   // 7. Save previous inputs for rising-edge detection next frame.
-  savePrevInputs(state.fighters, inputs);
+  savePrevInputs(state.fighters, inputs, state.frame);
 
   // 8. Training mode infinite timer & regeneration (skips KO / time-over).
   if (state.mode === 'training') {

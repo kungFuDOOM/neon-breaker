@@ -2153,7 +2153,7 @@ describe('Deliverables 1 & 2: Expanded Ground/Air Combos, Command Normals, Air R
     expect(rbToB.fighters[0].moveStartFrame).toBe(beforeLoopStart);
   });
 
-  it('executes Directional Special variants (Forward+B, Down+B) and Air Specials (Air B, Air RB) across all 7 fighters', () => {
+  it('executes Directional Special variants (Forward+B, Down-Forward+B) and Air Specials (Air B, Air RB) across all 7 fighters', () => {
     for (const def of FIGHTER_LIST) {
       // Forward + B (specialFwd)
       const fwdSp = createGameState(def.id, 'kael', { skipIntro: true });
@@ -2163,13 +2163,13 @@ describe('Deliverables 1 & 2: Expanded Ground/Air Combos, Command Normals, Air R
       expect(fwdSp.fighters[0].currentMove, `${def.id} Fwd+B`).toBe('specialFwd');
       expect(waitForMoveHit(fwdSp, 'specialFwd', 25), `${def.id} Fwd+B hit`).toBe(true);
 
-      // Down + B (specialDown)
+      // Down-Forward + B (specialDown; plain Down + B is now Special 2)
       const downSp = createGameState(def.id, 'kael', { skipIntro: true });
       downSp.fighters[0].x = 380;
       downSp.fighters[1].x = 455;
-      stepGame(downSp, [makeInput({ down: true, special1: true }), makeInput()]);
-      expect(downSp.fighters[0].currentMove, `${def.id} Down+B`).toBe('specialDown');
-      expect(waitForMoveHit(downSp, 'specialDown', 25), `${def.id} Down+B hit`).toBe(true);
+      stepGame(downSp, [makeInput({ down: true, right: true, special1: true }), makeInput()]);
+      expect(downSp.fighters[0].currentMove, `${def.id} Down-Fwd+B`).toBe('specialDown');
+      expect(waitForMoveHit(downSp, 'specialDown', 25), `${def.id} Down-Fwd+B hit`).toBe(true);
 
       // Air B (airSpecial1) & Air RB (airSpecial2)
       const airB = createGameState(def.id, 'kael', { skipIntro: true });
@@ -2276,5 +2276,208 @@ describe('Deliverables 1 & 2: Expanded Ground/Air Combos, Command Normals, Air R
     }
     expect(sawTapBurst).toBe(true);
     expect(tapState.fighters[0].superMeter).toBe(meterBeforeTapBurst - BURST_DASH_METER_COST);
+  });
+});
+
+describe('Clean 4-button touch shortcuts (X+A Throw, Back/Down+B SP2, Y+B EX Follow-up)', () => {
+  function closeState(p1 = 'kael' as const): GameState {
+    const state = createGameState(p1, 'yumi', { skipIntro: true });
+    state.fighters[0].x = 400;
+    state.fighters[1].x = 470;
+    return state;
+  }
+
+  function waitForHit(state: GameState, move: string, maxFrames = 30): boolean {
+    for (let i = 0; i < maxFrames; i++) {
+      stepGame(state, [makeInput(), makeInput()]);
+      if (state.fighters[0].currentMove === move && state.fighters[0].moveHitLanded) return true;
+    }
+    return false;
+  }
+
+  it('X + A pressed on the same frame triggers Throw (touch two-finger chord)', () => {
+    const state = closeState();
+    stepGame(state, [makeInput({ light: true, kick: true }), makeInput()]);
+    expect(state.fighters[0].state).toBe('throwAttempt');
+    expect(state.fighters[0].currentMove).toBe('throw');
+    runFrames(state, 30);
+    expect(state.fighters[1].health).toBe(MAX_HEALTH - KAEL_DEF.moves.throw.damage);
+  });
+
+  it('X then A within the leniency window converts the Light into Throw (startup or blocked)', () => {
+    // Opponent idle (jab still in startup) and opponent crouch-blocking (jab gets blocked first).
+    for (const p2Hold of [{}, { right: true, down: true }] as Array<Partial<InputState>>) {
+      for (const gap of [1, 2, 3, 5, 6]) {
+        if (!('right' in p2Hold) && gap > 2) continue; // vs idle, a 4f jab would hit first
+        const state = closeState();
+        // Tap X and release it (separate finger taps), then tap A `gap` frames after X.
+        stepGame(state, [makeInput({ light: true }), makeInput(p2Hold)]);
+        expect(state.fighters[0].currentMove).toBe('light');
+        for (let i = 1; i < gap; i++) stepGame(state, [makeInput(), makeInput(p2Hold)]);
+        stepGame(state, [makeInput({ kick: true }), makeInput(p2Hold)]);
+        let threw = false;
+        for (let i = 0; i < 6 && !threw; i++) {
+          if (state.fighters[0].currentMove === 'throw') threw = true;
+          else stepGame(state, [makeInput(), makeInput(p2Hold)]);
+        }
+        const label = `gap ${gap} ${JSON.stringify(p2Hold)}`;
+        expect(threw, label).toBe(true);
+        runFrames(state, 40, {}, p2Hold);
+        expect(state.fighters[1].health, label).toBeLessThanOrEqual(
+          MAX_HEALTH - KAEL_DEF.moves.throw.damage,
+        );
+      }
+    }
+
+    // A first then X (reverse order) also throws, and holding X while A arrives late throws.
+    const reverse = closeState();
+    stepGame(reverse, [makeInput({ kick: true }), makeInput()]);
+    stepGame(reverse, [makeInput({ light: true }), makeInput()]);
+    expect(reverse.fighters[0].state).toBe('throwAttempt');
+
+    const held = closeState();
+    stepGame(held, [makeInput({ light: true }), makeInput()]);
+    stepGame(held, [makeInput({ light: true }), makeInput()]);
+    stepGame(held, [makeInput({ light: true, kick: true }), makeInput()]);
+    expect(held.fighters[0].state).toBe('throwAttempt');
+  });
+
+  it('X then A outside the window, or after X connects, does not throw (X > A string kept)', () => {
+    const late = createGameState('kael', 'yumi', { skipIntro: true });
+    late.fighters[0].x = 200;
+    late.fighters[1].x = 700;
+    stepGame(late, [makeInput({ light: true }), makeInput()]);
+    runFrames(late, 7);
+    stepGame(late, [makeInput({ kick: true }), makeInput()]);
+    expect(late.fighters[0].state).not.toBe('throwAttempt');
+    expect(late.vfxEvents.some((e) => e.type === 'throwTech')).toBe(false);
+
+    // On hit, X > A target string still chains into Kick rather than being eaten by Throw.
+    const combo = createGameState('kael', 'yumi', { skipIntro: true });
+    combo.fighters[0].x = 380;
+    combo.fighters[1].x = 450;
+    stepGame(combo, [makeInput({ light: true }), makeInput()]);
+    expect(waitForHit(combo, 'light', 10)).toBe(true);
+    stepGame(combo, [makeInput({ kick: true }), makeInput()]);
+    let sawKick = false;
+    for (let i = 0; i < 12 && !sawKick; i++) {
+      if (combo.fighters[0].currentMove === 'kick') sawKick = true;
+      else stepGame(combo, [makeInput(), makeInput()]);
+    }
+    expect(sawKick).toBe(true);
+    expect(combo.fighters[0].state).not.toBe('throwAttempt');
+  });
+
+  it('LB throw button still throws', () => {
+    const state = closeState();
+    stepGame(state, [makeInput({ throwBtn: true }), makeInput()]);
+    expect(state.fighters[0].state).toBe('throwAttempt');
+  });
+
+  it('Back + B and Down + B give Special 2 for P1 (facing right) and P2 (facing left)', () => {
+    const cases: Array<[string, Partial<InputState>]> = [
+      ['Back+B', { left: true, special1: true }],
+      ['Down+B', { down: true, special1: true }],
+      ['Down-Back+B', { down: true, left: true, special1: true }],
+      ['Up+B', { up: true, special1: true }],
+    ];
+    for (const [label, p1Input] of cases) {
+      const state = createGameState('kael', 'yumi', { skipIntro: true });
+      expect(state.fighters[0].facing).toBe(1);
+      stepGame(state, [makeInput(p1Input), makeInput()]);
+      expect(state.fighters[0].currentMove, `P1 ${label}`).toBe('special2');
+    }
+
+    // P2 faces left, so Back = Right.
+    const p2Back = createGameState('yumi', 'kael', { skipIntro: true, mode: 'local2p' });
+    expect(p2Back.fighters[1].facing).toBe(-1);
+    stepGame(p2Back, [makeInput(), makeInput({ right: true, special1: true })]);
+    expect(p2Back.fighters[1].currentMove).toBe('special2');
+
+    const p2Down = createGameState('yumi', 'kael', { skipIntro: true, mode: 'local2p' });
+    stepGame(p2Down, [makeInput(), makeInput({ down: true, special1: true })]);
+    expect(p2Down.fighters[1].currentMove).toBe('special2');
+
+    // P2 Forward (= Left) + B is still the Forward special, neutral B still Special 1.
+    const p2Fwd = createGameState('yumi', 'kael', { skipIntro: true, mode: 'local2p' });
+    stepGame(p2Fwd, [makeInput(), makeInput({ left: true, special1: true })]);
+    expect(p2Fwd.fighters[1].currentMove).toBe('specialFwd');
+
+    const neutral = createGameState('kael', 'yumi', { skipIntro: true });
+    stepGame(neutral, [makeInput({ special1: true }), makeInput()]);
+    expect(neutral.fighters[0].currentMove).toBe('special1');
+  });
+
+  it('holding Back to block, then pressing B, gives Special 2', () => {
+    const state = createGameState('kael', 'yumi', { skipIntro: true });
+    state.fighters[0].x = 380;
+    state.fighters[1].x = 460;
+    // P2 jabs while P1 holds back and blocks it.
+    stepGame(state, [makeInput({ left: true }), makeInput({ light: true })]);
+    let blocked = false;
+    for (let i = 0; i < 20; i++) {
+      stepGame(state, [makeInput({ left: true }), makeInput()]);
+      const inBlock = state.fighters[0].state.startsWith('block');
+      if (inBlock) blocked = true;
+      // Press B (still holding Back) on the last blockstun frames so it buffers out of block.
+      if (blocked && state.fighters[0].blockstunFrames <= 2) break;
+    }
+    expect(blocked).toBe(true);
+    stepGame(state, [makeInput({ left: true, special1: true }), makeInput()]);
+    let sawSp2 = false;
+    for (let i = 0; i < INPUT_BUFFER_FRAMES && !sawSp2; i++) {
+      if (state.fighters[0].currentMove === 'special2') sawSp2 = true;
+      else stepGame(state, [makeInput({ left: true }), makeInput()]);
+    }
+    expect(sawSp2).toBe(true);
+  });
+
+  it('pressing B again during a Special hit continues the Rekka chain', () => {
+    const state = createGameState('kael', 'yumi', { skipIntro: true });
+    state.fighters[0].x = 380;
+    state.fighters[1].x = 460;
+    stepGame(state, [makeInput({ special1: true }), makeInput()]);
+    expect(waitForHit(state, 'special1', 24)).toBe(true);
+    const prevStart = state.fighters[0].moveStartFrame;
+    stepGame(state, [makeInput({ special1: true }), makeInput()]);
+    let chained = false;
+    for (let i = 0; i < 14 && !chained; i++) {
+      const f = state.fighters[0];
+      if (f.moveStartFrame > prevStart && f.currentMove !== 'special1') chained = true;
+      else stepGame(state, [makeInput(), makeInput()]);
+    }
+    expect(chained).toBe(true);
+    expect(state.fighters[0].specialCancelsUsed).toBe(1);
+  });
+
+  it('Y + B on a Special hit with >= 25 meter triggers the EX Follow-up', () => {
+    const state = createGameState('yumi', 'kael', { skipIntro: true });
+    state.fighters[0].x = 360;
+    state.fighters[1].x = 455;
+    state.fighters[0].superMeter = 40;
+    stepGame(state, [makeInput({ right: true, special1: true }), makeInput()]);
+    expect(waitForHit(state, 'specialFwd', 20)).toBe(true);
+    const meterBefore = state.fighters[0].superMeter;
+
+    stepGame(state, [makeInput({ heavy: true, special1: true }), makeInput()]);
+    let sawEx = false;
+    for (let i = 0; i < 14 && !sawEx; i++) {
+      if (state.fighters[0].currentMove === 'exFollowup') sawEx = true;
+      else stepGame(state, [makeInput(), makeInput()]);
+    }
+    expect(sawEx).toBe(true);
+    expect(state.fighters[0].superMeter).toBe(meterBefore - EX_FOLLOWUP_METER_COST);
+
+    // Without enough meter, Y + B does not produce the EX Follow-up.
+    const broke = createGameState('yumi', 'kael', { skipIntro: true });
+    broke.fighters[0].x = 360;
+    broke.fighters[1].x = 455;
+    broke.fighters[0].superMeter = 0;
+    stepGame(broke, [makeInput({ right: true, special1: true }), makeInput()]);
+    expect(waitForHit(broke, 'specialFwd', 20)).toBe(true);
+    broke.fighters[0].superMeter = EX_FOLLOWUP_METER_COST - 1;
+    stepGame(broke, [makeInput({ heavy: true, special1: true }), makeInput()]);
+    runFrames(broke, 12);
+    expect(broke.fighters[0].currentMove).not.toBe('exFollowup');
   });
 });
