@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { computeAiInput, createAiState } from './ai';
 import {
   createGameState,
+  GATLING_CANCEL_MAP,
   getHurtbox,
   getPushbox,
   rectsOverlap,
   rematch,
+  resetRound,
   stepGame,
 } from './combat';
 import {
@@ -28,6 +30,7 @@ import {
   GameState,
   GROUND_Y,
   HITSTOP_BY_STRENGTH,
+  INPUT_BUFFER_FRAMES,
   InputState,
   KO_SLOWMO_FRAMES,
   MAX_HEALTH,
@@ -1417,5 +1420,373 @@ describe('Wave 2 Unit 2: Arcade Final Boss Ladder & 7-Fighter Move Lists', () =>
     expect(kuroganeNames).toContain('EX CRIMSON HORIZON');
     expect(kuroganeNames).toContain('EX VOID IAIJUTSU');
     expect(kuroganeNames).toContain('ECLIPSE JUDGMENT');
+  });
+});
+
+describe('NEON BREAKER v3 Combat Feel, Gatling Chains, Launcher Juggles & 8f Input Buffer', () => {
+  it('enforces blazing-fast responsive frame data across all 7 fighters, crisp 3f light hitstop, and dedicated crouchHeavy launchers', () => {
+    expect(INPUT_BUFFER_FRAMES).toBe(8);
+    expect(HITSTOP_BY_STRENGTH).toEqual({
+      light: 3,
+      heavy: 7,
+      special: 9,
+      super: 12,
+    });
+
+    for (const def of FIGHTER_LIST) {
+      // Light: 3-4f startup, 3f active, 5-6f recovery
+      expect(def.moves.light.startup).toBeGreaterThanOrEqual(3);
+      expect(def.moves.light.startup).toBeLessThanOrEqual(4);
+      expect(def.moves.light.active).toBe(3);
+      expect(def.moves.light.recovery).toBeGreaterThanOrEqual(5);
+      expect(def.moves.light.recovery).toBeLessThanOrEqual(6);
+
+      // Kick: 5-7f startup, 3-4f active, 9-12f recovery
+      expect(def.moves.kick.startup).toBeGreaterThanOrEqual(5);
+      expect(def.moves.kick.startup).toBeLessThanOrEqual(7);
+      expect(def.moves.kick.active).toBeGreaterThanOrEqual(3);
+      expect(def.moves.kick.active).toBeLessThanOrEqual(4);
+      expect(def.moves.kick.recovery).toBeGreaterThanOrEqual(9);
+      expect(def.moves.kick.recovery).toBeLessThanOrEqual(12);
+
+      // Heavy: 7-9f startup, 4f active, 10-13f recovery
+      expect(def.moves.heavy.startup).toBeGreaterThanOrEqual(7);
+      expect(def.moves.heavy.startup).toBeLessThanOrEqual(9);
+      expect(def.moves.heavy.active).toBe(4);
+      expect(def.moves.heavy.recovery).toBeGreaterThanOrEqual(10);
+      expect(def.moves.heavy.recovery).toBeLessThanOrEqual(13);
+
+      // crouchHeavy (↓ + H): dedicated air-pop launcher
+      const ch = def.moves.crouchHeavy;
+      expect(ch).toBeDefined();
+      expect(ch.launcher).toBe(true);
+      expect(ch.knockdown).toBe(false);
+      expect(ch.knockbackY).toBeLessThanOrEqual(-13.0);
+      expect(ch.cancelInto).toEqual(['special', 'super']);
+
+      // Move list entries for crouchHeavy (↓ + H) and sweep (↓ + K)
+      const chEntry = def.moveList.find((m) => m.id === 'crouchHeavy');
+      const sweepEntry = def.moveList.find((m) => m.id === 'sweep');
+      expect(chEntry?.input).toBe('↓ + H');
+      expect(sweepEntry?.input).toBe('↓ + K');
+
+      // At least one EX special marked as launcher with juggle-friendly air velocity
+      const exLaunchers = [def.moves.exSpecial1, def.moves.exSpecial2].filter(
+        (m) => m.launcher === true,
+      );
+      expect(exLaunchers.length).toBeGreaterThanOrEqual(1);
+      for (const ex of exLaunchers) {
+        expect(ex.knockdown).toBe(false);
+        expect(ex.knockbackY).toBeLessThanOrEqual(-12.0);
+      }
+    }
+
+    // Boss balance check preserved
+    expect(KUROGANE_DEF.moves.heavy.recovery).toBeGreaterThan(KAEL_DEF.moves.heavy.recovery);
+
+    // Explicit Gatling cancel tree checks
+    expect(GATLING_CANCEL_MAP.light).toEqual(
+      expect.arrayContaining([
+        'light',
+        'kick',
+        'heavy',
+        'crouchHeavy',
+        'sweep',
+        'special1',
+        'special2',
+        'exSpecial1',
+        'exSpecial2',
+        'super',
+      ]),
+    );
+    expect(GATLING_CANCEL_MAP.special1).toEqual(['exSpecial1', 'exSpecial2', 'super']);
+    expect(GATLING_CANCEL_MAP.exSpecial1).toEqual(['super']);
+  });
+
+  it('chains a full anime gatling combo L -> L -> K -> H -> Special -> Super seamlessly via auto forward micro-step', () => {
+    const state = createGameState('kael', 'yumi', { skipIntro: true });
+    state.fighters[0].x = 340;
+    state.fighters[1].x = 415;
+    state.fighters[0].superMeter = MAX_SUPER_METER;
+
+    const waitForConnect = (expectedMove: string, maxFrames = 30) => {
+      for (let i = 0; i < maxFrames; i++) {
+        stepGame(state, [makeInput(), makeInput()]);
+        if (state.fighters[0].currentMove === expectedMove && state.fighters[0].moveConnected) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const bufferCancelDuringHitstop = (cancelInput: Partial<InputState>, expectedMove: string) => {
+      const prevStartFrame = state.fighters[0].moveStartFrame;
+      // Press cancel input while in hitstop (or right on hit), then release and let it fire right out of hitstop
+      stepGame(state, [makeInput(cancelInput), makeInput()]);
+      for (let i = 0; i < 12; i++) {
+        if (
+          state.fighters[0].currentMove === expectedMove &&
+          state.fighters[0].moveStartFrame > prevStartFrame
+        ) {
+          return true;
+        }
+        stepGame(state, [makeInput(), makeInput()]);
+        if (
+          state.fighters[0].currentMove === expectedMove &&
+          state.fighters[0].moveStartFrame > prevStartFrame
+        ) {
+          return true;
+        }
+      }
+      return (
+        state.fighters[0].currentMove === expectedMove &&
+        state.fighters[0].moveStartFrame > prevStartFrame
+      );
+    };
+
+    // 1. First Light (L)
+    stepGame(state, [makeInput({ light: true }), makeInput()]);
+    expect(state.fighters[0].currentMove).toBe('light');
+    expect(state.fighters[0].lightChainCount).toBe(1);
+    expect(waitForConnect('light')).toBe(true);
+    expect(state.fighters[0].comboCount).toBe(1);
+    expect(state.fighters[1].lastHitDir).toBe(1);
+
+    // 2. Chain into 2nd Light (L -> L) with forward micro-step
+    expect(bufferCancelDuringHitstop({ light: true }, 'light')).toBe(true);
+    expect(state.fighters[0].lightChainCount).toBe(2);
+    expect(state.fighters[0].vx).toBeGreaterThan(0); // Forward micro-step applied!
+    expect(waitForConnect('light')).toBe(true);
+    expect(state.fighters[0].comboCount).toBe(2);
+
+    // Verify 3rd Light is NOT allowed (capped at 2-hit L -> L chain)
+    stepGame(state, [makeInput({ light: true }), makeInput()]);
+    expect(state.fighters[0].lightChainCount).toBe(2);
+
+    // 3. Chain into Kick (K) with stronger forward micro-step
+    expect(bufferCancelDuringHitstop({ kick: true }, 'kick')).toBe(true);
+    expect(state.fighters[0].vx).toBeGreaterThan(4.5);
+    expect(waitForConnect('kick')).toBe(true);
+    expect(state.fighters[0].comboCount).toBe(3);
+
+    // 4. Chain into Heavy (H) with forward micro-step
+    expect(bufferCancelDuringHitstop({ heavy: true }, 'heavy')).toBe(true);
+    expect(state.fighters[0].vx).toBeGreaterThan(6.0);
+    expect(waitForConnect('heavy')).toBe(true);
+    expect(state.fighters[0].comboCount).toBe(4);
+
+    // 5. Cancel Heavy into Special 1 (Ember Wave)
+    expect(bufferCancelDuringHitstop({ special1: true }, 'special1')).toBe(true);
+    expect(waitForConnect('special1', 35)).toBe(true);
+    expect(state.fighters[0].comboCount).toBe(5);
+
+    // 6. Cancel Special 1 into Super (Inferno Meteor)
+    expect(bufferCancelDuringHitstop({ super: true }, 'super')).toBe(true);
+    expect(state.superFlashFrames).toBe(KAEL_DEF.moves.super.superFlashFrames);
+
+    let peakCombo = state.fighters[0].comboCount;
+    for (let i = 0; i < 140; i++) {
+      stepGame(state, [makeInput(), makeInput()]);
+      peakCombo = Math.max(peakCombo, state.fighters[0].comboCount);
+    }
+
+    // Full L -> L -> K -> H -> Special1 -> Super connected seamlessly!
+    expect(peakCombo).toBeGreaterThanOrEqual(7);
+    expect(state.fighters[1].health).toBeLessThan(MAX_HEALTH - 350);
+  });
+
+  it('connects L -> L -> K -> H -> crouchHeavy gatling chains across all 7 fighters and supports special -> exSpecial -> super cancels', () => {
+    for (const def of FIGHTER_LIST) {
+      const state = createGameState(def.id, 'kael', { skipIntro: true });
+      state.fighters[0].x = 340;
+      state.fighters[1].x = 415;
+
+      const waitConnect = (expectedMove: string, maxFrames = 24) => {
+        for (let i = 0; i < maxFrames; i++) {
+          stepGame(state, [makeInput(), makeInput()]);
+          if (state.fighters[0].currentMove === expectedMove && state.fighters[0].moveConnected) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      const cancelInto = (cancelInput: Partial<InputState>, expectedMove: string) => {
+        const prevStart = state.fighters[0].moveStartFrame;
+        stepGame(state, [makeInput(cancelInput), makeInput()]);
+        for (let i = 0; i < 12; i++) {
+          if (
+            state.fighters[0].currentMove === expectedMove &&
+            state.fighters[0].moveStartFrame > prevStart
+          ) {
+            return true;
+          }
+          stepGame(state, [makeInput(), makeInput()]);
+          if (
+            state.fighters[0].currentMove === expectedMove &&
+            state.fighters[0].moveStartFrame > prevStart
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      stepGame(state, [makeInput({ light: true }), makeInput()]);
+      expect(waitConnect('light'), `${def.id} 1st light`).toBe(true);
+
+      expect(cancelInto({ light: true }, 'light'), `${def.id} L->L`).toBe(true);
+      expect(waitConnect('light'), `${def.id} 2nd light`).toBe(true);
+
+      expect(cancelInto({ kick: true }, 'kick'), `${def.id} L->K`).toBe(true);
+      expect(waitConnect('kick'), `${def.id} kick`).toBe(true);
+
+      expect(cancelInto({ heavy: true }, 'heavy'), `${def.id} K->H`).toBe(true);
+      expect(waitConnect('heavy'), `${def.id} heavy`).toBe(true);
+
+      expect(cancelInto({ down: true, heavy: true }, 'crouchHeavy'), `${def.id} H->2H`).toBe(true);
+      expect(waitConnect('crouchHeavy'), `${def.id} crouchHeavy`).toBe(true);
+
+      expect(state.fighters[0].comboCount, `${def.id} 5-hit gatling combo`).toBe(5);
+      expect(state.fighters[1].grounded, `${def.id} launched airborne`).toBe(false);
+    }
+
+    // Verify special1 -> exSpecial1 -> super cancel path works on hit
+    const exChain = createGameState('kael', 'yumi', { skipIntro: true });
+    exChain.fighters[0].x = 380;
+    exChain.fighters[1].x = 460;
+    exChain.fighters[0].superMeter = MAX_SUPER_METER;
+
+    stepGame(exChain, [makeInput({ special1: true }), makeInput()]);
+    for (let i = 0; i < 25; i++) {
+      stepGame(exChain, [makeInput(), makeInput()]);
+      if (exChain.fighters[0].moveConnected) break;
+    }
+    expect(exChain.fighters[0].moveConnected).toBe(true);
+    stepGame(exChain, [makeInput({ exBtn: true, special1: true }), makeInput()]);
+    for (let i = 0; i < 12; i++) {
+      if (exChain.fighters[0].currentMove === 'exSpecial1') break;
+      stepGame(exChain, [makeInput(), makeInput()]);
+    }
+    expect(exChain.fighters[0].currentMove).toBe('exSpecial1');
+    expect(exChain.fighters[0].superMeter).toBe(50);
+
+    // Refill meter to 100 and confirm exSpecial1 -> super cancel on hit
+    exChain.fighters[0].superMeter = MAX_SUPER_METER;
+    for (let i = 0; i < 25; i++) {
+      stepGame(exChain, [makeInput(), makeInput()]);
+      if (exChain.fighters[0].moveConnected) break;
+    }
+    expect(exChain.fighters[0].moveConnected).toBe(true);
+    stepGame(exChain, [makeInput({ super: true }), makeInput()]);
+    for (let i = 0; i < 12; i++) {
+      if (exChain.fighters[0].currentMove === 'super') break;
+      stepGame(exChain, [makeInput(), makeInput()]);
+    }
+    expect(exChain.fighters[0].currentMove).toBe('super');
+  });
+
+  it('launches airborne with crouchHeavy (↓ + H), juggles into Special and Super, tracks juggleCount, and resets on touchdown', () => {
+    // 1. crouchHeavy (↓ + H) -> Special 2 (Rising Dragon) juggle
+    const specialJuggle = createGameState('kael', 'yumi', { skipIntro: true });
+    specialJuggle.fighters[0].x = 400;
+    specialJuggle.fighters[1].x = 472;
+
+    stepGame(specialJuggle, [makeInput({ down: true, heavy: true }), makeInput()]);
+    expect(specialJuggle.fighters[0].currentMove).toBe('crouchHeavy');
+
+    // Wait for crouchHeavy to launch Yumi airborne
+    for (let i = 0; i < 12; i++) {
+      stepGame(specialJuggle, [makeInput(), makeInput()]);
+      if (specialJuggle.fighters[0].moveConnected) break;
+    }
+    expect(specialJuggle.fighters[0].moveConnected).toBe(true);
+    expect(specialJuggle.fighters[1].grounded).toBe(false);
+    expect(specialJuggle.fighters[1].vy).toBeLessThan(-10);
+    expect(specialJuggle.fighters[1].state).toBe('hitstun');
+    expect(specialJuggle.fighters[1].lastHitDir).toBe(1);
+
+    // Cancel crouchHeavy into Rising Dragon (special2) to juggle airborne opponent
+    stepGame(specialJuggle, [makeInput({ special2: true }), makeInput()]);
+    let peakJuggle = 0;
+    let peakCombo = 0;
+    for (let i = 0; i < 80; i++) {
+      stepGame(specialJuggle, [makeInput(), makeInput()]);
+      peakJuggle = Math.max(peakJuggle, specialJuggle.fighters[1].juggleCount);
+      peakCombo = Math.max(peakCombo, specialJuggle.fighters[0].comboCount);
+    }
+    expect(peakJuggle).toBeGreaterThanOrEqual(1);
+    expect(peakCombo).toBeGreaterThanOrEqual(2);
+    // After landing, juggleCount resets cleanly to 0
+    expect(specialJuggle.fighters[1].grounded).toBe(true);
+    expect(specialJuggle.fighters[1].juggleCount).toBe(0);
+
+    // 2. crouchHeavy (↓ + H) -> Super juggle
+    const superJuggle = createGameState('kael', 'yumi', { skipIntro: true });
+    superJuggle.fighters[0].x = 400;
+    superJuggle.fighters[1].x = 470;
+    superJuggle.fighters[0].superMeter = MAX_SUPER_METER;
+
+    stepGame(superJuggle, [makeInput({ down: true, heavy: true }), makeInput()]);
+    for (let i = 0; i < 12; i++) {
+      stepGame(superJuggle, [makeInput(), makeInput()]);
+      if (superJuggle.fighters[0].moveConnected) break;
+    }
+    expect(superJuggle.fighters[1].grounded).toBe(false);
+
+    // Cancel directly into Super during hitstop
+    stepGame(superJuggle, [makeInput({ super: true }), makeInput()]);
+    let superPeakJuggle = 0;
+    let superPeakCombo = 0;
+    for (let i = 0; i < 150; i++) {
+      stepGame(superJuggle, [makeInput(), makeInput()]);
+      superPeakJuggle = Math.max(superPeakJuggle, superJuggle.fighters[1].juggleCount);
+      superPeakCombo = Math.max(superPeakCombo, superJuggle.fighters[0].comboCount);
+    }
+    expect(superPeakJuggle).toBeGreaterThanOrEqual(2);
+    expect(superPeakCombo).toBeGreaterThanOrEqual(4);
+    expect(superJuggle.fighters[1].grounded).toBe(true);
+    expect(superJuggle.fighters[1].juggleCount).toBe(0);
+
+    // 3. Round reset re-initializes lightChainCount, moveStartFrame, juggleCount, lastHitDir
+    resetRound(superJuggle, { skipIntro: true });
+    for (const f of superJuggle.fighters) {
+      expect(f.lightChainCount).toBe(0);
+      expect(f.moveStartFrame).toBe(0);
+      expect(f.juggleCount).toBe(0);
+      expect(f.lastHitDir).toBe(1);
+    }
+  });
+
+  it('buffers inputs cleanly across an 8-frame window (surviving full 7f heavy hitstop) and expires after 8 frames', () => {
+    // 1. Input pressed on impact / 1st frame of 7f heavy hitstop fires cleanly right after hitstop!
+    const state = createGameState('kael', 'yumi', { skipIntro: true });
+    state.fighters[0].x = 400;
+    state.fighters[1].x = 475;
+
+    stepGame(state, [makeInput({ heavy: true }), makeInput()]);
+    for (let i = 0; i < 12; i++) {
+      stepGame(state, [makeInput(), makeInput()]);
+      if (state.hitstopFrames > 0) break;
+    }
+    expect(state.hitstopFrames).toBe(HITSTOP_BY_STRENGTH.heavy); // 7f
+
+    // Press special2 on the VERY FIRST frame of 7f hitstop (7 frames before hitstop ends -> within 8f buffer!)
+    stepGame(state, [makeInput({ special2: true }), makeInput()]);
+    // Release and step through the remaining 6 hitstop frames + 1 execution frame
+    runFrames(state, 7);
+    expect(state.fighters[0].currentMove).toBe('special2');
+
+    // 2. Input buffered 10 frames before recovery ends (> 8f window) expires and does NOT fire!
+    const expireState = createGameState('kael', 'yumi', { skipIntro: true });
+    expireState.fighters[0].x = 200;
+    expireState.fighters[1].x = 700; // Out of range so heavy whiffs (7+4+10 = 21 total frames)
+    stepGame(expireState, [makeInput({ heavy: true }), makeInput()]);
+    runFrames(expireState, 8);
+    // Press light at moveFrame 8 (13 frames before recovery finishes -> expires after 8f)
+    stepGame(expireState, [makeInput({ light: true }), makeInput()]);
+    runFrames(expireState, 16);
+    expect(expireState.fighters[0].currentMove).toBeNull();
+    expect(expireState.fighters[0].state).toBe('idle');
   });
 });

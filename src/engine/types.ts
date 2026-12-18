@@ -17,8 +17,10 @@ export const KO_SLOWMO_FRAMES = 90; // 1.5s at 60Hz
 export const KO_SLOWMO_RATE = 4; // 0.25x simulation speed (1 sim step per 4 frames)
 export const ROUND_END_FRAMES = 120; // 2.0s victory pose before next round
 
+export const INPUT_BUFFER_FRAMES = 8;
+
 export const HITSTOP_BY_STRENGTH: Record<MoveStrength, number> = {
-  light: 4,
+  light: 3,
   heavy: 7,
   special: 9,
   super: 12,
@@ -42,6 +44,7 @@ export type MoveId =
   | 'light'
   | 'heavy'
   | 'kick'
+  | 'crouchHeavy'
   | 'sweep'
   | 'jumpAttack'
   | 'throw'
@@ -275,6 +278,7 @@ export interface ProjectileSpawnSpec {
   hitHeight: HitHeight;
   knockdown: boolean;
   wallBounce?: boolean;
+  launcher?: boolean;
   maxHits: number;
   hitInterval: number;
   lifetime: number;
@@ -298,6 +302,7 @@ export interface MoveHitWindow {
   knockbackY: number;
   knockdown: boolean;
   wallBounce?: boolean;
+  launcher?: boolean;
   hitHeight: HitHeight;
   hitstop: number;
   meterGainOnHit: number;
@@ -332,6 +337,8 @@ export interface MoveDefinition {
   knockbackY: number;
   knockdown: boolean;
   wallBounce?: boolean;
+  launcher?: boolean;
+  microStepVx?: number;
   isEx?: boolean;
   isThrow?: boolean;
   throwRange?: number;
@@ -471,8 +478,16 @@ export interface FighterState {
   /** Tracks double-tap direction for dash forward/backward. */
   lastTapDir: 'forward' | 'backward' | null;
   lastTapFrame: number;
-  /** 6-frame input buffer for attacks, specials, throws, EX, and supers. */
+  /** 8-frame input buffer for attacks, specials, throws, EX, and supers. */
   inputBuffer: BufferedMoveEntry[];
+  /** Tracks rapid L -> L chain hits (capped at 2). */
+  lightChainCount: number;
+  /** Frame number when the current move started (prevents same-frame self-cancels). */
+  moveStartFrame: number;
+  /** Consecutive airborne juggle hits taken for gravity scaling and infinite prevention. */
+  juggleCount: number;
+  /** Direction of the last attack that hit this fighter (for directional knockback tilt). */
+  lastHitDir: Facing;
   /** Training mode idle counters for HP/meter regeneration and dummy guard. */
   trainingHpIdleFrames: number;
   trainingMeterIdleFrames: number;
@@ -518,6 +533,7 @@ export interface ProjectileState {
   hitHeight: HitHeight;
   knockdown: boolean;
   wallBounce?: boolean;
+  launcher?: boolean;
   hitsRemaining: number;
   hitCooldown: number;
   hitInterval: number;

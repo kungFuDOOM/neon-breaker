@@ -23,6 +23,7 @@ type QueuedAction =
   | 'light'
   | 'heavy'
   | 'kick'
+  | 'crouchHeavy'
   | 'sweep'
   | 'throw'
   | 'special1'
@@ -165,6 +166,10 @@ function applyDirection(
 
 function applyQueuedAction(input: InputState, action: QueuedAction): void {
   switch (action) {
+    case 'crouchHeavy':
+      input.down = true;
+      input.heavy = true;
+      break;
     case 'sweep':
       input.down = true;
       input.kick = true;
@@ -309,14 +314,15 @@ export function computeAiInput(
     }
   }
 
-  // Hit-confirm combo cancel: when our normal lands, cancel into Special, EX Special, or Super.
+  // Hit-confirm combo cancel: when our normal lands, chain or cancel into Launcher, Special, EX Special, or Super.
   if (
     self.state === 'attack' &&
     self.moveHitLanded &&
     self.currentMove &&
     (self.currentMove === 'light' ||
       self.currentMove === 'heavy' ||
-      self.currentMove === 'kick') &&
+      self.currentMove === 'kick' ||
+      self.currentMove === 'crouchHeavy') &&
     state.hitstopFrames === 0 &&
     ai.decisionCooldown <= 3
   ) {
@@ -327,6 +333,17 @@ export function computeAiInput(
     ) {
       input.super = true;
       ai.decisionCooldown = randRangeInt(ai, 14, 22);
+      return input;
+    }
+    if (
+      self.currentMove === 'heavy' &&
+      dist < 135 &&
+      nextRand(ai) < tuning.cancelComboChance * 0.45
+    ) {
+      // Chain Heavy into ↓ + H air-pop launcher for anime juggle follow-ups!
+      input.down = true;
+      input.heavy = true;
+      ai.decisionCooldown = 2;
       return input;
     }
     if (nextRand(ai) < tuning.cancelComboChance) {
@@ -957,6 +974,9 @@ export function computeAiInput(
           input.light = true;
           return input;
         } else if (roll < (isNinja ? 0.64 : 0.54) * tuning.aggression) {
+          if (nextRand(ai) < 0.3) {
+            input.down = true;
+          }
           input.heavy = true;
           return input;
         } else if (roll < (isNinja ? 0.78 : 0.68) * tuning.aggression) {

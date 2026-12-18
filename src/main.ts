@@ -2,7 +2,12 @@ import './style.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from './engine/ai';
 import { ArcadeAudio } from './engine/audio';
 import { createGameState, rematch, stepGame } from './engine/combat';
-import { ARCADE_FINAL_BOSS_ID, buildArcadeLadder, getFighterDef } from './engine/fighters';
+import {
+  ARCADE_FINAL_BOSS_ID,
+  buildArcadeLadder,
+  getFighterDef,
+  ROSTER_ORDER,
+} from './engine/fighters';
 import { GameMode, InputManager } from './engine/input';
 import { ArcadeRenderer } from './engine/renderer';
 import {
@@ -20,6 +25,19 @@ const STEP_MS = 1000 / FPS;
 const MAX_FRAME_DELTA_MS = 50;
 const MAX_STEPS_PER_FRAME = 3;
 const MATCH_END_MODAL_DELAY_FRAMES = 72; // ~1.2s so victory pose & banner shine first
+const PREVIEW_ATTACK_BURST_FRAMES = 24;
+
+interface V3RendererMethods {
+  setViewportAspect?: (aspectRatio: number) => void;
+  preloadAll?: (onProgress?: (loaded: number, total: number) => void) => Promise<void>;
+  renderFighterPreview?: (
+    canvas: HTMLCanvasElement,
+    fighterId: FighterId,
+    facing: 1 | -1,
+    frame: number,
+    anim?: 'idle' | 'attack',
+  ) => void;
+}
 
 function requireEl<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -29,7 +47,18 @@ function requireEl<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
+function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
 class NeonBreakerApp {
+  private stageFrameEl: HTMLElement;
   private renderer: ArcadeRenderer;
   private audio: ArcadeAudio;
   private input: InputManager;
@@ -40,8 +69,20 @@ class NeonBreakerApp {
   private difficulty: AiDifficulty = 'normal';
   private p1Fighter: FighterId = 'kael';
   private p2Fighter: FighterId = 'yumi';
+  private activeSelectSlot: 0 | 1 = 0;
   private stageId: StageId = 'neon_rooftop';
   private controlsCollapsed = false;
+
+  // Preload state for Title Splash Screen
+  private preloadReady = false;
+  private preloadLoaded = 0;
+  private preloadTotal = 1;
+
+  // Live preview animation state (Character Select & Title Splash)
+  private previewFrame = 0;
+  private previewAttackFrames: [number, number] = [0, 0];
+  private fallbackSheets = new Map<string, HTMLImageElement>();
+  private fallbackLoading = new Set<string>();
 
   // Arcade ladder progression (always ends with KUROGANE as Final Boss)
   private arcadeLadder: FighterId[] = buildArcadeLadder('kael');
@@ -55,7 +96,7 @@ class NeonBreakerApp {
   private showMoveList = false;
   private moveListTab: 0 | 1 = 0;
   private moveListFighter: FighterId = 'kael';
-  private moveListReturnScreen: ScreenMode = 'title';
+  private moveListReturnScreen: ScreenMode = 'select';
 
   private state: GameState;
   private aiState: AiState;
@@ -66,6 +107,7 @@ class NeonBreakerApp {
 
   constructor() {
     const shellEl = requireEl<HTMLElement>('app');
+    this.stageFrameEl = requireEl<HTMLElement>('stage-frame');
     const canvas = requireEl<HTMLCanvasElement>('game-canvas');
     const hudLayer = requireEl<HTMLElement>('hud-layer');
     const overlayLayer = requireEl<HTMLElement>('overlay-layer');
@@ -98,18 +140,44 @@ class NeonBreakerApp {
       {
         onFirstGesture: () => this.audio.unlock(),
         onPauseToggle: () => this.handlePauseToggle(),
-        onTouchVisibilityChange: () => this.syncUi(),
+        onTouchVisibilityChange: () => {
+          this.syncUi();
+          this.scheduleViewportAspectSync();
+        },
         onGamepadConnectionChange: () => this.syncUi(),
       },
     );
     this.input.setMode(this.mode);
 
     this.hud = new ArcadeHud(shellEl, hudLayer, overlayLayer, controlsBar, {
+      onEnterModeSelect: (m) => {
+        if (!this.preloadReady) return;
+        this.audio.unlock();
+        this.audio.playUiConfirm();
+        this.mode = m;
+        this.input.setMode(m);
+        this.activeSelectSlot = 0;
+        this.screen = 'select';
+        this.previewAttackFrames = [PREVIEW_ATTACK_BURST_FRAMES, 0];
+        this.refreshAttractStageState();
+        this.syncUi();
+      },
+      onBackToTitle: () => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.screen = 'title';
+        this.showMoveList = false;
+        this.syncUi();
+      },
       onSelectMode: (m) => {
         this.audio.unlock();
         this.audio.playUiSelect();
         this.mode = m;
         this.input.setMode(m);
+        if (m === 'arcade') {
+          this.activeSelectSlot = 0;
+        }
+        this.refreshAttractStageState();
         this.syncUi();
       },
       onSelectDifficulty: (diff) => {
@@ -118,18 +186,42 @@ class NeonBreakerApp {
         this.difficulty = diff;
         this.syncUi();
       },
+      onSelectSlot: (slot) => {
+        if (this.mode === 'arcade') return;
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.activeSelectSlot = slot;
+        this.syncUi();
+      },
       onSelectFighter: (player, id) => {
         this.audio.unlock();
         this.audio.playUiSelect();
-        if (player === 0) this.p1Fighter = id;
-        else this.p2Fighter = id;
-        // Refresh live background attract fighters on Title/Select screen
-        this.state = createGameState(this.p1Fighter, this.p2Fighter, {
-          skipIntro: true,
-          mode: this.mode,
-          stageId: this.stageId,
-        });
-        this.renderer.resetTransientVfx();
+        const targetSlot: 0 | 1 = this.mode === 'arcade' ? 0 : player;
+        if (targetSlot === 0) {
+          this.p1Fighter = id;
+          this.arcadeLadder = buildArcadeLadder(id);
+        } else {
+          this.p2Fighter = id;
+        }
+        this.previewAttackFrames[targetSlot] = PREVIEW_ATTACK_BURST_FRAMES;
+        this.refreshAttractStageState();
+        this.syncUi();
+      },
+      onRandomFighter: () => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        const slot: 0 | 1 = this.mode === 'arcade' ? 0 : this.activeSelectSlot;
+        const current = slot === 0 ? this.p1Fighter : this.p2Fighter;
+        const candidates = ROSTER_ORDER.filter((id) => id !== current);
+        const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? ROSTER_ORDER[0];
+        if (slot === 0) {
+          this.p1Fighter = pick;
+          this.arcadeLadder = buildArcadeLadder(pick);
+        } else {
+          this.p2Fighter = pick;
+        }
+        this.previewAttackFrames[slot] = PREVIEW_ATTACK_BURST_FRAMES;
+        this.refreshAttractStageState();
         this.syncUi();
       },
       onSelectStage: (stageId) => {
@@ -142,7 +234,7 @@ class NeonBreakerApp {
       onNextArcadeStage: () => this.advanceArcadeStage(),
       onResume: () => this.resumeMatch(),
       onRematch: () => this.rematchCurrent(),
-      onBackToSelect: () => this.returnToTitle(),
+      onBackToSelect: () => this.returnToSelect(),
       onTogglePause: () => this.handlePauseToggle(),
       onOpenMoveList: (player) => this.openMoveList(player),
       onCloseMoveList: () => this.closeMoveList(),
@@ -150,15 +242,23 @@ class NeonBreakerApp {
         this.audio.unlock();
         this.audio.playUiSelect();
         this.moveListTab = player;
-        this.moveListFighter = player === 0 ? this.p1Fighter : this.p2Fighter;
+        const p2Shown =
+          this.screen === 'select' && this.mode === 'arcade'
+            ? this.getArcadePreviewOpponent()
+            : this.p2Fighter;
+        this.moveListFighter = player === 0 ? this.p1Fighter : p2Shown;
         this.syncUi();
       },
       onSelectMoveListFighter: (fighterId) => {
         this.audio.unlock();
         this.audio.playUiSelect();
         this.moveListFighter = fighterId;
+        const p2Shown =
+          this.screen === 'select' && this.mode === 'arcade'
+            ? this.getArcadePreviewOpponent()
+            : this.p2Fighter;
         if (fighterId === this.p1Fighter) this.moveListTab = 0;
-        else if (fighterId === this.p2Fighter) this.moveListTab = 1;
+        else if (fighterId === p2Shown) this.moveListTab = 1;
         this.syncUi();
       },
       onToggleHitboxes: () => {
@@ -200,16 +300,18 @@ class NeonBreakerApp {
         this.audio.playUiSelect();
         this.input.toggleTouchUi();
         this.syncUi();
+        this.scheduleViewportAspectSync();
       },
       onToggleControlsBar: () => {
         this.audio.unlock();
         this.audio.playUiSelect();
         this.controlsCollapsed = !this.controlsCollapsed;
         this.syncUi();
+        this.scheduleViewportAspectSync();
       },
     });
 
-    // Global unlock & convenient keyboard shortcuts on Title / Match-End
+    // Global unlock & convenient keyboard shortcuts on Title / Select / Match-End
     window.addEventListener(
       'pointerdown',
       () => {
@@ -221,7 +323,18 @@ class NeonBreakerApp {
     window.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.repeat) return;
       if (this.showMoveList) return;
-      if (this.screen === 'title' && (e.code === 'Enter' || e.code === 'Space')) {
+      if (this.screen === 'title' && this.preloadReady && (e.code === 'Enter' || e.code === 'Space')) {
+        e.preventDefault();
+        this.audio.unlock();
+        this.audio.playUiConfirm();
+        this.mode = 'arcade';
+        this.input.setMode('arcade');
+        this.activeSelectSlot = 0;
+        this.screen = 'select';
+        this.previewAttackFrames = [PREVIEW_ATTACK_BURST_FRAMES, 0];
+        this.refreshAttractStageState();
+        this.syncUi();
+      } else if (this.screen === 'select' && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
         this.startMatch();
       } else if (
@@ -239,8 +352,228 @@ class NeonBreakerApp {
       }
     });
 
+    // Responsive edge-to-edge viewport aspect sync
+    const onViewportChange = () => this.scheduleViewportAspectSync();
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('orientationchange', onViewportChange);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', onViewportChange);
+    }
+
     this.syncUi();
+    this.updateViewportAspect();
+    this.scheduleViewportAspectSync();
+    void this.beginPreload();
     requestAnimationFrame(this.loop);
+  }
+
+  private getV3Renderer(): V3RendererMethods {
+    return this.renderer as unknown as V3RendererMethods;
+  }
+
+  private scheduleViewportAspectSync(): void {
+    requestAnimationFrame(() => this.updateViewportAspect());
+  }
+
+  private updateViewportAspect(): void {
+    const v3 = this.getV3Renderer();
+    if (typeof v3.setViewportAspect !== 'function') return;
+
+    const isPortraitMobile =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(orientation: portrait) and (max-width: 900px)').matches
+        : window.innerHeight > window.innerWidth && window.innerWidth <= 900;
+
+    if (isPortraitMobile) {
+      v3.setViewportAspect(16 / 9);
+      return;
+    }
+
+    const rect = this.stageFrameEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      v3.setViewportAspect(rect.width / rect.height);
+    }
+  }
+
+  private async beginPreload(): Promise<void> {
+    const v3 = this.getV3Renderer();
+
+    const finishPreload = () => {
+      this.preloadReady = true;
+      this.preloadLoaded = Math.max(1, this.preloadTotal);
+      this.hud.updatePreloadProgress(this.preloadLoaded, this.preloadTotal, true);
+      this.renderLivePreviews();
+    };
+
+    if (typeof v3.preloadAll === 'function') {
+      try {
+        await v3.preloadAll((loaded, total) => {
+          this.preloadLoaded = loaded;
+          this.preloadTotal = Math.max(1, total);
+          this.hud.updatePreloadProgress(this.preloadLoaded, this.preloadTotal, false);
+        });
+      } catch {
+        // Proceed gracefully even if an individual asset failed
+      }
+      finishPreload();
+      return;
+    }
+
+    // Clean standalone fallback preload when renderer.preloadAll is not yet present
+    const base = import.meta.env.BASE_URL;
+    const urls: Array<{ key?: string; url: string }> = [
+      { url: `${base}sprites/stage_neon_rooftop.jpg` },
+      { url: `${base}sprites/stage_shibuya_skyrail.jpg` },
+    ];
+    for (const id of ROSTER_ORDER) {
+      urls.push({ url: `${base}sprites/${id}/portrait.png` });
+      urls.push({ key: `${id}:idle`, url: `${base}sprites/${id}/idle.png` });
+      urls.push({ key: `${id}:attacks`, url: `${base}sprites/${id}/attacks.png` });
+    }
+
+    this.preloadTotal = urls.length;
+    this.preloadLoaded = 0;
+    this.hud.updatePreloadProgress(0, this.preloadTotal, false);
+
+    await Promise.all(
+      urls.map(async (item) => {
+        const img = await loadImageElement(item.url);
+        if (img && item.key) {
+          this.fallbackSheets.set(item.key, img);
+        }
+        this.preloadLoaded += 1;
+        this.hud.updatePreloadProgress(this.preloadLoaded, this.preloadTotal, false);
+      }),
+    );
+
+    finishPreload();
+  }
+
+  private getFallbackSheet(fighterId: FighterId, sheet: 'idle' | 'attacks'): HTMLImageElement | null {
+    const key = `${fighterId}:${sheet}`;
+    const existing = this.fallbackSheets.get(key);
+    if (existing) return existing;
+    if (!this.fallbackLoading.has(key)) {
+      this.fallbackLoading.add(key);
+      const url = `${import.meta.env.BASE_URL}sprites/${fighterId}/${sheet}.png`;
+      void loadImageElement(url).then((img) => {
+        if (img) {
+          this.fallbackSheets.set(key, img);
+        }
+      });
+    }
+    return null;
+  }
+
+  private drawFighterPreview(
+    canvas: HTMLCanvasElement | null,
+    fighterId: FighterId,
+    facing: 1 | -1,
+    frame: number,
+    anim: 'idle' | 'attack',
+  ): void {
+    if (!canvas) return;
+    const v3 = this.getV3Renderer();
+    if (typeof v3.renderFighterPreview === 'function') {
+      v3.renderFighterPreview(canvas, fighterId, facing, frame, anim);
+      return;
+    }
+
+    // Crisp pixel-art standalone fallback when Worker B's renderFighterPreview is not present
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = false;
+
+    const def = getFighterDef(fighterId);
+    const sheetKey: 'idle' | 'attacks' = anim === 'attack' ? 'attacks' : 'idle';
+    const sheet =
+      this.getFallbackSheet(fighterId, sheetKey) ?? this.getFallbackSheet(fighterId, 'idle');
+
+    // Subtle neon ground shadow & aura
+    ctx.save();
+    const glowGrad = ctx.createRadialGradient(w * 0.5, h * 0.56, 8, w * 0.5, h * 0.56, w * 0.44);
+    glowGrad.addColorStop(0, `${def.accentColor}44`);
+    glowGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glowGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.5, h * 0.87, w * 0.28, h * 0.055, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (!sheet || sheet.naturalWidth <= 0 || sheet.naturalHeight <= 0) return;
+
+    const frameSize = 128;
+    const cols = Math.max(1, Math.floor(sheet.naturalWidth / frameSize));
+    const frameIdx =
+      anim === 'attack'
+        ? Math.min(cols - 1, Math.floor(frame / 6) % cols)
+        : Math.floor(frame / 10) % cols;
+    const sx = frameIdx * frameSize;
+
+    const drawSize = Math.round(Math.min(w, h) * 0.96);
+    const dx = Math.round((w - drawSize) * 0.5);
+    const dy = Math.round(h - drawSize * 0.94);
+
+    ctx.save();
+    if (facing === -1) {
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(sheet, sx, 0, frameSize, frameSize, dx, dy, drawSize, drawSize);
+    ctx.restore();
+  }
+
+  private renderLivePreviews(): void {
+    if (this.showMoveList) return;
+    const refs = this.hud.getPreviewCanvases();
+
+    if (this.screen === 'title') {
+      this.drawFighterPreview(refs.splashLeft, 'kael', 1, this.previewFrame, 'idle');
+      this.drawFighterPreview(refs.splashRight, 'yumi', -1, this.previewFrame + 18, 'idle');
+      return;
+    }
+
+    if (this.screen === 'select') {
+      const p1Attacking = this.previewAttackFrames[0] > 0;
+      const p1Anim: 'idle' | 'attack' = p1Attacking ? 'attack' : 'idle';
+      const p1Frame = p1Attacking
+        ? PREVIEW_ATTACK_BURST_FRAMES - this.previewAttackFrames[0]
+        : this.previewFrame;
+
+      const rivalId =
+        this.mode === 'arcade' ? this.getArcadePreviewOpponent() : this.p2Fighter;
+      const p2Attacking = this.previewAttackFrames[1] > 0;
+      const p2Anim: 'idle' | 'attack' = p2Attacking ? 'attack' : 'idle';
+      const p2Frame = p2Attacking
+        ? PREVIEW_ATTACK_BURST_FRAMES - this.previewAttackFrames[1]
+        : this.previewFrame + 12;
+
+      this.drawFighterPreview(refs.p1, this.p1Fighter, 1, p1Frame, p1Anim);
+      this.drawFighterPreview(refs.p2, rivalId, -1, p2Frame, p2Anim);
+    }
+  }
+
+  private getArcadePreviewOpponent(): FighterId {
+    const ladder = buildArcadeLadder(this.p1Fighter);
+    return ladder[0] ?? 'yumi';
+  }
+
+  private refreshAttractStageState(): void {
+    const shownRival =
+      this.mode === 'arcade' ? this.getArcadePreviewOpponent() : this.p2Fighter;
+    this.state = createGameState(this.p1Fighter, shownRival, {
+      skipIntro: true,
+      mode: this.mode,
+      stageId: this.stageId,
+    });
+    this.renderer.resetTransientVfx();
   }
 
   private isArcadeFinalBoss(): boolean {
@@ -275,6 +608,7 @@ class NeonBreakerApp {
       this.state.phase === 'matchEnd' &&
       this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES;
 
+    const previewLadder = buildArcadeLadder(this.p1Fighter);
     const totalStages = this.arcadeLadder.length;
     const isFinalBossStage = this.isArcadeFinalBoss();
     const canAdvanceArcade = showMatchEnd && this.canAdvanceArcadeStage();
@@ -318,12 +652,18 @@ class NeonBreakerApp {
       difficulty: this.difficulty,
       p1Fighter: this.p1Fighter,
       p2Fighter: this.p2Fighter,
+      activeSelectSlot: this.activeSelectSlot,
+      arcadePreviewOpponent: previewLadder[0] ?? 'yumi',
+      arcadeLadderCount: previewLadder.length,
       stageId: this.stageId,
       arcadeStage: this.arcadeStage,
       arcadeTotalStages: totalStages,
       isFinalBossStage,
       isNextStageFinalBoss,
       canAdvanceArcade,
+      preloadReady: this.preloadReady,
+      preloadLoaded: this.preloadLoaded,
+      preloadTotal: this.preloadTotal,
       layout: this.input.getLayout(),
       sfxEnabled: this.audio.isSfxEnabled(),
       bgmEnabled: this.audio.isBgmEnabled(),
@@ -349,6 +689,7 @@ class NeonBreakerApp {
     );
     this.hud.syncOverlaysAndControls(snap);
     this.hud.updateFightHud(this.state, snap);
+    this.renderLivePreviews();
   }
 
   public setStage(stageId: StageId): void {
@@ -398,6 +739,7 @@ class NeonBreakerApp {
       this.audio.playAnnouncerRound();
     }
     this.syncUi();
+    this.scheduleViewportAspectSync();
   }
 
   private advanceArcadeStage(): void {
@@ -408,7 +750,8 @@ class NeonBreakerApp {
     this.audio.startBgm();
 
     this.arcadeStage += 1;
-    const nextOpponent = this.arcadeLadder[Math.min(this.arcadeStage - 1, this.arcadeLadder.length - 1)];
+    const nextOpponent =
+      this.arcadeLadder[Math.min(this.arcadeStage - 1, this.arcadeLadder.length - 1)];
     this.p2Fighter = nextOpponent;
     // Dramatic rainy Neo-Tokyo midnight rooftop for Final Boss KUROGANE; alternate stages otherwise
     this.stageId = this.isArcadeFinalBoss()
@@ -473,22 +816,17 @@ class NeonBreakerApp {
     this.syncUi();
   }
 
-  private returnToTitle(): void {
+  private returnToSelect(): void {
     this.audio.unlock();
     this.audio.playUiSelect();
     this.audio.resetClutch();
     this.audio.stopBgm();
 
-    this.screen = 'title';
+    this.screen = 'select';
     this.showMoveList = false;
     this.matchEndFrames = 0;
     this.input.clearAllInputs();
-    this.state = createGameState(this.p1Fighter, this.p2Fighter, {
-      skipIntro: true,
-      mode: this.mode,
-      stageId: this.stageId,
-    });
-    this.renderer.resetTransientVfx();
+    this.refreshAttractStageState();
     this.hud.resetDrainBars();
     this.syncUi();
   }
@@ -503,7 +841,11 @@ class NeonBreakerApp {
       this.screen = 'paused';
     }
     this.moveListTab = player ?? 0;
-    this.moveListFighter = this.moveListTab === 0 ? this.p1Fighter : this.p2Fighter;
+    const p2Shown =
+      this.screen === 'select' && this.mode === 'arcade'
+        ? this.getArcadePreviewOpponent()
+        : this.p2Fighter;
+    this.moveListFighter = this.moveListTab === 0 ? this.p1Fighter : p2Shown;
     this.showMoveList = true;
     this.input.clearAllInputs();
     this.syncUi();
@@ -543,7 +885,10 @@ class NeonBreakerApp {
   }
 
   private stepSimulation(): void {
-    if (this.screen === 'title') {
+    if (this.screen === 'title' || this.screen === 'select') {
+      this.previewFrame += 1;
+      if (this.previewAttackFrames[0] > 0) this.previewAttackFrames[0] -= 1;
+      if (this.previewAttackFrames[1] > 0) this.previewAttackFrames[1] -= 1;
       // Gentle idle animation on live stage behind Title/Character Select
       for (const f of this.state.fighters) {
         f.stateFrame += 1;
@@ -602,10 +947,12 @@ class NeonBreakerApp {
       this.accumulatorMs = 0;
     }
 
-    // Render crisp 960x540 Canvas + update live HUD bars
+    // Render crisp Canvas + update live HUD bars or live preview canvases
     this.renderer.render(this.state);
     if (this.screen === 'playing') {
       this.hud.updateFightHud(this.state, this.buildUiSnapshot());
+    } else if (this.screen === 'title' || this.screen === 'select') {
+      this.renderLivePreviews();
     }
 
     requestAnimationFrame(this.loop);

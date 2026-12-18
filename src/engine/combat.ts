@@ -2,6 +2,7 @@ import { ARCADE_FINAL_BOSS_ID, buildArcadeLadder, getFighterDef } from './fighte
 
 export { ARCADE_FINAL_BOSS_ID, buildArcadeLadder };
 import {
+  BufferedMoveEntry,
   CombatCalloutText,
   createDefaultTrainingConfig,
   createEmptyInput,
@@ -14,6 +15,7 @@ import {
   GameState,
   GROUND_Y,
   HitHeight,
+  INPUT_BUFFER_FRAMES,
   InputState,
   KO_SLOWMO_FRAMES,
   KO_SLOWMO_RATE,
@@ -45,7 +47,6 @@ import {
 const P1_START_X = 280;
 const P2_START_X = STAGE_WIDTH - 280; // 680
 const MOTION_BUFFER_WINDOW = 16;
-const INPUT_BUFFER_WINDOW = 6;
 const DASH_DOUBLE_TAP_WINDOW = 14;
 const DASH_FORWARD_FRAMES = 12;
 const DASH_BACKWARD_FRAMES = 14;
@@ -62,6 +63,59 @@ const TRAINING_HP_REGEN_DELAY = 60;
 const TRAINING_METER_REGEN_DELAY = 90;
 const CORNER_MARGIN = 6;
 const GROUND_FRICTION = 0.8;
+const MAX_JUGGLE_HITS = 5;
+const CHAIN_MICRO_STEP_RANGE = 220;
+
+const CHAIN_MICRO_STEP_DEFAULTS: Partial<Record<MoveId, number>> = {
+  light: 4.5,
+  kick: 6.2,
+  heavy: 7.4,
+  crouchHeavy: 7.4,
+  sweep: 6.0,
+};
+
+export const GATLING_CANCEL_MAP: Record<MoveId, readonly MoveId[]> = {
+  light: [
+    'light',
+    'kick',
+    'heavy',
+    'crouchHeavy',
+    'sweep',
+    'special1',
+    'special2',
+    'exSpecial1',
+    'exSpecial2',
+    'super',
+  ],
+  kick: [
+    'heavy',
+    'crouchHeavy',
+    'sweep',
+    'special1',
+    'special2',
+    'exSpecial1',
+    'exSpecial2',
+    'super',
+  ],
+  heavy: [
+    'crouchHeavy',
+    'sweep',
+    'special1',
+    'special2',
+    'exSpecial1',
+    'exSpecial2',
+    'super',
+  ],
+  crouchHeavy: ['special1', 'special2', 'exSpecial1', 'exSpecial2', 'super'],
+  sweep: ['special1', 'special2', 'exSpecial1', 'exSpecial2', 'super'],
+  jumpAttack: [],
+  throw: [],
+  special1: ['exSpecial1', 'exSpecial2', 'super'],
+  special2: ['exSpecial1', 'exSpecial2', 'super'],
+  exSpecial1: ['super'],
+  exSpecial2: ['super'],
+  super: [],
+};
 
 const MOVE_PRIORITY: Record<MoveId, number> = {
   super: 100,
@@ -70,6 +124,7 @@ const MOVE_PRIORITY: Record<MoveId, number> = {
   special2: 75,
   special1: 70,
   throw: 65,
+  crouchHeavy: 55,
   sweep: 50,
   heavy: 45,
   kick: 40,
@@ -231,6 +286,10 @@ function createFighterState(
     lastTapDir: null,
     lastTapFrame: -100,
     inputBuffer: [],
+    lightChainCount: 0,
+    moveStartFrame: 0,
+    juggleCount: 0,
+    lastHitDir: 1,
     trainingHpIdleFrames: 0,
     trainingMeterIdleFrames: 0,
     trainingGuardActive: false,
@@ -681,7 +740,10 @@ function resolveRequestedMove(
     if (anyNormal && hasMotionQcf(fighter, frame)) {
       return 'special1';
     }
-    if (input.down && (pressedKick || pressedHeavy)) {
+    if (input.down && pressedHeavy) {
+      return 'crouchHeavy';
+    }
+    if (input.down && pressedKick) {
       return 'sweep';
     }
     if (pressedHeavy) {
@@ -723,7 +785,7 @@ function bufferMoveInput(fighter: FighterState, input: InputState, frame: number
     fighter.inputBuffer.push({
       move: requested,
       frame,
-      expiresFrame: frame + INPUT_BUFFER_WINDOW,
+      expiresFrame: frame + INPUT_BUFFER_FRAMES,
     });
   }
 }
@@ -731,13 +793,13 @@ function bufferMoveInput(fighter: FighterState, input: InputState, frame: number
 function pickBufferedMove(
   fighter: FighterState,
   frame: number,
-  predicate: (moveId: MoveId) => boolean,
+  predicate: (entry: BufferedMoveEntry) => boolean,
 ): MoveId | null {
   fighter.inputBuffer = fighter.inputBuffer.filter((e) => e.expiresFrame >= frame);
   let best: MoveId | null = null;
   let bestScore = -1;
   for (const entry of fighter.inputBuffer) {
-    if (!predicate(entry.move)) continue;
+    if (!predicate(entry)) continue;
     const score = MOVE_PRIORITY[entry.move] * 1000 + entry.frame;
     if (score > bestScore) {
       bestScore = score;
@@ -826,6 +888,7 @@ function startDash(
   fighter.state = dashType;
   fighter.stateFrame = 0;
   fighter.currentMove = null;
+  fighter.lightChainCount = 0;
   fighter.parryWindowFrames = 0;
 
   if (dashType === 'dashForward') {
@@ -842,23 +905,33 @@ function startDash(
   }
 }
 
-function canCancelInto(fighter: FighterState, nextMoveId: MoveId): boolean {
+function canCancelInto(
+  fighter: FighterState,
+  nextMoveId: MoveId,
+  entryFrame?: number,
+): boolean {
   if (fighter.state !== 'attack' || !fighter.currentMove) {
     return false;
   }
   if (!fighter.moveConnected) {
     return false;
   }
-  if (fighter.currentMove === nextMoveId) {
+  const allowedTargets = GATLING_CANCEL_MAP[fighter.currentMove];
+  if (!allowedTargets || !allowedTargets.includes(nextMoveId)) {
     return false;
   }
+  if (fighter.currentMove === 'light' && nextMoveId === 'light') {
+    if (fighter.lightChainCount >= 2) {
+      return false;
+    }
+    if (entryFrame !== undefined && entryFrame <= fighter.moveStartFrame) {
+      return false;
+    }
+  }
+
   const def = getFighterDef(fighter.fighterId);
-  const currentMove = def.moves[fighter.currentMove];
   const nextMove = def.moves[nextMoveId];
 
-  if (!currentMove.cancelInto.includes(nextMove.category)) {
-    return false;
-  }
   if (nextMove.groundOnly && !fighter.grounded) {
     return false;
   }
@@ -903,9 +976,15 @@ function gainMeter(fighter: FighterState, amount: number): void {
   fighter.superMeter = Math.min(fighter.maxSuperMeter, fighter.superMeter + amount);
 }
 
-function startMove(state: GameState, fighter: FighterState, moveId: MoveId): void {
+function startMove(
+  state: GameState,
+  fighter: FighterState,
+  moveId: MoveId,
+  isCancel = false,
+): void {
   const def = getFighterDef(fighter.fighterId);
   const move: MoveDefinition = def.moves[moveId];
+  const prevMove = fighter.currentMove;
 
   const isReversal =
     fighter.reversalWindowFrames > 0 &&
@@ -919,6 +998,14 @@ function startMove(state: GameState, fighter: FighterState, moveId: MoveId): voi
   if (move.meterGainOnWhiff > 0) {
     gainMeter(fighter, move.meterGainOnWhiff);
   }
+
+  if (moveId === 'light') {
+    fighter.lightChainCount =
+      isCancel && prevMove === 'light' ? fighter.lightChainCount + 1 : 1;
+  } else {
+    fighter.lightChainCount = 0;
+  }
+  fighter.moveStartFrame = state.frame;
 
   fighter.inputBuffer = [];
   fighter.parryWindowFrames = 0;
@@ -944,7 +1031,20 @@ function startMove(state: GameState, fighter: FighterState, moveId: MoveId): voi
 
   fighter.state = 'attack';
   if (fighter.grounded) {
-    fighter.vx = 0;
+    const opponent = state.fighters[1 - fighter.playerIndex];
+    const isChainNormal =
+      moveId === 'light' ||
+      moveId === 'kick' ||
+      moveId === 'heavy' ||
+      moveId === 'crouchHeavy' ||
+      moveId === 'sweep';
+    const dist = Math.abs(opponent.x - fighter.x);
+    if (isCancel && isChainNormal && dist <= CHAIN_MICRO_STEP_RANGE) {
+      const stepSpeed = move.microStepVx ?? CHAIN_MICRO_STEP_DEFAULTS[moveId] ?? 5.5;
+      fighter.vx = fighter.facing * stepSpeed;
+    } else {
+      fighter.vx = 0;
+    }
   }
 
   // Clear direction buffer after executing a special or super to avoid accidental double triggers.
@@ -1085,6 +1185,7 @@ interface HitPayload {
   knockbackY: number;
   knockdown: boolean;
   wallBounce?: boolean;
+  launcher?: boolean;
   hitHeight: HitHeight;
   hitstop: number;
   strength: MoveStrength;
@@ -1267,12 +1368,16 @@ function applyHitResolution(
     defender.state === 'knockdown' ||
     defender.state === 'wallBounce' ||
     defender.comboHitsTaken > 0;
+  const wasAirborneJuggle =
+    !defender.grounded &&
+    (defender.state === 'hitstun' || defender.state === 'wallBounce');
 
   if (continuingCombo) {
     defender.comboHitsTaken += 1;
   } else {
     defender.comboHitsTaken = 1;
     defender.wallBounceUsed = false;
+    defender.juggleCount = 0;
     attacker.comboDamage = 0;
   }
 
@@ -1296,6 +1401,7 @@ function applyHitResolution(
   gainMeter(defender, Math.max(2, Math.round(scaledDamage * 0.08)));
 
   defender.currentMove = null;
+  defender.lightChainCount = 0;
   defender.consumedHitIds = [];
   defender.blockstunFrames = 0;
   defender.parryWindowFrames = 0;
@@ -1304,6 +1410,7 @@ function applyHitResolution(
   defender.armorHitsRemaining = 0;
   defender.flashTimer = 6;
   defender.stateFrame = 0;
+  defender.lastHitDir = attacker.facing;
 
   // Check Corner Wall Bounce (once per combo when near stage wall)
   const nearRightWall =
@@ -1312,6 +1419,9 @@ function applyHitResolution(
     payload.attackerFacing === -1 && defender.x - STAGE_LEFT_BOUND < WALL_BOUNCE_DISTANCE;
 
   if (payload.wallBounce && !defender.wallBounceUsed && (nearRightWall || nearLeftWall)) {
+    if (wasAirborneJuggle && defender.juggleCount < MAX_JUGGLE_HITS) {
+      defender.juggleCount += 1;
+    }
     defender.wallBounceUsed = true;
     defender.state = 'wallBounce';
     defender.wallBounceFrames = 38;
@@ -1338,20 +1448,63 @@ function applyHitResolution(
       defender.y - 148,
     );
     triggerScreenShake(state, 12, 12, payload.attackerFacing, 1);
+  } else if (wasAirborneJuggle) {
+    if (defender.juggleCount < MAX_JUGGLE_HITS) {
+      defender.juggleCount += 1;
+      const juggleStep = defender.juggleCount - 1;
+      if (payload.knockdown && !payload.launcher) {
+        defender.vx = payload.attackerFacing * Math.min(payload.knockbackX, 11.0);
+        defender.vy = payload.knockbackY < 0 ? payload.knockbackY : -8.5;
+        defender.grounded = false;
+        defender.state = 'knockdown';
+        defender.knockdownFrames = Math.max(28, effectiveHitstun);
+        defender.hitstunFrames = 0;
+      } else {
+        const basePopVy = payload.launcher
+          ? Math.min(payload.knockbackY < 0 ? payload.knockbackY : -12.0, -10.5)
+          : payload.knockbackY < 0
+            ? Math.min(payload.knockbackY, -9.0)
+            : -10.2;
+        const scaledPopVy = Math.min(-6.0, basePopVy + juggleStep * 0.65);
+        const juggleVx = Math.min(payload.knockbackX, payload.launcher ? 4.5 : 5.5);
+        defender.vx = payload.attackerFacing * juggleVx;
+        defender.vy = scaledPopVy;
+        defender.grounded = false;
+        defender.state = 'hitstun';
+        defender.hitstunFrames = Math.max(effectiveHitstun, 30);
+      }
+    } else if (payload.strength === 'super' && !payload.knockdown) {
+      defender.vx = payload.attackerFacing * Math.min(payload.knockbackX, 4.5);
+      defender.vy = -5.5;
+      defender.grounded = false;
+      defender.state = 'hitstun';
+      defender.hitstunFrames = Math.max(effectiveHitstun, 24);
+    } else {
+      defender.vx = payload.attackerFacing * Math.max(payload.knockbackX, 6.0);
+      defender.vy = Math.max(defender.vy, -3.5);
+      defender.grounded = false;
+      defender.state = 'knockdown';
+      defender.knockdownFrames = Math.max(28, effectiveHitstun);
+      defender.hitstunFrames = 0;
+    }
   } else {
     defender.vx = payload.attackerFacing * payload.knockbackX;
     if (payload.knockbackY < 0) {
       defender.vy = payload.knockbackY;
       defender.grounded = false;
+    } else if (!defender.grounded) {
+      defender.vy = Math.min(defender.vy, -8.5);
     }
 
-    if (payload.knockdown) {
+    if (payload.knockdown && !payload.launcher) {
       defender.state = 'knockdown';
       defender.knockdownFrames = Math.max(28, effectiveHitstun);
       defender.hitstunFrames = 0;
     } else {
       defender.state = 'hitstun';
-      defender.hitstunFrames = effectiveHitstun;
+      defender.hitstunFrames = payload.launcher
+        ? Math.max(effectiveHitstun, 34)
+        : effectiveHitstun;
     }
   }
 
@@ -1451,11 +1604,14 @@ function completeThrowSlam(
   defender.state = 'knockdown';
   defender.stateFrame = 0;
   defender.currentMove = null;
+  defender.lightChainCount = 0;
   defender.thrownFrames = 0;
   defender.throwTechWindowFrames = 0;
   defender.knockdownFrames = 32;
   defender.hitstunFrames = 0;
   defender.comboHitsTaken = 1;
+  defender.juggleCount = 0;
+  defender.lastHitDir = attacker.facing;
   defender.vx = attacker.facing * move.knockbackX;
   defender.vy = move.knockbackY;
   defender.grounded = false;
@@ -1705,6 +1861,7 @@ function updateFighterPreMove(
       fighter.state = 'idle';
       fighter.stateFrame = 0;
       fighter.comboHitsTaken = 0;
+      fighter.juggleCount = 0;
       fighter.wallBounceUsed = false;
       fighter.reversalWindowFrames = 3;
       opponent.comboCount = 0;
@@ -1724,6 +1881,7 @@ function updateFighterPreMove(
       fighter.state = 'idle';
       fighter.stateFrame = 0;
       fighter.comboHitsTaken = 0;
+      fighter.juggleCount = 0;
       fighter.wallBounceUsed = false;
       fighter.reversalWindowFrames = 3;
       opponent.comboCount = 0;
@@ -1744,6 +1902,7 @@ function updateFighterPreMove(
         fighter.stateFrame = 0;
         fighter.invincibleFrames = 10; // Wakeup invincibility
         fighter.comboHitsTaken = 0;
+        fighter.juggleCount = 0;
         fighter.wallBounceUsed = false;
         fighter.reversalWindowFrames = 3;
         opponent.comboCount = 0;
@@ -1798,11 +1957,11 @@ function updateFighterPreMove(
     fighter.parryFrames -= 1;
 
     if (allowControl) {
-      const buffered = pickBufferedMove(fighter, state.frame, (m) =>
-        canStartMoveFromNeutral(fighter, m),
+      const buffered = pickBufferedMove(fighter, state.frame, (entry) =>
+        canStartMoveFromNeutral(fighter, entry.move),
       );
       if (buffered) {
-        startMove(state, fighter, buffered);
+        startMove(state, fighter, buffered, false);
         return;
       }
     }
@@ -1825,11 +1984,11 @@ function updateFighterPreMove(
     }
 
     if (allowControl) {
-      const buffered = pickBufferedMove(fighter, state.frame, (m) =>
-        canStartMoveFromNeutral(fighter, m),
+      const buffered = pickBufferedMove(fighter, state.frame, (entry) =>
+        canStartMoveFromNeutral(fighter, entry.move),
       );
       if (buffered) {
-        startMove(state, fighter, buffered);
+        startMove(state, fighter, buffered, false);
         return;
       }
     }
@@ -1859,22 +2018,22 @@ function updateFighterPreMove(
     return;
   }
 
-  // Check attack start / cancel via 6-frame input buffer.
+  // Check attack start / gatling chain cancel via 8-frame input buffer.
   if (allowControl) {
     if (fighter.state === 'attack') {
-      const cancelMove = pickBufferedMove(fighter, state.frame, (m) =>
-        canCancelInto(fighter, m),
+      const cancelMove = pickBufferedMove(fighter, state.frame, (entry) =>
+        canCancelInto(fighter, entry.move, entry.frame),
       );
       if (cancelMove) {
-        startMove(state, fighter, cancelMove);
+        startMove(state, fighter, cancelMove, true);
         return;
       }
     } else {
-      const neutralMove = pickBufferedMove(fighter, state.frame, (m) =>
-        canStartMoveFromNeutral(fighter, m),
+      const neutralMove = pickBufferedMove(fighter, state.frame, (entry) =>
+        canStartMoveFromNeutral(fighter, entry.move),
       );
       if (neutralMove) {
-        startMove(state, fighter, neutralMove);
+        startMove(state, fighter, neutralMove, false);
         return;
       }
     }
@@ -2056,6 +2215,7 @@ function updateFighterPreMove(
 
     if (fighter.moveFrame >= move.totalFrames) {
       fighter.currentMove = null;
+      fighter.lightChainCount = 0;
       fighter.moveFrame = 0;
       fighter.moveConnected = false;
       fighter.moveHitLanded = false;
@@ -2161,6 +2321,7 @@ function spawnProjectile(
     hitHeight: spec.hitHeight,
     knockdown: spec.knockdown,
     wallBounce: spec.wallBounce,
+    launcher: spec.launcher,
     hitsRemaining: spec.maxHits,
     hitCooldown: 0,
     hitInterval: spec.hitInterval,
@@ -2188,6 +2349,7 @@ function updatePhysicsAndPushboxes(state: GameState): void {
         fighter.y = GROUND_Y;
         fighter.vy = 0;
         fighter.grounded = true;
+        fighter.juggleCount = 0;
         emitDustPuff(state, fighter.x, GROUND_Y, fighter.facing, 3);
 
         if (fighter.state === 'jump') {
@@ -2279,6 +2441,7 @@ function resolveMeleeCollisions(
     window: MoveHitWindow;
     strength: MoveStrength;
     wallBounce?: boolean;
+    launcher?: boolean;
     contactX: number;
     contactY: number;
   }
@@ -2308,6 +2471,7 @@ function resolveMeleeCollisions(
           window: win,
           strength: move.strength,
           wallBounce: Boolean(win.wallBounce),
+          launcher: Boolean(win.launcher || move.launcher),
           contactX: contact.x,
           contactY: contact.y,
         });
@@ -2331,6 +2495,7 @@ function resolveMeleeCollisions(
       knockbackY: hit.window.knockbackY,
       knockdown: hit.window.knockdown,
       wallBounce: hit.wallBounce,
+      launcher: hit.launcher,
       hitHeight: hit.window.hitHeight,
       hitstop: hit.window.hitstop,
       strength: hit.strength,
@@ -2386,6 +2551,7 @@ function detonateTrap(
       knockbackY: p.knockbackY,
       knockdown: p.knockdown,
       wallBounce: p.wallBounce,
+      launcher: p.launcher,
       hitHeight: p.hitHeight,
       hitstop: p.hitstop,
       strength: p.strength,
@@ -2482,6 +2648,7 @@ function updateProjectiles(
         knockbackY: isFinalProjectileHit ? p.knockbackY : Math.max(p.knockbackY, -2.5),
         knockdown: p.knockdown && isFinalProjectileHit,
         wallBounce: p.wallBounce && isFinalProjectileHit,
+        launcher: p.launcher,
         hitHeight: p.hitHeight,
         hitstop: p.hitstop,
         strength: p.strength,
@@ -2495,7 +2662,10 @@ function updateProjectiles(
 
       if (
         attacker.state === 'attack' &&
-        (attacker.currentMove === 'special1' || attacker.currentMove === 'exSpecial1')
+        (attacker.currentMove === 'special1' ||
+          attacker.currentMove === 'special2' ||
+          attacker.currentMove === 'exSpecial1' ||
+          attacker.currentMove === 'exSpecial2')
       ) {
         attacker.moveConnected = true;
       }
@@ -2780,6 +2950,12 @@ export function stepGame(
   // Hitstop freeze frames: pause fighter motion & timers, buffer cancel/parry inputs cleanly.
   if (state.hitstopFrames > 0) {
     state.hitstopFrames -= 1;
+    // Pause buffer expiration during hitstop freeze so cancels pressed in hitstop fire right on thaw.
+    for (const f of state.fighters) {
+      for (const entry of f.inputBuffer) {
+        entry.expiresFrame += 1;
+      }
+    }
     recordDirection(state.fighters[0], inputs[0], state.frame);
     recordDirection(state.fighters[1], inputs[1], state.frame);
     bufferMoveInput(state.fighters[0], inputs[0], state.frame);

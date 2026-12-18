@@ -450,8 +450,9 @@ export class InputManager {
       const rect = this.refreshStickRect();
       const rawX = e.clientX - rect.left;
       const rawY = e.clientY - rect.top;
-      const padX = Math.min(58, rect.width * 0.35);
-      const padY = Math.min(58, rect.height * 0.35);
+      const baseHalf = window.innerHeight <= 500 ? 48 : 58;
+      const padX = Math.min(baseHalf, rect.width * 0.35);
+      const padY = Math.min(baseHalf, rect.height * 0.35);
       this.stickOriginX = Math.max(padX, Math.min(rect.width - padX, rawX));
       this.stickOriginY = Math.max(padY, Math.min(rect.height - padY, rawY));
 
@@ -551,7 +552,9 @@ export class InputManager {
   }
 
   private updateStickVector(dx: number, dy: number, rawX?: number, rawY?: number): void {
-    const maxRadius = 46;
+    const compact = window.innerHeight <= 500;
+    const maxRadius = compact ? 38 : 46;
+    const baseHalf = compact ? 48 : 58;
     let dist = Math.hypot(dx, dy);
 
     // Smooth follow-origin when thumb pushes past maxRadius so reversing direction is instant
@@ -565,8 +568,8 @@ export class InputManager {
       let nextOriginY = this.stickOriginY + uy * excess;
       const rect = this.cachedStickRect;
       if (rect) {
-        const padX = Math.min(58, rect.width * 0.35);
-        const padY = Math.min(58, rect.height * 0.35);
+        const padX = Math.min(baseHalf, rect.width * 0.35);
+        const padY = Math.min(baseHalf, rect.height * 0.35);
         nextOriginX = Math.max(padX, Math.min(rect.width - padX, nextOriginX));
         nextOriginY = Math.max(padY, Math.min(rect.height - padY, nextOriginY));
       }

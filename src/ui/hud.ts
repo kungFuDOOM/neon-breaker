@@ -1,14 +1,32 @@
 import { AiDifficulty } from '../engine/ai';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
-import { FighterId, GameState, MAX_SUPER_METER, MoveListEntry, StageId } from '../engine/types';
+import {
+  FighterDefinition,
+  FighterId,
+  GameState,
+  MAX_SUPER_METER,
+  MoveListEntry,
+  StageId,
+} from '../engine/types';
 
-export type ScreenMode = 'title' | 'playing' | 'paused';
+export type ScreenMode = 'title' | 'select' | 'playing' | 'paused';
+
+export interface PreviewCanvasRefs {
+  p1: HTMLCanvasElement | null;
+  p2: HTMLCanvasElement | null;
+  splashLeft: HTMLCanvasElement | null;
+  splashRight: HTMLCanvasElement | null;
+}
 
 export interface HudCallbacks {
+  onEnterModeSelect: (mode: GameMode) => void;
+  onBackToTitle: () => void;
   onSelectMode: (mode: GameMode) => void;
   onSelectDifficulty: (diff: AiDifficulty) => void;
+  onSelectSlot: (slot: 0 | 1) => void;
   onSelectFighter: (player: 0 | 1, id: FighterId) => void;
+  onRandomFighter: () => void;
   onSelectStage: (stageId: StageId) => void;
   onStartFight: () => void;
   onNextArcadeStage: () => void;
@@ -35,12 +53,18 @@ export interface UiConfigSnapshot {
   difficulty: AiDifficulty;
   p1Fighter: FighterId;
   p2Fighter: FighterId;
+  activeSelectSlot: 0 | 1;
+  arcadePreviewOpponent: FighterId;
+  arcadeLadderCount: number;
   stageId: StageId;
   arcadeStage: number;
   arcadeTotalStages: number;
   isFinalBossStage: boolean;
   isNextStageFinalBoss: boolean;
   canAdvanceArcade: boolean;
+  preloadReady: boolean;
+  preloadLoaded: number;
+  preloadTotal: number;
   layout: SinglePlayerLayout;
   sfxEnabled: boolean;
   bgmEnabled: boolean;
@@ -57,11 +81,33 @@ export interface UiConfigSnapshot {
   matchEndSubtitle: string;
 }
 
-const MODE_OPTIONS: Array<{ id: GameMode; label: string }> = [
-  { id: 'arcade', label: 'ARCADE' },
-  { id: 'vsCpu', label: 'VS CPU' },
-  { id: 'local2p', label: '2P LOCAL' },
-  { id: 'training', label: 'TRAINING' },
+const SPLASH_MODES: Array<{
+  id: GameMode;
+  label: string;
+  sub: string;
+  featured?: boolean;
+}> = [
+  {
+    id: 'arcade',
+    label: 'ARCADE',
+    sub: '6-STAGE LADDER · BOSS KUROGANE',
+    featured: true,
+  },
+  {
+    id: 'vsCpu',
+    label: 'VS CPU',
+    sub: 'SINGLE MATCH · PICK ANY RIVAL',
+  },
+  {
+    id: 'local2p',
+    label: '2P LOCAL',
+    sub: 'SHARED KEYBOARD OR 2 PADS',
+  },
+  {
+    id: 'training',
+    label: 'TRAINING',
+    sub: '∞ TIME · HITBOXES & GUARD LAB',
+  },
 ];
 
 const DIFFICULTY_LABELS: Array<{ id: AiDifficulty; label: string }> = [
@@ -73,19 +119,22 @@ const DIFFICULTY_LABELS: Array<{ id: AiDifficulty; label: string }> = [
 const STAGE_OPTIONS: Array<{
   id: StageId;
   name: string;
+  shortName: string;
   sub: string;
   thumb: string;
 }> = [
   {
     id: 'neon_rooftop',
     name: 'NEO TOKYO ROOFTOP',
-    sub: 'RAIN // NEON SKYLINE',
+    shortName: 'NEO TOKYO',
+    sub: 'RAIN // SKYLINE',
     thumb: 'sprites/stage_neon_rooftop.jpg',
   },
   {
     id: 'shibuya_skyrail',
     name: 'SHIBUYA SKYRAIL',
-    sub: 'SUNSET // BULLET TRAIN',
+    shortName: 'SHIBUYA',
+    sub: 'SUNSET // RAIL',
     thumb: 'sprites/stage_shibuya_skyrail.jpg',
   },
 ];
@@ -118,6 +167,8 @@ const SYSTEM_MECHANICS: Array<{ title: string; input: string; desc: string }> = 
   },
 ];
 
+const MAX_ROSTER_HP = 1120;
+
 function renderStatBar(label: string, value: number): string {
   const clamped = Math.max(1, Math.min(5, Math.round(value)));
   let pips = '';
@@ -132,6 +183,35 @@ function renderStatBar(label: string, value: number): string {
   `;
 }
 
+function renderReadableStatBar(label: string, pct: number, valueText: string, cls = ''): string {
+  const safePct = Math.max(12, Math.min(100, Math.round(pct)));
+  return `
+    <div class="cs-stat-item ${cls}">
+      <div class="cs-stat-head">
+        <span class="cs-stat-label">${label}</span>
+        <span class="cs-stat-val">${valueText}</span>
+      </div>
+      <div class="cs-stat-track">
+        <div class="cs-stat-fill" style="width: ${safePct}%"></div>
+      </div>
+    </div>
+  `;
+}
+
+function getSignatureMoves(def: FighterDefinition): {
+  sp1: string;
+  sp2: string;
+  superMove: string;
+} {
+  const sp1 =
+    def.moveList.find((m) => m.id === 'special1')?.name ?? def.moves.special1.displayName;
+  const sp2 =
+    def.moveList.find((m) => m.id === 'special2')?.name ?? def.moves.special2.displayName;
+  const superMove =
+    def.moveList.find((m) => m.id === 'super')?.name ?? def.moves.super.displayName;
+  return { sp1, sp2, superMove };
+}
+
 function getMoveTag(entry: MoveListEntry): { label: string; cls: string } {
   if (entry.category === 'super') return { label: 'SUPER', cls: 'tag-super' };
   if (entry.id === 'exSpecial1' || entry.id === 'exSpecial2') {
@@ -140,6 +220,19 @@ function getMoveTag(entry: MoveListEntry): { label: string; cls: string } {
   if (entry.category === 'special') return { label: 'SPECIAL', cls: 'tag-special' };
   if (entry.category === 'throw') return { label: 'THROW', cls: 'tag-throw' };
   return { label: 'NORMAL', cls: 'tag-normal' };
+}
+
+function getModeTitle(mode: GameMode): string {
+  switch (mode) {
+    case 'arcade':
+      return 'ARCADE MODE';
+    case 'vsCpu':
+      return 'VS CPU';
+    case 'local2p':
+      return '2P LOCAL';
+    case 'training':
+      return 'TRAINING LAB';
+  }
 }
 
 export class ArcadeHud {
@@ -185,6 +278,18 @@ export class ArcadeHud {
   private trainingBarEl!: HTMLElement;
   private utilHitboxesBtn!: HTMLButtonElement;
   private utilGuardBtn!: HTMLButtonElement;
+
+  // Live preview canvas refs & splash preload DOM refs
+  private previewRefs: PreviewCanvasRefs = {
+    p1: null,
+    p2: null,
+    splashLeft: null,
+    splashRight: null,
+  };
+  private splashRootEl: HTMLElement | null = null;
+  private splashProgressFillEl: HTMLElement | null = null;
+  private splashProgressPctEl: HTMLElement | null = null;
+  private splashProgressLabelEl: HTMLElement | null = null;
 
   // Smooth red delayed-damage drain state
   private drainRatio: [number, number] = [1, 1];
@@ -240,6 +345,40 @@ export class ArcadeHud {
     this.cb = cb;
 
     this.mountFightHud();
+  }
+
+  public getPreviewCanvases(): PreviewCanvasRefs {
+    return this.previewRefs;
+  }
+
+  public updatePreloadProgress(loaded: number, total: number, ready: boolean): void {
+    const safeTotal = Math.max(1, total);
+    const pct = ready ? 100 : Math.max(0, Math.min(100, Math.round((loaded / safeTotal) * 100)));
+    if (this.splashProgressFillEl) {
+      this.splashProgressFillEl.style.width = `${pct}%`;
+    }
+    if (this.splashProgressPctEl) {
+      this.splashProgressPctEl.textContent = `${pct}%`;
+    }
+    if (this.splashProgressLabelEl) {
+      this.splashProgressLabelEl.textContent = ready
+        ? 'SYSTEM READY // INSERT COIN'
+        : `LOADING ARCADE ASSETS (${loaded}/${safeTotal})`;
+    }
+    if (this.splashRootEl) {
+      this.splashRootEl.classList.toggle('is-ready', ready);
+    }
+  }
+
+  private clearOverlayRefs(): void {
+    this.previewRefs.p1 = null;
+    this.previewRefs.p2 = null;
+    this.previewRefs.splashLeft = null;
+    this.previewRefs.splashRight = null;
+    this.splashRootEl = null;
+    this.splashProgressFillEl = null;
+    this.splashProgressPctEl = null;
+    this.splashProgressLabelEl = null;
   }
 
   private mountFightHud(): void {
@@ -414,7 +553,7 @@ export class ArcadeHud {
   }
 
   public updateFightHud(state: GameState, config: UiConfigSnapshot): void {
-    const showHud = config.screen !== 'title';
+    const showHud = config.screen === 'playing' || config.screen === 'paused';
     if (this.lastHudVisible !== showHud) {
       this.lastHudVisible = showHud;
       this.hudLayer.classList.toggle('hidden', !showHud);
@@ -609,11 +748,9 @@ export class ArcadeHud {
       const ratio = Math.max(0, Math.min(1, f.health / f.maxHealth));
 
       if (ratio > this.lastHealthRatio[i] + 0.05) {
-        // Round reset or training regen -> snap drain up smoothly
         this.drainRatio[i] = Math.max(this.drainRatio[i], ratio);
         this.drainHoldFrames[i] = 0;
       } else if (ratio < this.lastHealthRatio[i]) {
-        // Fresh damage -> hold red drain bar briefly before easing down
         this.drainHoldFrames[i] = 18;
       }
       this.lastHealthRatio[i] = ratio;
@@ -720,6 +857,9 @@ export class ArcadeHud {
       difficulty: config.difficulty,
       p1Fighter: config.p1Fighter,
       p2Fighter: config.p2Fighter,
+      activeSelectSlot: config.activeSelectSlot,
+      arcadePreviewOpponent: config.arcadePreviewOpponent,
+      arcadeLadderCount: config.arcadeLadderCount,
       stageId: config.stageId,
       isFinalBossStage: config.isFinalBossStage,
       isNextStageFinalBoss: config.isNextStageFinalBoss,
@@ -736,15 +876,24 @@ export class ArcadeHud {
       matchEndSubtitle: config.matchEndSubtitle,
     });
 
-    if (sig === this.lastOverlaySignature) return;
+    if (sig === this.lastOverlaySignature) {
+      if (config.screen === 'title' && !config.showMoveList) {
+        this.updatePreloadProgress(config.preloadLoaded, config.preloadTotal, config.preloadReady);
+      }
+      return;
+    }
     this.lastOverlaySignature = sig;
+    this.clearOverlayRefs();
 
     if (config.showMoveList) {
       this.overlayLayer.classList.add('active');
       this.renderMoveListModal(config);
     } else if (config.screen === 'title') {
       this.overlayLayer.classList.add('active');
-      this.renderTitleSelect(config);
+      this.renderTitleSplash(config);
+    } else if (config.screen === 'select') {
+      this.overlayLayer.classList.add('active');
+      this.renderCharacterSelect(config);
     } else if (config.screen === 'paused') {
       this.overlayLayer.classList.add('active');
       this.renderPauseModal(config);
@@ -757,97 +906,228 @@ export class ArcadeHud {
     }
   }
 
-  private renderTitleSelect(config: UiConfigSnapshot): void {
+  private renderTitleSplash(config: UiConfigSnapshot): void {
+    const base = import.meta.env.BASE_URL;
+    const padBadgeHtml =
+      config.gamepadConnectedCount > 0
+        ? `<span class="pad-badge" title="Bluetooth Gamepad Connected">${
+            config.gamepadConnectedCount > 1
+              ? `PAD×${config.gamepadConnectedCount}`
+              : 'PAD READY'
+          }</span>`
+        : '';
+
+    const modeButtonsHtml = SPLASH_MODES.map(
+      (m) => `
+        <button
+          type="button"
+          class="splash-mode-btn ${m.featured ? 'featured' : ''}"
+          data-splash-mode="${m.id}"
+        >
+          <span class="splash-mode-inner">
+            <span class="splash-mode-title">${m.label}</span>
+            <span class="splash-mode-sub">${m.sub}</span>
+          </span>
+        </button>
+      `,
+    ).join('');
+
+    this.overlayLayer.innerHTML = `
+      <div class="overlay-backdrop splash-backdrop">
+        <div id="splash-screen" class="splash-screen ${config.preloadReady ? 'is-ready' : ''}">
+          <img
+            class="splash-bg-img"
+            src="${base}sprites/stage_neon_rooftop.jpg"
+            alt=""
+            draggable="false"
+          />
+          <div class="splash-vignette" aria-hidden="true"></div>
+          <div class="splash-scanlines" aria-hidden="true"></div>
+
+          <div class="splash-topbar">
+            <div class="splash-version-pill">ARCADE EDITION // V3.0</div>
+            <div class="title-audio-row">
+              ${padBadgeHtml}
+              <button type="button" class="util-btn" data-splash-action="moves">MOVES</button>
+              <button type="button" class="util-btn ${config.sfxEnabled ? 'active' : 'muted'}" data-splash-action="sfx">
+                ${config.sfxEnabled ? 'SFX ON' : 'SFX OFF'}
+              </button>
+              <button type="button" class="util-btn ${config.bgmEnabled ? 'active' : 'muted'}" data-splash-action="bgm">
+                ${config.bgmEnabled ? 'BGM ON' : 'BGM OFF'}
+              </button>
+              <button type="button" class="util-btn ${config.touchUiEnabled ? 'active' : ''}" data-splash-action="touch">
+                TOUCH
+              </button>
+            </div>
+          </div>
+
+          <div class="splash-hero">
+            <div class="splash-fighter-art left" aria-hidden="true">
+              <div class="splash-fighter-glow crimson"></div>
+              <canvas id="splash-preview-left" class="splash-preview-canvas" width="220" height="220"></canvas>
+              <div class="splash-fighter-tag p1">KAEL · BLAZE FIST</div>
+            </div>
+
+            <div class="splash-brand-center">
+              <div class="splash-kicker">2D ANIME ARCADE FIGHTER</div>
+              <h1 class="splash-logo">
+                <span class="splash-logo-neon">NEON</span>
+                <span class="splash-logo-breaker">BREAKER</span>
+              </h1>
+              <div class="splash-slash-bar" aria-hidden="true"></div>
+              <div class="splash-features">
+                7 FIGHTERS · PERFECT PARRY · EX OVERDRIVE · FINAL BOSS KUROGANE
+              </div>
+            </div>
+
+            <div class="splash-fighter-art right" aria-hidden="true">
+              <div class="splash-fighter-glow cyan"></div>
+              <canvas id="splash-preview-right" class="splash-preview-canvas" width="220" height="220"></canvas>
+              <div class="splash-fighter-tag p2">YUMI · NEON EDGE</div>
+            </div>
+          </div>
+
+          <div class="splash-bottom-deck">
+            <div class="splash-loader" aria-live="polite">
+              <div class="splash-loader-head">
+                <span id="splash-progress-label" class="splash-loader-label">LOADING ARCADE ASSETS...</span>
+                <span id="splash-progress-pct" class="splash-loader-pct">0%</span>
+              </div>
+              <div class="splash-progress-track">
+                <div id="splash-progress-fill" class="splash-progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div class="splash-mode-panel">
+              <div class="splash-mode-grid">
+                ${modeButtonsHtml}
+              </div>
+              <div class="splash-press-hint">
+                CHOOSE A MODE TO ENTER CHARACTER SELECT · PRESS <strong>ENTER</strong> FOR ARCADE
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.splashRootEl = this.overlayLayer.querySelector('#splash-screen');
+    this.splashProgressFillEl = this.overlayLayer.querySelector('#splash-progress-fill');
+    this.splashProgressPctEl = this.overlayLayer.querySelector('#splash-progress-pct');
+    this.splashProgressLabelEl = this.overlayLayer.querySelector('#splash-progress-label');
+    this.previewRefs.splashLeft = this.overlayLayer.querySelector('#splash-preview-left');
+    this.previewRefs.splashRight = this.overlayLayer.querySelector('#splash-preview-right');
+
+    this.updatePreloadProgress(config.preloadLoaded, config.preloadTotal, config.preloadReady);
+
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-splash-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.splashMode as GameMode;
+        this.cb.onEnterModeSelect(mode);
+      });
+    });
+
+    this.overlayLayer
+      .querySelector('[data-splash-action="moves"]')
+      ?.addEventListener('click', () => this.cb.onOpenMoveList(0));
+    this.overlayLayer
+      .querySelector('[data-splash-action="sfx"]')
+      ?.addEventListener('click', () => this.cb.onToggleSfx());
+    this.overlayLayer
+      .querySelector('[data-splash-action="bgm"]')
+      ?.addEventListener('click', () => this.cb.onToggleBgm());
+    this.overlayLayer
+      .querySelector('[data-splash-action="touch"]')
+      ?.addEventListener('click', () => this.cb.onToggleTouchUi());
+  }
+
+  private renderFighterInfoPanel(
+    def: FighterDefinition,
+    slot: 0 | 1,
+    roleLabel: string,
+    focused: boolean,
+    arcadeNote?: string,
+  ): string {
+    const isBoss = def.id === ARCADE_FINAL_BOSS_ID;
+    const moves = getSignatureMoves(def);
+    const hpPct = (def.maxHealth / MAX_ROSTER_HP) * 100;
+
+    return `
+      <div
+        class="cs-info-panel cs-info-${slot === 0 ? 'p1' : 'p2'} ${focused ? 'is-focused' : ''} ${isBoss ? 'is-boss' : ''}"
+        style="--fighter-accent: ${def.accentColor}; --fighter-glow: ${def.accentColor}77;"
+      >
+        <div class="cs-info-top">
+          <div class="cs-info-identity">
+            <div class="cs-info-role-row">
+              <span class="cs-info-role ${slot === 0 ? 'p1' : 'p2'}">${roleLabel}</span>
+              <span class="cs-archetype-pill ${isBoss ? 'boss' : ''}">${isBoss ? '★ BOSS' : def.archetype}</span>
+            </div>
+            <div class="cs-info-name-line">
+              <span class="cs-info-name">${def.name}</span>
+              <span class="cs-info-title">${def.title}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="cs-stats-grid">
+          ${renderReadableStatBar('POWER', (def.stats.power / 5) * 100, `${def.stats.power}/5`, 'stat-pwr')}
+          ${renderReadableStatBar('SPEED', (def.stats.speed / 5) * 100, `${def.stats.speed}/5`, 'stat-spd')}
+          ${renderReadableStatBar('REACH', (def.stats.range / 5) * 100, `${def.stats.range}/5`, 'stat-rng')}
+          ${renderReadableStatBar('HP', hpPct, `${def.maxHealth}`, 'stat-hp')}
+        </div>
+
+        <div class="cs-sig-moves">
+          <div class="cs-sig-move">
+            <span class="cs-sig-tag sp">SP1</span>
+            <span class="cs-sig-name">${moves.sp1}</span>
+          </div>
+          <div class="cs-sig-move">
+            <span class="cs-sig-tag sp">SP2</span>
+            <span class="cs-sig-name">${moves.sp2}</span>
+          </div>
+          <div class="cs-sig-move super">
+            <span class="cs-sig-tag sup">SUPER</span>
+            <span class="cs-sig-name">${moves.superMove}</span>
+          </div>
+        </div>
+
+        ${arcadeNote ? `<div class="cs-arcade-note">${arcadeNote}</div>` : ''}
+      </div>
+    `;
+  }
+
+  private renderCharacterSelect(config: UiConfigSnapshot): void {
+    const base = import.meta.env.BASE_URL;
+    const isArcade = config.mode === 'arcade';
+    const displayedRivalId = isArcade ? config.arcadePreviewOpponent : config.p2Fighter;
     const p1Def = getFighterDef(config.p1Fighter);
-    const p2Def = getFighterDef(config.p2Fighter);
+    const rivalDef = getFighterDef(displayedRivalId);
+    const activeSlot: 0 | 1 = isArcade ? 0 : config.activeSelectSlot;
     const showDifficulty = config.mode === 'arcade' || config.mode === 'vsCpu';
 
-    const renderFighterCards = (player: 0 | 1, selected: FighterId) =>
-      ROSTER_ORDER.map((id) => {
-        const def = getFighterDef(id);
-        const isSel = selected === id;
-        const isBoss = id === ARCADE_FINAL_BOSS_ID;
-        return `
-          <button
-            type="button"
-            class="fighter-card ${isSel ? 'selected' : ''} ${isBoss ? 'boss-card' : ''}"
-            data-select-player="${player}"
-            data-select-fighter="${id}"
-            style="--card-accent: ${def.accentColor}; --card-glow: ${def.accentColor}77;"
-          >
-            <div class="fighter-card-top">
-              <img
-                class="fighter-card-portrait"
-                src="${import.meta.env.BASE_URL}sprites/${id}/portrait.png"
-                alt="${def.name}"
-                draggable="false"
-              />
-              <span class="fighter-archetype-badge ${isBoss ? 'boss-badge' : ''}">${isBoss ? '★ BOSS' : def.archetype}</span>
-            </div>
-            <div class="fighter-card-body">
-              <div class="fighter-card-meta">
-                <span class="fighter-card-name">${def.name}</span>
-                <span class="fighter-card-title">${isBoss ? `${def.title} · FINAL BOSS` : def.title}</span>
-              </div>
-              <div class="fighter-stats">
-                ${renderStatBar('PWR', def.stats.power)}
-                ${renderStatBar('SPD', def.stats.speed)}
-                ${renderStatBar('RNG', def.stats.range)}
-              </div>
-            </div>
-          </button>
-        `;
-      }).join('');
-
-    const rightConfigHtml = showDifficulty
-      ? `
-          <div class="config-group">
-            <span class="config-label">CPU</span>
-            ${DIFFICULTY_LABELS.map(
-              (d) => `
-                <button
-                  type="button"
-                  class="pill-btn diff ${config.difficulty === d.id ? 'active' : ''}"
-                  data-diff="${d.id}"
-                >
-                  <span>${d.label}</span>
-                </button>
-              `,
-            ).join('')}
-          </div>
-        `
-      : config.mode === 'training'
-        ? `<div class="config-group"><span class="config-badge training">∞ TIME · AUTO REFILL · HITBOXES &amp; GUARD</span></div>`
-        : `<div class="config-group"><span class="config-badge local">LOCAL VERSUS · KEYBOARD OR 2 PADS</span></div>`;
-
-    const p2SideLabel =
-      config.mode === 'local2p'
+    const p2RoleLabel = isArcade
+      ? `STAGE 1/${config.arcadeLadderCount} RIVAL`
+      : config.mode === 'local2p'
         ? 'PLAYER 2'
         : config.mode === 'training'
           ? 'TRAINING DUMMY'
           : 'CPU RIVAL';
 
-    const stagesHtml = STAGE_OPTIONS.map((stage) => {
-      const active = config.stageId === stage.id;
-      return `
-        <button
-          type="button"
-          class="stage-card ${active ? 'selected' : ''}"
-          data-stage="${stage.id}"
-        >
-          <img
-            class="stage-card-thumb"
-            src="${import.meta.env.BASE_URL}${stage.thumb}"
-            alt="${stage.name}"
-            draggable="false"
-          />
-          <div class="stage-card-info">
-            <span class="stage-card-name">${stage.name}</span>
-            <span class="stage-card-sub">${stage.sub}</span>
-          </div>
-        </button>
-      `;
-    }).join('');
+    const p2TabLabel =
+      config.mode === 'local2p'
+        ? 'PICKING P2'
+        : config.mode === 'training'
+          ? 'PICKING DUMMY'
+          : 'PICKING RIVAL';
+
+    const p2TileTag = isArcade
+      ? 'STG 1'
+      : config.mode === 'local2p'
+        ? 'P2'
+        : config.mode === 'training'
+          ? 'DMY'
+          : 'CPU';
 
     const padBadgeHtml =
       config.gamepadConnectedCount > 0
@@ -858,6 +1138,124 @@ export class ArcadeHud {
           }</span>`
         : '';
 
+    const rosterTilesHtml = ROSTER_ORDER.map((id) => {
+      const def = getFighterDef(id);
+      const isP1 = config.p1Fighter === id;
+      const isP2 = displayedRivalId === id;
+      const isBoss = id === ARCADE_FINAL_BOSS_ID;
+      const isCurrentTarget = (activeSlot === 0 && isP1) || (activeSlot === 1 && isP2);
+
+      const classes = [
+        'cs-roster-tile',
+        isP1 ? 'picked-p1' : '',
+        isP2 ? 'picked-p2' : '',
+        isP1 && isP2 ? 'picked-both' : '',
+        isCurrentTarget ? 'focused-pick' : '',
+        isBoss ? 'boss-tile' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      return `
+        <button
+          type="button"
+          class="${classes}"
+          data-cs-fighter="${id}"
+          style="--card-accent: ${def.accentColor}; --card-glow: ${def.accentColor}80;"
+        >
+          <div class="cs-tile-badges">
+            ${isP1 ? '<span class="cs-tile-badge p1">P1</span>' : ''}
+            ${isP2 ? `<span class="cs-tile-badge p2">${p2TileTag}</span>` : ''}
+          </div>
+          ${isBoss ? '<span class="cs-tile-boss-crown">★ BOSS</span>' : ''}
+          <div class="cs-tile-portrait-wrap">
+            <img
+              class="cs-tile-portrait"
+              src="${base}sprites/${id}/portrait.png"
+              alt="${def.name}"
+              draggable="false"
+            />
+          </div>
+          <div class="cs-tile-name">${def.name}</div>
+        </button>
+      `;
+    }).join('');
+
+    const stagePillsHtml = STAGE_OPTIONS.map((stage) => {
+      const active = config.stageId === stage.id;
+      return `
+        <button
+          type="button"
+          class="cs-stage-pill ${active ? 'active' : ''}"
+          data-stage="${stage.id}"
+          title="${stage.name}"
+        >
+          <img
+            class="cs-stage-thumb"
+            src="${base}${stage.thumb}"
+            alt=""
+            draggable="false"
+          />
+          <span class="cs-stage-pill-name">${stage.shortName}</span>
+        </button>
+      `;
+    }).join('');
+
+    const diffPillsHtml = showDifficulty
+      ? `
+          <div class="cs-bottom-group cs-diff-group">
+            <span class="cs-mini-label">CPU</span>
+            <div class="cs-pill-strip">
+              ${DIFFICULTY_LABELS.map(
+                (d) => `
+                  <button
+                    type="button"
+                    class="pill-btn diff cs-compact-pill ${config.difficulty === d.id ? 'active' : ''}"
+                    data-diff="${d.id}"
+                  >
+                    <span>${d.label}</span>
+                  </button>
+                `,
+              ).join('')}
+            </div>
+          </div>
+        `
+      : `
+          <div class="cs-bottom-group cs-mode-note-group">
+            <span class="config-badge ${config.mode === 'training' ? 'training' : 'local'}">
+              ${
+                config.mode === 'training'
+                  ? '∞ TIME · AUTO REFILL · HITBOXES'
+                  : '2P VERSUS · KEYBOARD / 2 PADS'
+              }
+            </span>
+          </div>
+        `;
+
+    const slotControlsHtml = isArcade
+      ? `
+          <div class="cs-slot-tabs">
+            <button type="button" class="cs-slot-tab p1 active" data-cs-slot="0">
+              <span>PICKING P1</span>
+            </button>
+            <div class="cs-arcade-ladder-tag">
+              <span class="cs-ladder-stage">STG 1: ${rivalDef.name}</span>
+              <span class="cs-ladder-arrow">→</span>
+              <span class="cs-ladder-boss">★ BOSS KUROGANE</span>
+            </div>
+          </div>
+        `
+      : `
+          <div class="cs-slot-tabs">
+            <button type="button" class="cs-slot-tab p1 ${activeSlot === 0 ? 'active' : ''}" data-cs-slot="0">
+              <span>PICKING P1</span>
+            </button>
+            <button type="button" class="cs-slot-tab p2 ${activeSlot === 1 ? 'active' : ''}" data-cs-slot="1">
+              <span>${p2TabLabel}</span>
+            </button>
+          </div>
+        `;
+
     const ctaText =
       config.mode === 'training'
         ? 'TRAIN!'
@@ -865,109 +1263,148 @@ export class ArcadeHud {
           ? 'START ARCADE'
           : 'FIGHT!';
 
+    const arcadeNote = isArcade
+      ? `ARCADE LADDER (${config.arcadeLadderCount} STAGES) · ENDS WITH ★ BOSS KUROGANE`
+      : undefined;
+
     this.overlayLayer.innerHTML = `
-      <div class="overlay-backdrop select-backdrop">
-        <div class="select-panel">
-          <div class="title-header">
-            <div class="title-brand">
-              <h1 class="game-logo">NEON BREAKER</h1>
-              <div class="game-subtitle">2D ANIME ARCADE FIGHTER // V2</div>
+      <div class="overlay-backdrop cs-backdrop">
+        <div class="cs-shell">
+          <!-- Top Bar -->
+          <header class="cs-header">
+            <div class="cs-header-left">
+              <button type="button" class="cs-back-btn" data-cs-action="back">
+                <span>← BACK</span>
+              </button>
+              <span class="cs-mode-chip ${config.mode}">${getModeTitle(config.mode)}</span>
             </div>
+
+            <div class="cs-header-title">CHARACTER SELECT</div>
+
             <div class="title-audio-row">
               ${padBadgeHtml}
-              <button type="button" class="util-btn" data-title-action="moves">MOVES</button>
-              <button type="button" class="util-btn ${config.sfxEnabled ? 'active' : 'muted'}" data-title-action="sfx">
-                ${config.sfxEnabled ? 'SFX ON' : 'SFX OFF'}
+              <button type="button" class="util-btn" data-cs-action="moves">MOVES</button>
+              <button type="button" class="util-btn ${config.sfxEnabled ? 'active' : 'muted'}" data-cs-action="sfx">
+                ${config.sfxEnabled ? 'SFX' : 'SFX OFF'}
               </button>
-              <button type="button" class="util-btn ${config.bgmEnabled ? 'active' : 'muted'}" data-title-action="bgm">
-                ${config.bgmEnabled ? 'BGM ON' : 'BGM OFF'}
+              <button type="button" class="util-btn ${config.bgmEnabled ? 'active' : 'muted'}" data-cs-action="bgm">
+                ${config.bgmEnabled ? 'BGM' : 'BGM OFF'}
               </button>
-              <button type="button" class="util-btn ${config.touchUiEnabled ? 'active' : ''}" data-title-action="touch">
-                TOUCH UI
+              <button type="button" class="util-btn ${config.touchUiEnabled ? 'active' : ''}" data-cs-action="touch">
+                TOUCH
               </button>
             </div>
-          </div>
+          </header>
 
-          <div class="config-row">
-            <div class="config-group">
-              <span class="config-label">MODE</span>
-              ${MODE_OPTIONS.map(
-                (m) => `
-                  <button type="button" class="pill-btn ${config.mode === m.id ? 'active' : ''}" data-mode="${m.id}">
-                    <span>${m.label}</span>
-                  </button>
-                `,
-              ).join('')}
-            </div>
-            ${rightConfigHtml}
-          </div>
+          <!-- Upper Half: Live Animated Fighter Showcase + Big Readable Fighter Info -->
+          <section class="cs-upper">
+            ${this.renderFighterInfoPanel(p1Def, 0, 'PLAYER 1', activeSlot === 0)}
 
-          <div class="select-scroll-body">
-            <div class="roster-grid">
-              <div class="side-selector p1">
-                <div class="side-header">
-                  <span class="side-tag">PLAYER 1</span>
-                  <span class="side-picked-name">${p1Def.name} · <small>${p1Def.archetype}</small></span>
+            <div class="cs-stage-showcase">
+              <div
+                class="cs-fighter-stage p1 ${activeSlot === 0 ? 'active-slot' : ''}"
+                data-cs-slot="0"
+                style="--fighter-accent: ${p1Def.accentColor}; --fighter-glow: ${p1Def.accentColor}77;"
+              >
+                <div class="cs-stage-slot-badge p1">P1 · ${p1Def.name}</div>
+                <div class="cs-canvas-wrap">
+                  <div class="cs-pedestal-glow"></div>
+                  <canvas id="cs-preview-p1" class="cs-preview-canvas" width="240" height="240"></canvas>
                 </div>
-                <div class="fighter-cards">
-                  ${renderFighterCards(0, config.p1Fighter)}
-                </div>
+                <div class="cs-stage-sub">${p1Def.title}</div>
               </div>
 
-              <div class="vs-emblem">VS</div>
+              <div class="cs-vs-divider" aria-hidden="true">
+                <div class="cs-vs-slash"></div>
+                <div class="cs-vs-text">VS</div>
+              </div>
 
-              <div class="side-selector p2">
-                <div class="side-header">
-                  <span class="side-tag">${p2SideLabel}</span>
-                  <span class="side-picked-name">${p2Def.name} · <small>${p2Def.archetype}</small></span>
+              <div
+                class="cs-fighter-stage p2 ${activeSlot === 1 && !isArcade ? 'active-slot' : ''} ${isArcade ? 'arcade-rival' : ''}"
+                data-cs-slot="1"
+                style="--fighter-accent: ${rivalDef.accentColor}; --fighter-glow: ${rivalDef.accentColor}77;"
+              >
+                <div class="cs-stage-slot-badge p2">${p2TileTag} · ${rivalDef.name}</div>
+                <div class="cs-canvas-wrap">
+                  <div class="cs-pedestal-glow"></div>
+                  <canvas id="cs-preview-p2" class="cs-preview-canvas" width="240" height="240"></canvas>
                 </div>
-                <div class="fighter-cards">
-                  ${renderFighterCards(1, config.p2Fighter)}
+                <div class="cs-stage-sub">
+                  ${isArcade ? `STG 1 → ★ KUROGANE` : rivalDef.title}
                 </div>
               </div>
             </div>
 
-            <div class="stage-select-row">
-              <span class="stage-row-label">STAGE</span>
-              <div class="stage-cards">${stagesHtml}</div>
-            </div>
-          </div>
+            ${this.renderFighterInfoPanel(rivalDef, 1, p2RoleLabel, activeSlot === 1, arcadeNote)}
+          </section>
 
-          <div class="select-footer">
-            <div class="select-tips">
-              <strong>SYSTEM:</strong> Tap <strong>→</strong> to <strong>PARRY</strong> · <strong>2×→/←</strong> to <strong>DASH</strong> · <strong>L+K</strong> to <strong>THROW</strong> · <strong>EX+SP</strong> at 50% Meter!
+          <!-- Lower Half: Slot Toggle + Single Shared 7-Fighter Roster Strip + Stage/Diff/FIGHT -->
+          <section class="cs-lower">
+            <div class="cs-slot-bar">
+              ${slotControlsHtml}
+              <button type="button" class="cs-random-btn" data-cs-action="random" title="Random Fighter">
+                <span>⚡ RANDOM</span>
+              </button>
             </div>
-            <button type="button" id="btn-start-fight" class="fight-cta">
-              <span>${ctaText}</span>
-            </button>
-          </div>
+
+            <div class="cs-roster-strip" role="listbox" aria-label="Fighter Roster">
+              ${rosterTilesHtml}
+            </div>
+
+            <footer class="cs-bottom-bar">
+              <div class="cs-bottom-options">
+                <div class="cs-bottom-group cs-stage-group">
+                  <span class="cs-mini-label">STAGE</span>
+                  <div class="cs-stage-pills">${stagePillsHtml}</div>
+                </div>
+                ${diffPillsHtml}
+              </div>
+
+              <button type="button" id="btn-start-fight" class="fight-cta cs-fight-cta">
+                <span>${ctaText}</span>
+              </button>
+            </footer>
+          </section>
         </div>
       </div>
     `;
 
-    this.overlayLayer.querySelectorAll<HTMLElement>('[data-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const m = btn.dataset.mode as GameMode;
-        this.cb.onSelectMode(m);
-      });
-    });
-
-    this.overlayLayer.querySelectorAll<HTMLElement>('[data-diff]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const d = btn.dataset.diff as AiDifficulty;
-        this.cb.onSelectDifficulty(d);
-      });
-    });
+    this.previewRefs.p1 = this.overlayLayer.querySelector('#cs-preview-p1');
+    this.previewRefs.p2 = this.overlayLayer.querySelector('#cs-preview-p2');
 
     this.overlayLayer
-      .querySelectorAll<HTMLElement>('[data-select-fighter]')
-      .forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const player = Number(btn.dataset.selectPlayer) as 0 | 1;
-          const fighter = btn.dataset.selectFighter as FighterId;
-          this.cb.onSelectFighter(player, fighter);
-        });
+      .querySelector('[data-cs-action="back"]')
+      ?.addEventListener('click', () => this.cb.onBackToTitle());
+    this.overlayLayer
+      .querySelector('[data-cs-action="moves"]')
+      ?.addEventListener('click', () => this.cb.onOpenMoveList(activeSlot));
+    this.overlayLayer
+      .querySelector('[data-cs-action="sfx"]')
+      ?.addEventListener('click', () => this.cb.onToggleSfx());
+    this.overlayLayer
+      .querySelector('[data-cs-action="bgm"]')
+      ?.addEventListener('click', () => this.cb.onToggleBgm());
+    this.overlayLayer
+      .querySelector('[data-cs-action="touch"]')
+      ?.addEventListener('click', () => this.cb.onToggleTouchUi());
+    this.overlayLayer
+      .querySelector('[data-cs-action="random"]')
+      ?.addEventListener('click', () => this.cb.onRandomFighter());
+
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-cs-slot]').forEach((el) => {
+      el.addEventListener('click', () => {
+        if (isArcade) return;
+        const slot = Number(el.dataset.csSlot) as 0 | 1;
+        this.cb.onSelectSlot(slot);
       });
+    });
+
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-cs-fighter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const fighter = btn.dataset.csFighter as FighterId;
+        this.cb.onSelectFighter(activeSlot, fighter);
+      });
+    });
 
     this.overlayLayer.querySelectorAll<HTMLElement>('[data-stage]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -976,18 +1413,12 @@ export class ArcadeHud {
       });
     });
 
-    this.overlayLayer
-      .querySelector('[data-title-action="moves"]')
-      ?.addEventListener('click', () => this.cb.onOpenMoveList(0));
-    this.overlayLayer
-      .querySelector('[data-title-action="sfx"]')
-      ?.addEventListener('click', () => this.cb.onToggleSfx());
-    this.overlayLayer
-      .querySelector('[data-title-action="bgm"]')
-      ?.addEventListener('click', () => this.cb.onToggleBgm());
-    this.overlayLayer
-      .querySelector('[data-title-action="touch"]')
-      ?.addEventListener('click', () => this.cb.onToggleTouchUi());
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-diff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const diff = btn.dataset.diff as AiDifficulty;
+        this.cb.onSelectDifficulty(diff);
+      });
+    });
 
     this.overlayLayer
       .querySelector('#btn-start-fight')
@@ -1027,8 +1458,13 @@ export class ArcadeHud {
 
   private renderMoveListModal(config: UiConfigSnapshot): void {
     const p1Def = getFighterDef(config.p1Fighter);
-    const p2Def = getFighterDef(config.p2Fighter);
-    const activeFighterId = config.moveListFighter ?? (config.moveListTab === 0 ? config.p1Fighter : config.p2Fighter);
+    const displayedP2Id =
+      config.screen === 'select' && config.mode === 'arcade'
+        ? config.arcadePreviewOpponent
+        : config.p2Fighter;
+    const p2Def = getFighterDef(displayedP2Id);
+    const activeFighterId =
+      config.moveListFighter ?? (config.moveListTab === 0 ? config.p1Fighter : displayedP2Id);
     const activeDef = getFighterDef(activeFighterId);
     const isBoss = activeDef.id === ARCADE_FINAL_BOSS_ID;
     const p2Prefix =
@@ -1097,7 +1533,7 @@ export class ArcadeHud {
               <button type="button" class="pill-btn ${activeDef.id === config.p1Fighter && config.moveListTab === 0 ? 'active' : ''}" data-ml-tab="0">
                 <span>P1 · ${p1Def.name}</span>
               </button>
-              <button type="button" class="pill-btn diff ${activeDef.id === config.p2Fighter && config.moveListTab === 1 ? 'active' : ''}" data-ml-tab="1">
+              <button type="button" class="pill-btn diff ${activeDef.id === displayedP2Id && config.moveListTab === 1 ? 'active' : ''}" data-ml-tab="1">
                 <span>${p2Prefix} · ${p2Def.name}</span>
               </button>
             </div>
