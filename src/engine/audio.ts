@@ -1,4 +1,11 @@
-import { FighterActionState, GameState, MoveId, MoveStrength } from './types';
+import {
+  FighterActionState,
+  FighterId,
+  GameState,
+  MoveId,
+  MoveStrength,
+  ProjectileVisualType,
+} from './types';
 
 const BGM_BASE_BPM = 132;
 const BGM_CLUTCH_BPM = 148;
@@ -100,6 +107,107 @@ const KICK_PATTERN: readonly number[] = [1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 
 const SNARE_PATTERN: readonly number[] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1];
 const HAT_PATTERN: readonly number[] = [1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1];
 
+export type SfxClipKey =
+  | 'hit_light'
+  | 'hit_medium'
+  | 'hit_heavy'
+  | 'hit_counter'
+  | 'block_guard'
+  | 'parry_clang'
+  | 'whiff_light'
+  | 'whiff_heavy'
+  | 'slash_blade'
+  | 'energy_cast'
+  | 'energy_hit'
+  | 'dash_whoosh'
+  | 'jump_launch'
+  | 'land_thud'
+  | 'throw_slam'
+  | 'ex_flash'
+  | 'super_flash'
+  | 'ko_impact';
+
+export const SFX_CLIP_KEYS: readonly SfxClipKey[] = [
+  'hit_light',
+  'hit_medium',
+  'hit_heavy',
+  'hit_counter',
+  'block_guard',
+  'parry_clang',
+  'whiff_light',
+  'whiff_heavy',
+  'slash_blade',
+  'energy_cast',
+  'energy_hit',
+  'dash_whoosh',
+  'jump_launch',
+  'land_thud',
+  'throw_slam',
+  'ex_flash',
+  'super_flash',
+  'ko_impact',
+];
+
+const SFX_ASSET_VERSION = '20261218-sfx';
+
+// Per-clip trim so frequent sounds sit under the big moments, all above the music bed.
+const SFX_CLIP_GAIN: Record<SfxClipKey, number> = {
+  hit_light: 0.8,
+  hit_medium: 0.9,
+  hit_heavy: 1.0,
+  hit_counter: 1.0,
+  block_guard: 0.8,
+  parry_clang: 0.9,
+  whiff_light: 0.55,
+  whiff_heavy: 0.65,
+  slash_blade: 0.8,
+  energy_cast: 0.8,
+  energy_hit: 0.95,
+  dash_whoosh: 0.7,
+  jump_launch: 0.6,
+  land_thud: 0.55,
+  throw_slam: 1.0,
+  ex_flash: 0.85,
+  super_flash: 1.0,
+  ko_impact: 1.05,
+};
+
+// Repeatable combat sounds get a tiny random pitch shift so combos sound organic.
+const SFX_PITCH_VARIED: ReadonlySet<SfxClipKey> = new Set<SfxClipKey>([
+  'hit_light',
+  'hit_medium',
+  'hit_heavy',
+  'whiff_light',
+  'whiff_heavy',
+  'block_guard',
+  'slash_blade',
+  'dash_whoosh',
+  'land_thud',
+]);
+
+const BLADE_FIGHTERS: ReadonlySet<FighterId> = new Set<FighterId>(['yumi', 'kage', 'kurogane']);
+
+const BLADE_PROJECTILES: ReadonlySet<ProjectileVisualType> = new Set<ProjectileVisualType>([
+  'phaseSlash',
+  'exPhaseSlash',
+  'crimsonCrescent',
+  'exCrimsonHorizon',
+]);
+
+const HEAVY_WHIFF_MOVES: ReadonlySet<MoveId> = new Set<MoveId>([
+  'heavy',
+  'kick',
+  'kick2',
+  'kickFinisher',
+  'crouchHeavy',
+  'sweep',
+  'forwardHeavy',
+  'forwardKick',
+  'airHeavy',
+  'jumpAttack',
+  'specialFwd',
+]);
+
 export interface AudioFrameSnapshot {
   phase: GameState['phase'];
   banner: GameState['banner'];
@@ -115,6 +223,8 @@ export interface AudioFrameSnapshot {
   projectileCount: number;
   superFlashFrames: number;
   lastCalloutId: number;
+  grounded: [boolean, boolean];
+  projectiles: { id: number; visualType: ProjectileVisualType }[];
 }
 
 export class ArcadeAudio {
@@ -152,6 +262,49 @@ export class ArcadeAudio {
   private musicScene: MusicTrackId = 'menu';
   private ducked = false;
   private suspendedByLifecycle = false;
+
+  private sfxBuffers = new Map<SfxClipKey, AudioBuffer>();
+  private sfxLoading = false;
+  private sfxLastPlayed = new Map<SfxClipKey, number>();
+
+  private async preloadSfxClips(): Promise<void> {
+    if (this.sfxLoading) return;
+    this.sfxLoading = true;
+    await Promise.all(
+      SFX_CLIP_KEYS.map(async (key) => {
+        const buf = await this.decodeUrl(assetUrl(`audio/sfx/${key}.mp3?v=${SFX_ASSET_VERSION}`));
+        if (buf) this.sfxBuffers.set(key, buf);
+      }),
+    );
+  }
+
+  /** Plays a recorded fighting clip. Returns false if it is not decoded yet so the synth can play. */
+  private playSfxClip(
+    key: SfxClipKey,
+    opts: { gain?: number; rate?: number; delay?: number } = {},
+  ): boolean {
+    const buf = this.sfxBuffers.get(key);
+    if (!buf || !this.ctx || !this.sfxGain) return false;
+    if (!this.readyForSfx()) return true;
+    const now = this.ctx.currentTime;
+    // Collapse duplicate triggers of the same clip within one frame (both fighters, layered events).
+    const last = this.sfxLastPlayed.get(key);
+    if (last !== undefined && now - last < 0.012 && !opts.delay) return true;
+    this.sfxLastPlayed.set(key, now);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    let rate = opts.rate ?? 1;
+    if (SFX_PITCH_VARIED.has(key)) rate *= 0.94 + Math.random() * 0.12;
+    src.playbackRate.value = rate;
+
+    const gain = this.ctx.createGain();
+    gain.gain.value = SFX_CLIP_GAIN[key] * (opts.gain ?? 1);
+    src.connect(gain);
+    gain.connect(this.sfxGain);
+    src.start(now + (opts.delay ?? 0));
+    return true;
+  }
 
   public isSfxEnabled(): boolean {
     return this.sfxEnabled;
@@ -194,6 +347,7 @@ export class ArcadeAudio {
 
       this.bindLifecycleHandlers();
       void this.preloadAnnouncer();
+      void this.preloadSfxClips();
     }
 
     // iOS Safari: playing a tiny silent buffer inside the gesture fully unlocks Web Audio.
@@ -525,6 +679,89 @@ export class ArcadeAudio {
   }
 
   // =========================================================================
+  // RECORDED FIGHTING SOUND EFFECTS (synth fallback while a clip is unavailable)
+  // =========================================================================
+
+  public playLightHit(): void {
+    if (!this.playSfxClip('hit_light')) this.playLightHitSynth();
+  }
+
+  /** Heavy normal: solid body impact. Specials and supers: full power impact. */
+  public playHeavyHit(isSuper = false, strength: MoveStrength = isSuper ? 'super' : 'heavy'): void {
+    if (strength === 'heavy') {
+      if (!this.playSfxClip('hit_medium')) this.playHeavyHitSynth(false);
+      return;
+    }
+    if (!this.playSfxClip('hit_heavy', { gain: isSuper ? 1.1 : 1 })) this.playHeavyHitSynth(isSuper);
+  }
+
+  public playCounterHit(): void {
+    if (!this.playSfxClip('hit_counter')) this.playCounterHitSynth();
+  }
+
+  public playParry(): void {
+    if (!this.playSfxClip('parry_clang')) this.playParrySynth();
+  }
+
+  public playDash(isBackdash = false): void {
+    if (!this.playSfxClip('dash_whoosh', { gain: isBackdash ? 0.8 : 0.9, rate: isBackdash ? 0.92 : 1 })) {
+      this.playDashSynth(isBackdash);
+    }
+  }
+
+  public playExBurst(): void {
+    if (!this.playSfxClip('ex_flash')) this.playExBurstSynth();
+  }
+
+  public playKickWhoosh(heavy = false): void {
+    if (!this.playSfxClip(heavy ? 'whiff_heavy' : 'whiff_light')) this.playKickWhooshSynth();
+  }
+
+  public playBlockClink(): void {
+    if (!this.playSfxClip('block_guard')) this.playBlockClinkSynth();
+  }
+
+  public playFireballLaunch(bladeWave = false): void {
+    if (bladeWave && this.playSfxClip('slash_blade', { gain: 0.95 })) return;
+    if (!this.playSfxClip('energy_cast')) this.playFireballLaunchSynth();
+  }
+
+  public playRisingUppercut(blade = false): void {
+    if (blade && this.playSfxClip('slash_blade')) return;
+    if (!this.playSfxClip('whiff_heavy', { gain: 1.0, rate: 0.9 })) this.playRisingUppercutSynth();
+  }
+
+  public playSuperFlash(): void {
+    if (!this.playSfxClip('super_flash')) this.playSuperFlashSynth();
+  }
+
+  public playKoBoom(): void {
+    if (!this.playSfxClip('ko_impact')) this.playKoBoomSynth();
+  }
+
+  public playBladeSlash(isSuper = false): void {
+    if (!this.playSfxClip('slash_blade', { gain: isSuper ? 1.1 : 1, rate: isSuper ? 0.92 : 1 })) {
+      this.playBladeSlashSynth(isSuper);
+    }
+  }
+
+  public playJumpLaunch(): void {
+    if (!this.playSfxClip('jump_launch', { gain: 0.7 })) this.playKickWhooshSynth();
+  }
+
+  public playLandThud(): void {
+    this.playSfxClip('land_thud', { gain: 0.6 });
+  }
+
+  public playThrowSlam(): void {
+    if (!this.playSfxClip('throw_slam')) this.playHeavyHitSynth(false);
+  }
+
+  public playEnergyHit(): void {
+    if (!this.playSfxClip('energy_hit')) this.playHeavyHitSynth(false);
+  }
+
+  // =========================================================================
   // ARCADE SFX SYNTHESIZERS (ZERO SIRENS OR WAILING TONES)
   // =========================================================================
 
@@ -536,7 +773,7 @@ export class ArcadeAudio {
     return this.ctx.state === 'running';
   }
 
-  public playLightHit(): void {
+  private playLightHitSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -570,7 +807,7 @@ export class ArcadeAudio {
     osc.stop(now + 0.075);
   }
 
-  public playHeavyHit(isSuper = false): void {
+  private playHeavyHitSynth(isSuper = false): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     const scale = isSuper ? 1.25 : 1.0;
@@ -611,7 +848,7 @@ export class ArcadeAudio {
   }
 
   /** Counter Hit: deep punchy sub-bass impact boom + crisp crack. */
-  public playCounterHit(): void {
+  private playCounterHitSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -659,7 +896,7 @@ export class ArcadeAudio {
   }
 
   /** Parry: bright metallic chime / bell ring (3rd Strike style). */
-  public playParry(): void {
+  private playParrySynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -740,7 +977,7 @@ export class ArcadeAudio {
   }
 
   /** Dash / Backdash: crisp short air whoosh. */
-  public playDash(isBackdash = false): void {
+  private playDashSynth(isBackdash = false): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -765,7 +1002,7 @@ export class ArcadeAudio {
   }
 
   /** EX Special: bright golden power-up burst chime. */
-  public playExBurst(): void {
+  private playExBurstSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
 
@@ -855,7 +1092,7 @@ export class ArcadeAudio {
     }
   }
 
-  public playKickWhoosh(): void {
+  private playKickWhooshSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     const noise = this.ctx.createBufferSource();
@@ -876,7 +1113,7 @@ export class ArcadeAudio {
     noise.stop(now + 0.13);
   }
 
-  public playBlockClink(): void {
+  private playBlockClinkSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const freqs = [920, 1480];
@@ -895,7 +1132,7 @@ export class ArcadeAudio {
     }
   }
 
-  public playFireballLaunch(): void {
+  private playFireballLaunchSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -935,7 +1172,7 @@ export class ArcadeAudio {
     noise.stop(now + 0.2);
   }
 
-  public playRisingUppercut(): void {
+  private playRisingUppercutSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -974,7 +1211,7 @@ export class ArcadeAudio {
   }
 
   /** Super Activation: dramatic bass drop + anime flash whoosh + sparkling chime. */
-  public playSuperFlash(): void {
+  private playSuperFlashSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
 
@@ -1029,7 +1266,7 @@ export class ArcadeAudio {
     });
   }
 
-  public playKoBoom(): void {
+  private playKoBoomSynth(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
@@ -1286,7 +1523,7 @@ export class ArcadeAudio {
   }
 
   /** KUROGANE Odachi Dimension Slash: razor metallic unsheathe cleave + sub resonance. */
-  public playBladeSlash(isSuper = false): void {
+  private playBladeSlashSynth(isSuper = false): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     const scale = isSuper ? 1.2 : 1.0;
@@ -1394,6 +1631,8 @@ export class ArcadeAudio {
       roundTimerFrames: state.roundTimerFrames,
       matchWinner: state.matchWinner,
       mode: state.mode,
+      grounded: [state.fighters[0].grounded, state.fighters[1].grounded],
+      projectiles: state.projectiles.map((p) => ({ id: p.id, visualType: p.visualType })),
     };
   }
 
@@ -1458,6 +1697,24 @@ export class ArcadeAudio {
         this.playDash(f.state === 'dashBackward');
       }
 
+      // Jump takeoff and landing
+      if (f.state === 'jump' && prev.fighterStates[i] !== 'jump' && !f.grounded) {
+        this.playJumpLaunch();
+      }
+      if (
+        f.grounded &&
+        !prev.grounded[i] &&
+        f.state !== 'thrown' &&
+        prev.fighterStates[i] !== 'thrown'
+      ) {
+        this.playLandThud();
+      }
+
+      // Throw slam lands when the held victim leaves the thrown state into knockdown.
+      if (prev.fighterStates[i] === 'thrown' && f.state === 'knockdown') {
+        this.playThrowSlam();
+      }
+
       const startedNewMove =
         f.currentMove !== null &&
         (f.currentMove !== prev.moves[i] || f.moveFrame < prev.moveFrames[i]);
@@ -1477,24 +1734,32 @@ export class ArcadeAudio {
           if (f.fighterId === 'kurogane') {
             this.playBladeSlash(false);
           } else {
-            this.playRisingUppercut();
+            this.playRisingUppercut(BLADE_FIGHTERS.has(f.fighterId));
           }
+        } else if (BLADE_FIGHTERS.has(f.fighterId) && f.currentMove !== 'super') {
+          // Blade fighters swing steel: katana / twin-blade slash instead of a bare whoosh.
+          this.playBladeSlash(false);
         } else if (
           f.currentMove === 'specialFwd' ||
           f.currentMove === 'airSpecial1' ||
           (f.currentMove === 'special1' && f.fighterId === 'raja')
         ) {
-          this.playKickWhoosh();
+          this.playKickWhoosh(true);
         } else if (f.currentMove !== 'super' && f.currentMove !== 'special1') {
-          this.playKickWhoosh();
+          this.playKickWhoosh(HEAVY_WHIFF_MOVES.has(f.currentMove));
         }
       }
     }
 
     // Projectile spawn launch
-    if (state.projectiles.length > prev.projectileCount) {
-      this.playFireballLaunch();
+    const prevProjectileIds = new Set(prev.projectiles.map((p) => p.id));
+    const spawned = state.projectiles.filter((p) => !prevProjectileIds.has(p.id));
+    if (spawned.length > 0 || state.projectiles.length > prev.projectileCount) {
+      const bladeWave = spawned.length > 0 && spawned.every((p) => BLADE_PROJECTILES.has(p.visualType));
+      this.playFireballLaunch(bladeWave);
     }
+    const currentProjectileIds = new Set(state.projectiles.map((p) => p.id));
+    const consumedProjectiles = prev.projectiles.filter((p) => !currentProjectileIds.has(p.id));
 
     // Detect fresh COUNTER! callouts emitted on this tick
     let playedCounter = false;
@@ -1603,10 +1868,19 @@ export class ArcadeAudio {
       this.playCounterHit();
       this.playAnnouncerVoice('counter', null);
     } else if (playedHit) {
-      if (playedHit === 'light') {
+      const projectileHit = consumedProjectiles.length > 0 && !playedSuper;
+      if (projectileHit) {
+        const bladeWave = consumedProjectiles.every((p) => BLADE_PROJECTILES.has(p.visualType));
+        if (bladeWave) {
+          this.playSfxClip('slash_blade', { gain: 0.8 }) || this.playBladeSlashSynth(false);
+        } else {
+          this.playEnergyHit();
+        }
+        if (playedHit !== 'light') this.playSfxClip('hit_medium', { gain: 0.55 });
+      } else if (playedHit === 'light') {
         this.playLightHit();
       } else {
-        this.playHeavyHit(playedHit === 'super');
+        this.playHeavyHit(playedHit === 'super', playedHit);
       }
     }
     if (playedBlock) {
