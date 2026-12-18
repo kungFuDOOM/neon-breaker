@@ -8,6 +8,8 @@ export const FPS = 60;
 export const MAX_HEALTH = 1000;
 export const MAX_SUPER_METER = 100;
 export const EX_METER_COST = 50;
+export const EX_FOLLOWUP_METER_COST = 25;
+export const BURST_DASH_METER_COST = 25;
 export const ROUND_TIME_SECONDS = 99;
 export const ROUNDS_TO_WIN = 2;
 
@@ -42,16 +44,32 @@ export type Facing = 1 | -1;
 
 export type MoveId =
   | 'light'
+  | 'light2'
+  | 'light3'
   | 'heavy'
   | 'kick'
+  | 'kick2'
+  | 'kickFinisher'
+  | 'crouchLight'
   | 'crouchHeavy'
   | 'sweep'
+  | 'forwardLight'
+  | 'forwardKick'
+  | 'forwardHeavy'
   | 'jumpAttack'
+  | 'airLight'
+  | 'airKick'
+  | 'airHeavy'
   | 'throw'
   | 'special1'
   | 'special2'
+  | 'specialFwd'
+  | 'specialDown'
+  | 'airSpecial1'
+  | 'airSpecial2'
   | 'exSpecial1'
   | 'exSpecial2'
+  | 'exFollowup'
   | 'super';
 
 export type MoveCategory = 'normal' | 'throw' | 'special' | 'super';
@@ -128,7 +146,8 @@ export type CombatCalloutText =
   | 'REVERSAL!'
   | 'PUNISH!'
   | 'EX!'
-  | 'WALL BOUNCE!';
+  | 'WALL BOUNCE!'
+  | 'BURST DASH!';
 
 export interface CombatCallout {
   id: number;
@@ -338,6 +357,7 @@ export interface MoveDefinition {
   knockdown: boolean;
   wallBounce?: boolean;
   launcher?: boolean;
+  jumpCancelable?: boolean;
   microStepVx?: number;
   isEx?: boolean;
   isThrow?: boolean;
@@ -471,6 +491,8 @@ export interface FighterState {
   wallBounceFrames: number;
   /** Prevents multiple wall bounces within a single combo. */
   wallBounceUsed: boolean;
+  /** Set when hit by a wall-bounce smash away from the corner; triggers bounce on wall impact. */
+  pendingWallBounce: boolean;
   /** Remaining hits that current super-armor move can absorb. */
   armorHitsRemaining: number;
   /** Grace window right after recovering from knockdown/hitstun/blockstun for REVERSAL! callout. */
@@ -480,8 +502,20 @@ export interface FighterState {
   lastTapFrame: number;
   /** 8-frame input buffer for attacks, specials, throws, EX, and supers. */
   inputBuffer: BufferedMoveEntry[];
-  /** Tracks rapid L -> L chain hits (capped at 2). */
+  /** Tracks rapid X -> X -> X light string stage (1..3). */
   lightChainCount: number;
+  /** Tracks crouching Down+X -> Down+X chain hits (capped at 2). */
+  crouchLightChainCount: number;
+  /** Tracks special-to-special cancels used in the current combo chain (prevents infinites). */
+  specialCancelsUsed: number;
+  /** Tracks which special MoveIds have already been chained in the current special sequence. */
+  usedSpecialChainMoves: MoveId[];
+  /** Buffered jump-cancel frames after pressing Up during a launcher hit / hitstop. */
+  jumpCancelBufferFrames: number;
+  /** Buffered burst-dash-cancel frames after pressing Forward+LT or 2xForward during Heavy/Special hitstop. */
+  burstDashBufferFrames: number;
+  /** True while the current forward dash was initiated via Burst Dash Cancel (cyan/gold VFX). */
+  isBurstDash: boolean;
   /** Frame number when the current move started (prevents same-frame self-cancels). */
   moveStartFrame: number;
   /** Consecutive airborne juggle hits taken for gravity scaling and infinite prevention. */
@@ -563,7 +597,9 @@ export type VfxEventType =
   | 'slashTrail'
   | 'flameBurst'
   | 'mineDetonate'
-  | 'shadowBlink';
+  | 'shadowBlink'
+  | 'burstDash'
+  | 'jumpCancel';
 
 export interface VfxEvent {
   id: number;

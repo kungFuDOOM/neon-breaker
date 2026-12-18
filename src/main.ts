@@ -9,7 +9,7 @@ import {
   getFighterDef,
   ROSTER_ORDER,
 } from './engine/fighters';
-import { GameMode, InputManager } from './engine/input';
+import { GameMode, GamepadMenuAction, InputManager } from './engine/input';
 import { ArcadeRenderer } from './engine/renderer';
 import {
   createEmptyInput,
@@ -98,6 +98,7 @@ class NeonBreakerApp {
   private moveListTab: 0 | 1 = 0;
   private moveListFighter: FighterId = 'kael';
   private moveListReturnScreen: ScreenMode = 'select';
+  private menuFocusIndex = 0;
 
   private state: GameState;
   private aiState: AiState;
@@ -146,6 +147,7 @@ class NeonBreakerApp {
           this.scheduleViewportAspectSync();
         },
         onGamepadConnectionChange: () => this.syncUi(),
+        onGamepadMenuAction: (action) => this.handleGamepadMenuAction(action),
       },
     );
     this.input.setMode(this.mode);
@@ -869,6 +871,211 @@ class NeonBreakerApp {
     this.screen = this.moveListReturnScreen;
     this.input.clearAllInputs();
     this.syncUi();
+  }
+
+
+  private getGamepadFocusableButtons(): HTMLElement[] {
+    const overlay = document.getElementById('overlay-layer');
+    if (!overlay) return [];
+    if (this.showMoveList) {
+      return Array.from(overlay.querySelectorAll<HTMLElement>('[data-ml-fighter], [data-ml-tab]'));
+    }
+    if (this.screen === 'title') {
+      return Array.from(overlay.querySelectorAll<HTMLElement>('.splash-mode-btn'));
+    }
+    if (this.screen === 'select') {
+      return Array.from(overlay.querySelectorAll<HTMLElement>('[data-cs-fighter]'));
+    }
+    if (this.screen === 'paused' || (this.screen === 'playing' && this.state.phase === 'matchEnd' && this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES)) {
+      return Array.from(overlay.querySelectorAll<HTMLElement>('.modal-btn'));
+    }
+    return [];
+  }
+
+  private applyGamepadFocus(): void {
+    const overlay = document.getElementById('overlay-layer');
+    if (!overlay) return;
+    overlay.querySelectorAll('.gp-focused').forEach((el) => el.classList.remove('gp-focused'));
+    const items = this.getGamepadFocusableButtons();
+    if (items.length === 0) return;
+    this.menuFocusIndex = ((this.menuFocusIndex % items.length) + items.length) % items.length;
+    const target = items[this.menuFocusIndex];
+    target.classList.add('gp-focused');
+    target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
+
+  private handleGamepadMenuAction(action: GamepadMenuAction): boolean {
+    const isMatchEndModal =
+      this.screen === 'playing' &&
+      this.state.phase === 'matchEnd' &&
+      this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES;
+
+    // Active fighting gameplay: let combat input and Start pause handler run
+    if (this.screen === 'playing' && !this.showMoveList && !isMatchEndModal) {
+      return false;
+    }
+
+    // Move List overlay
+    if (this.showMoveList) {
+      if (action === 'back' || action === 'start') {
+        this.closeMoveList();
+        return true;
+      }
+      const scrollEl = document.querySelector<HTMLElement>('.movelist-scroll');
+      if (action === 'down' && scrollEl) {
+        scrollEl.scrollBy({ top: 96, behavior: 'smooth' });
+        return true;
+      }
+      if (action === 'up' && scrollEl) {
+        scrollEl.scrollBy({ top: -96, behavior: 'smooth' });
+        return true;
+      }
+      if (action === 'left' || action === 'right' || action === 'lb' || action === 'rb') {
+        const fighterBtns = Array.from(document.querySelectorAll<HTMLElement>('[data-ml-fighter]'));
+        if (fighterBtns.length > 0) {
+          const curIdx = Math.max(
+            0,
+            fighterBtns.findIndex((b) => b.classList.contains('active')),
+          );
+          const delta = action === 'left' || action === 'lb' ? -1 : 1;
+          const nextIdx = (curIdx + delta + fighterBtns.length) % fighterBtns.length;
+          fighterBtns[nextIdx]?.click();
+        }
+        return true;
+      }
+      return true;
+    }
+
+    // Title Screen
+    if (this.screen === 'title') {
+      if (!this.preloadReady) return true;
+      const items = this.getGamepadFocusableButtons();
+      if (items.length === 0) return true;
+      if (action === 'left' || action === 'up') {
+        this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
+        this.audio.playUiSelect();
+        this.applyGamepadFocus();
+        return true;
+      }
+      if (action === 'right' || action === 'down') {
+        this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
+        this.audio.playUiSelect();
+        this.applyGamepadFocus();
+        return true;
+      }
+      if (action === 'confirm' || action === 'start') {
+        const idx = ((this.menuFocusIndex % items.length) + items.length) % items.length;
+        items[idx]?.click();
+        this.menuFocusIndex = 0;
+        requestAnimationFrame(() => this.applyGamepadFocus());
+        return true;
+      }
+      return true;
+    }
+
+    // Character Select Screen
+    if (this.screen === 'select') {
+      if (action === 'back') {
+        this.audio.playUiSelect();
+        this.screen = 'title';
+        this.menuFocusIndex = 0;
+        this.syncUi();
+        requestAnimationFrame(() => this.applyGamepadFocus());
+        return true;
+      }
+      if (action === 'lb' || action === 'rb') {
+        const nextStage: StageId =
+          this.stageId === 'neon_rooftop' ? 'shibuya_skyrail' : 'neon_rooftop';
+        this.audio.playUiSelect();
+        this.setStage(nextStage);
+        requestAnimationFrame(() => this.applyGamepadFocus());
+        return true;
+      }
+      if (action === 'start') {
+        this.startMatch();
+        return true;
+      }
+      const items = this.getGamepadFocusableButtons();
+      if (items.length === 0) return true;
+      if (action === 'left' || action === 'up') {
+        this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
+        this.audio.playUiSelect();
+        this.applyGamepadFocus();
+        return true;
+      }
+      if (action === 'right' || action === 'down') {
+        this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
+        this.audio.playUiSelect();
+        this.applyGamepadFocus();
+        return true;
+      }
+      if (action === 'confirm') {
+        const idx = ((this.menuFocusIndex % items.length) + items.length) % items.length;
+        const card = items[idx];
+        const fighterId = card?.dataset.csFighter as FighterId | undefined;
+        const currentPicked =
+          this.activeSelectSlot === 0 ? this.p1Fighter : this.p2Fighter;
+        if (fighterId && fighterId === currentPicked) {
+          // Pressing A again on already-selected fighter advances slot or starts match
+          if (this.mode !== 'arcade' && this.activeSelectSlot === 0) {
+            this.activeSelectSlot = 1;
+            this.audio.playUiConfirm();
+            this.syncUi();
+            requestAnimationFrame(() => this.applyGamepadFocus());
+          } else {
+            this.startMatch();
+          }
+        } else {
+          card?.click();
+          requestAnimationFrame(() => this.applyGamepadFocus());
+        }
+        return true;
+      }
+      return true;
+    }
+
+    // Pause Menu & Post-Match Modal
+    if (this.screen === 'paused' || isMatchEndModal) {
+      const items = this.getGamepadFocusableButtons();
+      if (action === 'back') {
+        if (this.screen === 'paused') {
+          this.resumeMatch();
+        } else {
+          this.returnToSelect();
+        }
+        return true;
+      }
+      if (action === 'start') {
+        if (this.screen === 'paused') {
+          this.resumeMatch();
+        } else if (items.length > 0) {
+          items[0]?.click();
+        }
+        return true;
+      }
+      if (items.length === 0) return true;
+      if (action === 'up' || action === 'left') {
+        this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
+        this.audio.playUiSelect();
+        this.applyGamepadFocus();
+        return true;
+      }
+      if (action === 'down' || action === 'right') {
+        this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
+        this.audio.playUiSelect();
+        this.applyGamepadFocus();
+        return true;
+      }
+      if (action === 'confirm') {
+        const idx = ((this.menuFocusIndex % items.length) + items.length) % items.length;
+        items[idx]?.click();
+        this.menuFocusIndex = 0;
+        return true;
+      }
+      return true;
+    }
+
+    return false;
   }
 
   private handlePauseToggle(): void {

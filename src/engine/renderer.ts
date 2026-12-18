@@ -758,6 +758,10 @@ export class ArcadeRenderer {
       maxAge = 22;
     } else if (ev.type === 'slashTrail') {
       maxAge = 20;
+    } else if (ev.type === 'burstDash') {
+      maxAge = 22;
+    } else if (ev.type === 'jumpCancel') {
+      maxAge = 18;
     } else if (ev.type === 'moveCallout') {
       maxAge = 38;
     }
@@ -769,13 +773,14 @@ export class ArcadeRenderer {
       ev.type === 'exFlash' ||
       ev.type === 'superFlash' ||
       ev.type === 'wallBounce' ||
+      ev.type === 'burstDash' ||
       ev.type === 'mineDetonate' ||
       ev.type === 'flameBurst' ||
       ev.type === 'slashTrail' ||
       ev.type === 'koBurst'
     ) {
       this.triggerNeonFlicker(
-        ev.color ?? (ev.type === 'exFlash' ? '#ffd700' : '#ff3b6b'),
+        ev.color ?? (ev.type === 'exFlash' ? '#ffd700' : ev.type === 'burstDash' ? '#00f5ff' : '#ff3b6b'),
         ev.strength === 'super' || ev.type === 'superFlash' || ev.type === 'koBurst' ? 28 : 18,
       );
     }
@@ -946,17 +951,26 @@ export class ArcadeRenderer {
       const isLauncher =
         rawMoveId === 'crouchHeavy' ||
         rawMoveId === 'special2' ||
-        rawMoveId === 'exSpecial2';
-      const isSweep = rawMoveId === 'sweep';
+        rawMoveId === 'exSpecial2' ||
+        Boolean(activeMove?.launcher);
+      const isSweep = rawMoveId === 'sweep' || rawMoveId === 'crouchLight';
+      const isOverhead = rawMoveId === 'forwardLight';
+      const isSmash =
+        rawMoveId === 'forwardHeavy' ||
+        rawMoveId === 'kickFinisher' ||
+        rawMoveId === 'specialFwd' ||
+        rawMoveId === 'exFollowup';
       const strength = activeMove?.strength ?? (rawMoveId === 'crouchHeavy' ? 'heavy' : 'light');
       const mult =
         strength === 'super'
           ? 1.38
           : strength === 'special'
             ? 1.18
-            : strength === 'heavy'
-              ? 1.0
-              : 0.68;
+            : isSmash
+              ? 1.12
+              : strength === 'heavy'
+                ? 1.0
+                : 0.68;
 
       if (mf < startup) {
         // 1-2f peak windup/anticipation pullback (slight backward lean & compress)
@@ -970,6 +984,9 @@ export class ArcadeRenderer {
           offsetY = 4 * pull;
           scaleY = 1 - 0.09 * pull;
           scaleX = 1 + 0.06 * pull;
+        } else if (isOverhead) {
+          offsetY = -8 * pull;
+          scaleY = 1 + 0.08 * pull;
         }
       } else if (mf < startup + active) {
         // Explosive forward lunge snap on active frames
@@ -981,6 +998,12 @@ export class ArcadeRenderer {
           skewX = -(0.08 + 0.04 * mult) * snap;
           scaleX = 1 - 0.05 * snap;
           scaleY = 1 + 0.11 * snap;
+        } else if (isOverhead) {
+          offsetX = 11 * snap;
+          offsetY = 2 * snap;
+          skewX = -0.15 * snap;
+          scaleX = 1 + 0.08 * snap;
+          scaleY = 1 - 0.06 * snap;
         } else if (isSweep) {
           offsetX = 12 * snap;
           offsetY = 3 * snap;
@@ -1214,11 +1237,22 @@ export class ArcadeRenderer {
       // Record ring-buffered color-tinted ghost afterimages during:
       // dashes, specials, EX moves, air attacks, and supers!
       const isDash = f.state === 'dashForward' || f.state === 'dashBackward';
-      const isExMove = Boolean(activeMove?.isEx) || rawMoveId === 'exSpecial1' || rawMoveId === 'exSpecial2';
+      const isBurstDash = f.state === 'dashForward' && Boolean(f.isBurstDash);
+      const isExMove =
+        Boolean(activeMove?.isEx) ||
+        rawMoveId === 'exSpecial1' ||
+        rawMoveId === 'exSpecial2' ||
+        rawMoveId === 'exFollowup';
       const isSuperMove = f.state === 'attack' && rawMoveId === 'super';
       const isSpecialMove =
         f.state === 'attack' &&
-        (rawMoveId === 'special1' || rawMoveId === 'special2' || isExMove);
+        (rawMoveId === 'special1' ||
+          rawMoveId === 'special2' ||
+          rawMoveId === 'specialFwd' ||
+          rawMoveId === 'specialDown' ||
+          rawMoveId === 'airSpecial1' ||
+          rawMoveId === 'airSpecial2' ||
+          isExMove);
       const isAirAttack = f.state === 'attack' && !f.grounded;
 
       if (
@@ -1228,25 +1262,31 @@ export class ArcadeRenderer {
       ) {
         const pose = this.resolveFighterPose(f);
         const proc = this.computeProceduralPoseTransform(f, activeMove, rawMoveId);
-        const trailColor = isExMove
-          ? '#ffd700'
-          : isSuperMove
-            ? def.accentColor
-            : isDash
-              ? def.secondaryColor
-              : isAirAttack
-                ? def.accentColor
-                : def.secondaryColor;
-        const trailAlpha = isSuperMove
-          ? 0.72
+        const trailColor = isBurstDash
+          ? this.animTick % 4 === 0
+            ? '#00f5ff'
+            : '#ffd700'
           : isExMove
-            ? 0.66
-            : isDash
-              ? 0.52
-              : isAirAttack
-                ? 0.48
-                : 0.56;
-        const trailLife = isSuperMove ? 13 : isExMove ? 11 : isDash ? 8 : 9;
+            ? '#ffd700'
+            : isSuperMove
+              ? def.accentColor
+              : isDash
+                ? def.secondaryColor
+                : isAirAttack
+                  ? def.accentColor
+                  : def.secondaryColor;
+        const trailAlpha = isBurstDash
+          ? 0.7
+          : isSuperMove
+            ? 0.72
+            : isExMove
+              ? 0.66
+              : isDash
+                ? 0.52
+                : isAirAttack
+                  ? 0.48
+                  : 0.56;
+        const trailLife = isSuperMove ? 13 : isBurstDash || isExMove ? 11 : isDash ? 8 : 9;
         this.pushRingAfterimage(
           f,
           pose.sheet,
@@ -2558,7 +2598,8 @@ export class ArcadeRenderer {
     const isExActive =
       Boolean(activeMove?.isEx) ||
       rawMoveId === 'exSpecial1' ||
-      rawMoveId === 'exSpecial2';
+      rawMoveId === 'exSpecial2' ||
+      rawMoveId === 'exFollowup';
     const isSuperActive =
       (fighter.state === 'attack' && rawMoveId === 'super') ||
       (state.superFlashFrames > 0 && state.superFlashOwner === fighter.playerIndex);
@@ -2942,17 +2983,104 @@ export class ArcadeRenderer {
   ): void {
     const fade = clamp(1 - progress * 0.85, 0.16, 1);
     const snap = 0.88 + (1 - progress) * 0.22;
-    const isSweep = moveId === 'sweep';
+    const isSweep = moveId === 'sweep' || moveId === 'crouchLight';
     const isLauncher = moveId === 'crouchHeavy';
-    const isKick = moveId === 'kick';
-    const isLight = moveId === 'light';
-    const isAir = moveId === 'jumpAttack';
+    const isOverhead = moveId === 'forwardLight';
+    const isWallSmash = moveId === 'forwardHeavy' || moveId === 'kickFinisher';
+    const isKick = moveId === 'kick' || moveId === 'kick2' || moveId === 'forwardKick';
+    const isLight = moveId === 'light' || moveId === 'light2';
+    const isAir =
+      moveId === 'jumpAttack' ||
+      moveId === 'airLight' ||
+      moveId === 'airKick' ||
+      moveId === 'airHeavy' ||
+      moveId === 'airSpecial1' ||
+      moveId === 'airSpecial2';
     const isSuper = moveId === 'super';
-    const isRisingSpecial = moveId === 'special2' || moveId === 'exSpecial2';
-    const isFireball = moveId === 'special1' || moveId === 'exSpecial1';
+    const isRisingSpecial =
+      moveId === 'special2' ||
+      moveId === 'exSpecial2' ||
+      moveId === 'specialDown' ||
+      moveId === 'exFollowup';
+    const isFireball =
+      moveId === 'special1' ||
+      moveId === 'exSpecial1' ||
+      moveId === 'specialFwd' ||
+      moveId === 'airSpecial1';
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
+
+    // Dedicated crisp downward overhead crescent arc for Forward + X across all fighters
+    if (isOverhead) {
+      const def = getFighterDef(fighterId);
+      ctx.globalAlpha = fade * 0.5;
+      ctx.fillStyle = def.accentColor;
+      this.fillFacetedCrescent(
+        ctx,
+        34,
+        -88,
+        82 * snap,
+        72 * snap,
+        50 * snap,
+        44 * snap,
+        -12,
+        -8,
+        -Math.PI * 0.42,
+        Math.PI * 0.42,
+        9,
+      );
+      ctx.globalAlpha = fade * 0.9;
+      ctx.fillStyle = '#ffd700';
+      this.fillFacetedCrescent(
+        ctx,
+        40,
+        -86,
+        74 * snap,
+        64 * snap,
+        58 * snap,
+        50 * snap,
+        -6,
+        -4,
+        -Math.PI * 0.36,
+        Math.PI * 0.36,
+        8,
+      );
+      ctx.restore();
+      return;
+    }
+
+    // High-impact horizontal wall-bounce smash shock-cone for Forward + Y / Kick Finisher
+    if (isWallSmash) {
+      const def = getFighterDef(fighterId);
+      const col1 = isEx ? '#ffd700' : def.accentColor;
+      const col2 = '#ff9f1c';
+      const tipX = 136 * snap;
+      const cy = -82;
+      ctx.globalAlpha = fade * 0.48;
+      ctx.fillStyle = col1;
+      ctx.beginPath();
+      ctx.moveTo(20, cy - 48 * snap);
+      ctx.lineTo(tipX, cy);
+      ctx.lineTo(20, cy + 48 * snap);
+      ctx.lineTo(44, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = fade * 0.85;
+      ctx.fillStyle = col2;
+      ctx.beginPath();
+      ctx.moveTo(34, cy - 30 * snap);
+      ctx.lineTo(tipX - 6, cy);
+      ctx.lineTo(34, cy + 30 * snap);
+      ctx.lineTo(54, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(46, Math.round(cy - 3), Math.round((tipX - 52) * 0.92), 6);
+      ctx.restore();
+      return;
+    }
 
     // Dedicated dramatic upward launcher smear arc for crouchHeavy across all fighters
     if (isLauncher) {
@@ -4896,6 +5024,72 @@ export class ArcadeRenderer {
         ctx.moveTo(0, -arm);
         ctx.lineTo(0, arm);
         ctx.stroke();
+      } else if (sp.type === 'burstDash') {
+        // Bright cyan + gold Burst Dash Cancel spark burst & directional speed chevrons!
+        const dir = sp.facing;
+        const rOuter = 20 + t * 88;
+        const rInner = 12 + t * 56;
+        ctx.globalAlpha = alpha;
+
+        ctx.strokeStyle = '#00f5ff';
+        ctx.lineWidth = 5 * (1 - t * 0.45);
+        ctx.beginPath();
+        ctx.arc(0, 0, rOuter, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffd700';
+        ctx.lineWidth = 3.5 * (1 - t * 0.45);
+        this.strokePolygon(ctx, 0, 0, rInner, 4, Math.PI / 4);
+
+        // Forward kinetic speed chevrons
+        for (let i = 0; i < 3; i++) {
+          const cx = dir * (i * 20 - 12 + t * 44);
+          const ch = 26 + i * 6;
+          ctx.strokeStyle = i % 2 === 0 ? '#00f5ff' : '#ffd700';
+          ctx.lineWidth = 3 * (1 - t * 0.5);
+          ctx.beginPath();
+          ctx.moveTo(cx - dir * 16, -ch);
+          ctx.lineTo(cx, 0);
+          ctx.lineTo(cx - dir * 16, ch);
+          ctx.stroke();
+        }
+
+        // Scattered cyan & gold pixel sparks
+        for (let i = 0; i < 10; i++) {
+          const a = (i * Math.PI) / 5 + t * 0.35;
+          const d = 16 + t * (64 + (i % 3) * 16);
+          ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#00f5ff' : '#ffd700';
+          ctx.fillRect(Math.round(Math.cos(a) * d) - 2, Math.round(Math.sin(a) * d) - 2, 5, 5);
+        }
+      } else if (sp.type === 'jumpCancel') {
+        // Crisp cyan/white Jump-Cancel launch ring + rising vertical energy streaks!
+        const rx = 24 + t * 62;
+        const ry = 8 + t * 18;
+        ctx.globalAlpha = alpha;
+
+        ctx.strokeStyle = '#00f5ff';
+        ctx.lineWidth = 4 * (1 - t * 0.5);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2 * (1 - t * 0.45);
+        ctx.beginPath();
+        ctx.ellipse(0, -4 * t, rx * 0.65, ry * 0.65, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Rising vertical air-rave streaks
+        ctx.strokeStyle = '#7cf7ff';
+        ctx.lineWidth = 2.5;
+        for (let i = -2; i <= 2; i++) {
+          const sx = i * 16;
+          const sy = -t * 36;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx, sy - (26 + Math.abs(i) * 6) * (1 - t * 0.4));
+          ctx.stroke();
+        }
       } else if (sp.type === 'koBurst') {
         const rad = 28 + t * 155;
         ctx.strokeStyle = '#ffe066';

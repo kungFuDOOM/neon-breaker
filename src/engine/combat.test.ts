@@ -26,7 +26,9 @@ import {
   YUMI_DEF,
 } from './fighters';
 import {
+  BURST_DASH_METER_COST,
   createEmptyInput,
+  EX_FOLLOWUP_METER_COST,
   EX_METER_COST,
   GameState,
   GROUND_Y,
@@ -1465,11 +1467,11 @@ describe('NEON BREAKER v3 Combat Feel, Gatling Chains, Launcher Juggles & 8f Inp
       expect(ch.knockbackY).toBeLessThanOrEqual(-13.0);
       expect(ch.cancelInto).toEqual(['special', 'super']);
 
-      // Move list entries for crouchHeavy (↓ + H) and sweep (↓ + K)
+      // Move list entries for crouchHeavy (↓ + Y) and sweep (↓ + A) using consistent Xbox labels
       const chEntry = def.moveList.find((m) => m.id === 'crouchHeavy');
       const sweepEntry = def.moveList.find((m) => m.id === 'sweep');
-      expect(chEntry?.input).toBe('↓ + H');
-      expect(sweepEntry?.input).toBe('↓ + K');
+      expect(chEntry?.input).toBe('↓ + Y');
+      expect(sweepEntry?.input).toBe('↓ + A');
 
       // At least one EX special marked as launcher with juggle-friendly air velocity
       const exLaunchers = [def.moves.exSpecial1, def.moves.exSpecial2].filter(
@@ -1488,7 +1490,7 @@ describe('NEON BREAKER v3 Combat Feel, Gatling Chains, Launcher Juggles & 8f Inp
     // Explicit Gatling cancel tree checks
     expect(GATLING_CANCEL_MAP.light).toEqual(
       expect.arrayContaining([
-        'light',
+        'light2',
         'kick',
         'heavy',
         'crouchHeavy',
@@ -1500,7 +1502,9 @@ describe('NEON BREAKER v3 Combat Feel, Gatling Chains, Launcher Juggles & 8f Inp
         'super',
       ]),
     );
-    expect(GATLING_CANCEL_MAP.special1).toEqual(['exSpecial1', 'exSpecial2', 'super']);
+    expect(GATLING_CANCEL_MAP.special1).toEqual(
+      expect.arrayContaining(['special2', 'specialFwd', 'specialDown', 'exFollowup', 'exSpecial1', 'exSpecial2', 'super']),
+    );
     expect(GATLING_CANCEL_MAP.exSpecial1).toEqual(['super']);
   });
 
@@ -1553,18 +1557,14 @@ describe('NEON BREAKER v3 Combat Feel, Gatling Chains, Launcher Juggles & 8f Inp
     expect(state.fighters[0].comboCount).toBe(1);
     expect(state.fighters[1].lastHitDir).toBe(1);
 
-    // 2. Chain into 2nd Light (L -> L) with forward micro-step
-    expect(bufferCancelDuringHitstop({ light: true }, 'light')).toBe(true);
+    // 2. Chain into 2nd Light (X -> X => light2) with forward micro-step
+    expect(bufferCancelDuringHitstop({ light: true }, 'light2')).toBe(true);
     expect(state.fighters[0].lightChainCount).toBe(2);
     expect(state.fighters[0].vx).toBeGreaterThan(0); // Forward micro-step applied!
-    expect(waitForConnect('light')).toBe(true);
+    expect(waitForConnect('light2')).toBe(true);
     expect(state.fighters[0].comboCount).toBe(2);
 
-    // Verify 3rd Light is NOT allowed (capped at 2-hit L -> L chain)
-    stepGame(state, [makeInput({ light: true }), makeInput()]);
-    expect(state.fighters[0].lightChainCount).toBe(2);
-
-    // 3. Chain into Kick (K) with stronger forward micro-step
+    // 3. Chain into Kick (A) with stronger forward micro-step
     expect(bufferCancelDuringHitstop({ kick: true }, 'kick')).toBe(true);
     expect(state.fighters[0].vx).toBeGreaterThan(4.5);
     expect(waitForConnect('kick')).toBe(true);
@@ -1636,8 +1636,8 @@ describe('NEON BREAKER v3 Combat Feel, Gatling Chains, Launcher Juggles & 8f Inp
       stepGame(state, [makeInput({ light: true }), makeInput()]);
       expect(waitConnect('light'), `${def.id} 1st light`).toBe(true);
 
-      expect(cancelInto({ light: true }, 'light'), `${def.id} L->L`).toBe(true);
-      expect(waitConnect('light'), `${def.id} 2nd light`).toBe(true);
+      expect(cancelInto({ light: true }, 'light2'), `${def.id} X->X (light2)`).toBe(true);
+      expect(waitConnect('light2'), `${def.id} 2nd light`).toBe(true);
 
       expect(cancelInto({ kick: true }, 'kick'), `${def.id} L->K`).toBe(true);
       expect(waitConnect('kick'), `${def.id} kick`).toBe(true);
@@ -1829,5 +1829,426 @@ describe('Hitbox Alignment: hurtboxes cover full visible sprite', () => {
         expect(overlaps).toBe(true);
       }
     }
+  });
+});
+
+describe('Deliverables 1 & 2: Expanded Ground/Air Combos, Command Normals, Air Rave & Special Cancels', () => {
+  function waitForMoveHit(state: GameState, expectedMove: string, maxFrames = 32): boolean {
+    for (let i = 0; i < maxFrames; i++) {
+      stepGame(state, [makeInput(), makeInput()]);
+      if (state.fighters[0].currentMove === expectedMove && state.fighters[0].moveHitLanded) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function cancelIntoMove(
+    state: GameState,
+    cancelInput: Partial<InputState>,
+    expectedMove: string,
+    maxFrames = 14,
+  ): boolean {
+    const prevStart = state.fighters[0].moveStartFrame;
+    stepGame(state, [makeInput(cancelInput), makeInput()]);
+    for (let i = 0; i < maxFrames; i++) {
+      if (
+        state.fighters[0].currentMove === expectedMove &&
+        state.fighters[0].moveStartFrame > prevStart
+      ) {
+        return true;
+      }
+      stepGame(state, [makeInput(), makeInput()]);
+      if (
+        state.fighters[0].currentMove === expectedMove &&
+        state.fighters[0].moveStartFrame > prevStart
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  it('executes X -> X -> X light 3-hit rapid string (light -> light2 -> light3) with distinct frame data and caps at 3 hits across all 7 fighters', () => {
+    for (const def of FIGHTER_LIST) {
+      // Distinct frame data, hitstop, damage, and pushback across the 3-hit string
+      expect(def.moves.light2.damage).toBeGreaterThan(def.moves.light.damage);
+      expect(def.moves.light3.damage).toBeGreaterThan(def.moves.light2.damage);
+      expect(def.moves.light2.hitstop).toBeGreaterThan(def.moves.light.hitstop);
+      expect(def.moves.light3.hitstop).toBeGreaterThan(def.moves.light2.hitstop);
+      expect(def.moves.light3.knockbackX).toBeGreaterThan(def.moves.light2.knockbackX);
+
+      const state = createGameState(def.id, 'kael', { skipIntro: true });
+      state.fighters[0].x = 360;
+      state.fighters[1].x = 430;
+
+      stepGame(state, [makeInput({ light: true }), makeInput()]);
+      expect(state.fighters[0].currentMove).toBe('light');
+      expect(waitForMoveHit(state, 'light'), `${def.id} X1 hit`).toBe(true);
+
+      expect(cancelIntoMove(state, { light: true }, 'light2'), `${def.id} X->X`).toBe(true);
+      expect(state.fighters[0].lightChainCount).toBe(2);
+      expect(waitForMoveHit(state, 'light2'), `${def.id} X2 hit`).toBe(true);
+
+      expect(cancelIntoMove(state, { light: true }, 'light3'), `${def.id} X->X->X`).toBe(true);
+      expect(state.fighters[0].lightChainCount).toBe(3);
+      expect(waitForMoveHit(state, 'light3'), `${def.id} X3 hit`).toBe(true);
+      expect(state.fighters[0].comboCount).toBe(3);
+
+      // 4th X press does not loop infinitely into another light
+      const thirdStart = state.fighters[0].moveStartFrame;
+      stepGame(state, [makeInput({ light: true }), makeInput()]);
+      runFrames(state, 8);
+      expect(state.fighters[0].moveStartFrame).toBe(thirdStart);
+    }
+  });
+
+  it('executes A -> A -> Y kick target string (kick -> kick2 -> kickFinisher) across all 7 fighters', () => {
+    for (const def of FIGHTER_LIST) {
+      const state = createGameState(def.id, 'yumi', { skipIntro: true });
+      state.fighters[0].x = 360;
+      state.fighters[1].x = 432;
+
+      stepGame(state, [makeInput({ kick: true }), makeInput()]);
+      expect(state.fighters[0].currentMove).toBe('kick');
+      expect(waitForMoveHit(state, 'kick'), `${def.id} A1 hit`).toBe(true);
+
+      expect(cancelIntoMove(state, { kick: true }, 'kick2'), `${def.id} A->A`).toBe(true);
+      expect(waitForMoveHit(state, 'kick2'), `${def.id} A2 hit`).toBe(true);
+
+      expect(cancelIntoMove(state, { heavy: true }, 'kickFinisher'), `${def.id} A->A->Y`).toBe(
+        true,
+      );
+      expect(waitForMoveHit(state, 'kickFinisher'), `${def.id} A->A->Y hit`).toBe(true);
+      expect(state.fighters[0].comboCount).toBe(3);
+      expect(state.fighters[1].state).toBe('knockdown');
+    }
+  });
+
+  it('executes X -> A -> Y classic gatling and Down+X -> Down+X -> A -> Down+Y low-into-launcher chain across all 7 fighters', () => {
+    for (const def of FIGHTER_LIST) {
+      // 1. Classic X -> A -> Y gatling
+      const gatling = createGameState(def.id, 'kael', { skipIntro: true });
+      gatling.fighters[0].x = 360;
+      gatling.fighters[1].x = 432;
+
+      stepGame(gatling, [makeInput({ light: true }), makeInput()]);
+      expect(waitForMoveHit(gatling, 'light'), `${def.id} X hit`).toBe(true);
+      expect(cancelIntoMove(gatling, { kick: true }, 'kick'), `${def.id} X->A`).toBe(true);
+      expect(waitForMoveHit(gatling, 'kick'), `${def.id} A hit`).toBe(true);
+      expect(cancelIntoMove(gatling, { heavy: true }, 'heavy'), `${def.id} A->Y`).toBe(true);
+      expect(waitForMoveHit(gatling, 'heavy'), `${def.id} Y hit`).toBe(true);
+      expect(gatling.fighters[0].comboCount).toBe(3);
+
+      // 2. Low starter into launcher: Down+X -> Down+X -> A -> Down+Y
+      const lowChain = createGameState(def.id, 'kael', { skipIntro: true });
+      lowChain.fighters[0].x = 360;
+      lowChain.fighters[1].x = 430;
+
+      stepGame(lowChain, [makeInput({ down: true, light: true }), makeInput()]);
+      expect(lowChain.fighters[0].currentMove).toBe('crouchLight');
+      expect(def.moves.crouchLight.hitHeight).toBe('low');
+      expect(waitForMoveHit(lowChain, 'crouchLight'), `${def.id} 2X #1 hit`).toBe(true);
+
+      expect(
+        cancelIntoMove(lowChain, { down: true, light: true }, 'crouchLight'),
+        `${def.id} 2X->2X`,
+      ).toBe(true);
+      expect(lowChain.fighters[0].crouchLightChainCount).toBe(2);
+      expect(waitForMoveHit(lowChain, 'crouchLight'), `${def.id} 2X #2 hit`).toBe(true);
+
+      expect(cancelIntoMove(lowChain, { kick: true }, 'kick'), `${def.id} 2X->A`).toBe(true);
+      expect(waitForMoveHit(lowChain, 'kick'), `${def.id} A hit`).toBe(true);
+
+      expect(
+        cancelIntoMove(lowChain, { down: true, heavy: true }, 'crouchHeavy'),
+        `${def.id} A->2Y`,
+      ).toBe(true);
+      expect(waitForMoveHit(lowChain, 'crouchHeavy'), `${def.id} 2Y launcher hit`).toBe(true);
+      expect(lowChain.fighters[0].comboCount).toBe(4);
+      expect(lowChain.fighters[1].grounded).toBe(false);
+    }
+  });
+
+  it('executes directional command normals: Forward+X overhead breaks crouch block, Forward+A lunges, Forward+Y triggers wall bounce, Down+A sweeps, Down+Y launches', () => {
+    // 1. Forward + X: Overhead breaks crouch block, blocked by stand block
+    const ovhBreak = createGameState('kael', 'yumi', { skipIntro: true });
+    ovhBreak.fighters[0].x = 400;
+    ovhBreak.fighters[1].x = 480;
+    stepGame(ovhBreak, [
+      makeInput({ right: true, light: true }),
+      makeInput({ right: true, down: true }), // P2 crouch-blocking
+    ]);
+    expect(ovhBreak.fighters[0].currentMove).toBe('forwardLight');
+    expect(KAEL_DEF.moves.forwardLight.hitHeight).toBe('overhead');
+    runFrames(ovhBreak, 20, {}, { right: true, down: true });
+    expect(ovhBreak.fighters[1].health).toBe(MAX_HEALTH - KAEL_DEF.moves.forwardLight.damage);
+
+    const ovhBlocked = createGameState('kael', 'yumi', { skipIntro: true });
+    ovhBlocked.fighters[0].x = 400;
+    ovhBlocked.fighters[1].x = 480;
+    stepGame(ovhBlocked, [
+      makeInput({ right: true, light: true }),
+      makeInput({ right: true }), // P2 stand-blocking
+    ]);
+    runFrames(ovhBlocked, 20, {}, { right: true });
+    expect(ovhBlocked.fighters[1].health).toBe(MAX_HEALTH);
+
+    // 2. Forward + A: Lunging step kick advances forward and hits cleanly
+    const fwdKick = createGameState('raja', 'kael', { skipIntro: true });
+    fwdKick.fighters[0].x = 380;
+    fwdKick.fighters[1].x = 490;
+    const startX = fwdKick.fighters[0].x;
+    stepGame(fwdKick, [makeInput({ right: true, kick: true }), makeInput()]);
+    expect(fwdKick.fighters[0].currentMove).toBe('forwardKick');
+    runFrames(fwdKick, 18);
+    expect(fwdKick.fighters[0].x).toBeGreaterThan(startX + 18);
+    expect(fwdKick.fighters[1].health).toBe(MAX_HEALTH - RAJA_DEF.moves.forwardKick.damage);
+
+    // 3. Forward + Y: Heavy smash launches horizontally toward corner and triggers wall bounce!
+    const wallSmash = createGameState('kael', 'yumi', { skipIntro: true });
+    wallSmash.fighters[0].x = STAGE_RIGHT_BOUND - 240;
+    wallSmash.fighters[1].x = STAGE_RIGHT_BOUND - 155; // Outside instant 110px corner zone -> flies into wall!
+    stepGame(wallSmash, [makeInput({ right: true, heavy: true }), makeInput()]);
+    expect(wallSmash.fighters[0].currentMove).toBe('forwardHeavy');
+    let sawWallBounce = false;
+    let sawWallVfx = false;
+    for (let i = 0; i < 40; i++) {
+      stepGame(wallSmash, [makeInput(), makeInput()]);
+      if (wallSmash.fighters[1].state === 'wallBounce') sawWallBounce = true;
+      if (wallSmash.vfxEvents.some((e) => e.type === 'wallBounce')) sawWallVfx = true;
+    }
+    expect(sawWallBounce).toBe(true);
+    expect(sawWallVfx).toBe(true);
+    expect(wallSmash.callouts.some((c) => c.text === 'WALL BOUNCE!')).toBe(true);
+
+    // 4. Down + A: Low sweep causes hard knockdown
+    const sweepState = createGameState('yumi', 'kael', { skipIntro: true });
+    sweepState.fighters[0].x = 400;
+    sweepState.fighters[1].x = 480;
+    stepGame(sweepState, [makeInput({ down: true, kick: true }), makeInput()]);
+    expect(sweepState.fighters[0].currentMove).toBe('sweep');
+    expect(waitForMoveHit(sweepState, 'sweep')).toBe(true);
+    expect(sweepState.fighters[1].state).toBe('knockdown');
+
+    // 5. Down + Y: Anti-air / air-pop launcher is jumpCancelable and pops opponent high
+    const launchState = createGameState('kurogane', 'kael', { skipIntro: true });
+    launchState.fighters[0].x = 400;
+    launchState.fighters[1].x = 485;
+    stepGame(launchState, [makeInput({ down: true, heavy: true }), makeInput()]);
+    expect(launchState.fighters[0].currentMove).toBe('crouchHeavy');
+    expect(KUROGANE_DEF.moves.crouchHeavy.jumpCancelable).toBe(true);
+    expect(waitForMoveHit(launchState, 'crouchHeavy')).toBe(true);
+    expect(launchState.fighters[1].grounded).toBe(false);
+    expect(launchState.fighters[1].vy).toBeLessThan(-10);
+  });
+
+  it('executes Jump-Cancel Air Rave (Down+Y -> Up -> j.X -> j.A -> j.Y -> Air B / Air RB) reliably across all 7 fighters', () => {
+    for (const def of FIGHTER_LIST) {
+      const airFinisherBtn: 'special1' | 'special2' =
+        def.id === 'gaius' || def.id === 'raja' ? 'special2' : 'special1';
+      const expectedAirSpecial =
+        airFinisherBtn === 'special2' ? 'airSpecial2' : 'airSpecial1';
+
+      const state = createGameState(def.id, 'kael', { skipIntro: true });
+      state.fighters[0].x = 380;
+      state.fighters[1].x = 455;
+
+      // 1. Land Down + Y launcher
+      stepGame(state, [makeInput({ down: true, heavy: true }), makeInput()]);
+      expect(waitForMoveHit(state, 'crouchHeavy'), `${def.id} 2Y hit`).toBe(true);
+
+      // 2. Press Up during hitstop to Jump-Cancel into air chase!
+      stepGame(state, [makeInput({ up: true }), makeInput()]);
+      let sawJumpCancelVfx = false;
+      for (let i = 0; i < 12; i++) {
+        stepGame(state, [makeInput(), makeInput()]);
+        if (state.vfxEvents.some((e) => e.type === 'jumpCancel')) sawJumpCancelVfx = true;
+        if (!state.fighters[0].grounded && state.fighters[0].state === 'jump') break;
+      }
+      expect(sawJumpCancelVfx, `${def.id} jumpCancel VFX`).toBe(true);
+      expect(state.fighters[0].grounded, `${def.id} airborne after jump cancel`).toBe(false);
+
+      // Rise briefly toward launched opponent, then chain j.X -> j.A -> j.Y -> Air Special!
+      runFrames(state, 4);
+      stepGame(state, [makeInput({ light: true }), makeInput()]);
+      expect(state.fighters[0].currentMove, `${def.id} j.X`).toBe('airLight');
+      expect(waitForMoveHit(state, 'airLight'), `${def.id} j.X hit`).toBe(true);
+
+      expect(cancelIntoMove(state, { kick: true }, 'airKick'), `${def.id} j.X->j.A`).toBe(true);
+      expect(waitForMoveHit(state, 'airKick'), `${def.id} j.A hit`).toBe(true);
+
+      expect(cancelIntoMove(state, { heavy: true }, 'airHeavy'), `${def.id} j.A->j.Y`).toBe(true);
+      expect(waitForMoveHit(state, 'airHeavy'), `${def.id} j.Y hit`).toBe(true);
+
+      expect(
+        cancelIntoMove(state, { [airFinisherBtn]: true }, expectedAirSpecial),
+        `${def.id} j.Y->${expectedAirSpecial}`,
+      ).toBe(true);
+      expect(
+        waitForMoveHit(state, expectedAirSpecial, 28),
+        `${def.id} ${expectedAirSpecial} hit`,
+      ).toBe(true);
+
+      expect(state.fighters[0].comboCount, `${def.id} full 5-hit Air Rave`).toBeGreaterThanOrEqual(
+        5,
+      );
+    }
+  });
+
+  it('supports Special-to-Special Rekka cancels (B -> RB and RB -> B) while preventing infinite loops', () => {
+    // 1. B -> RB (Kael special1 Ember Wave hit -> special2 Rising Dragon)
+    const bToRb = createGameState('kael', 'yumi', { skipIntro: true });
+    bToRb.fighters[0].x = 380;
+    bToRb.fighters[1].x = 460;
+    stepGame(bToRb, [makeInput({ special1: true }), makeInput()]);
+    expect(waitForMoveHit(bToRb, 'special1', 24)).toBe(true);
+    expect(cancelIntoMove(bToRb, { special2: true }, 'special2')).toBe(true);
+    expect(bToRb.fighters[0].specialCancelsUsed).toBe(1);
+    expect(waitForMoveHit(bToRb, 'special2', 20)).toBe(true);
+    expect(bToRb.fighters[0].comboCount).toBeGreaterThanOrEqual(2);
+
+    // 2. RB -> B (Raja special2 Cyclone Elbow hit -> special1 Tiger Knee Crush)
+    const rbToB = createGameState('raja', 'kael', { skipIntro: true });
+    rbToB.fighters[0].x = 380;
+    rbToB.fighters[1].x = 460;
+    stepGame(rbToB, [makeInput({ special2: true }), makeInput()]);
+    expect(waitForMoveHit(rbToB, 'special2', 20)).toBe(true);
+    expect(cancelIntoMove(rbToB, { special1: true }, 'special1')).toBe(true);
+    expect(rbToB.fighters[0].specialCancelsUsed).toBe(1);
+    expect(waitForMoveHit(rbToB, 'special1', 24)).toBe(true);
+    expect(rbToB.fighters[0].comboCount).toBeGreaterThanOrEqual(2);
+
+    // 3. Cannot loop back into an already-used special (RB -> B -> RB blocked cleanly!)
+    const beforeLoopStart = rbToB.fighters[0].moveStartFrame;
+    stepGame(rbToB, [makeInput({ special2: true }), makeInput()]);
+    runFrames(rbToB, 10);
+    expect(rbToB.fighters[0].currentMove).not.toBe('special2');
+    expect(rbToB.fighters[0].moveStartFrame).toBe(beforeLoopStart);
+  });
+
+  it('executes Directional Special variants (Forward+B, Down+B) and Air Specials (Air B, Air RB) across all 7 fighters', () => {
+    for (const def of FIGHTER_LIST) {
+      // Forward + B (specialFwd)
+      const fwdSp = createGameState(def.id, 'kael', { skipIntro: true });
+      fwdSp.fighters[0].x = 350;
+      fwdSp.fighters[1].x = 455;
+      stepGame(fwdSp, [makeInput({ right: true, special1: true }), makeInput()]);
+      expect(fwdSp.fighters[0].currentMove, `${def.id} Fwd+B`).toBe('specialFwd');
+      expect(waitForMoveHit(fwdSp, 'specialFwd', 25), `${def.id} Fwd+B hit`).toBe(true);
+
+      // Down + B (specialDown)
+      const downSp = createGameState(def.id, 'kael', { skipIntro: true });
+      downSp.fighters[0].x = 380;
+      downSp.fighters[1].x = 455;
+      stepGame(downSp, [makeInput({ down: true, special1: true }), makeInput()]);
+      expect(downSp.fighters[0].currentMove, `${def.id} Down+B`).toBe('specialDown');
+      expect(waitForMoveHit(downSp, 'specialDown', 25), `${def.id} Down+B hit`).toBe(true);
+
+      // Air B (airSpecial1) & Air RB (airSpecial2)
+      const airB = createGameState(def.id, 'kael', { skipIntro: true });
+      airB.fighters[0].y = GROUND_Y - 90;
+      airB.fighters[0].grounded = false;
+      airB.fighters[0].state = 'jump';
+      stepGame(airB, [makeInput({ special1: true }), makeInput()]);
+      expect(airB.fighters[0].currentMove, `${def.id} Air B`).toBe('airSpecial1');
+
+      const airRb = createGameState(def.id, 'kael', { skipIntro: true });
+      airRb.fighters[0].y = GROUND_Y - 90;
+      airRb.fighters[0].grounded = false;
+      airRb.fighters[0].state = 'jump';
+      stepGame(airRb, [makeInput({ special2: true }), makeInput()]);
+      expect(airRb.fighters[0].currentMove, `${def.id} Air RB`).toBe('airSpecial2');
+    }
+  });
+
+  it('cancels Special hit into armored EX Follow-up (LT, 25 meter) and cancels into Super (RT, 100 meter)', () => {
+    // 1. Special (Forward+B) -> LT EX Follow-up spending 25 meter
+    const exState = createGameState('yumi', 'kael', { skipIntro: true });
+    exState.fighters[0].x = 360;
+    exState.fighters[1].x = 455;
+    exState.fighters[0].superMeter = 40;
+
+    stepGame(exState, [makeInput({ right: true, special1: true }), makeInput()]);
+    expect(waitForMoveHit(exState, 'specialFwd', 20)).toBe(true);
+    const meterBeforeEx = exState.fighters[0].superMeter;
+
+    expect(cancelIntoMove(exState, { exBtn: true }, 'exFollowup')).toBe(true);
+    expect(exState.fighters[0].superMeter).toBe(meterBeforeEx - EX_FOLLOWUP_METER_COST);
+    expect(exState.fighters[0].armorHitsRemaining).toBeGreaterThanOrEqual(1);
+    expect(exState.callouts.some((c) => c.text === 'EX!')).toBe(true);
+    expect(waitForMoveHit(exState, 'exFollowup', 20)).toBe(true);
+    expect(exState.fighters[0].comboCount).toBe(2);
+
+    // 2. EX Follow-up hit -> Super Cancel (RT, 100 meter)
+    exState.fighters[0].superMeter = MAX_SUPER_METER;
+    expect(cancelIntoMove(exState, { super: true }, 'super')).toBe(true);
+    expect(exState.superFlashFrames).toBe(YUMI_DEF.moves.super.superFlashFrames);
+    expect(exState.fighters[0].superMeter).toBe(0);
+  });
+
+  it('executes Burst Dash Cancel (25 meter) via Forward+LT and via double-tap Forward on hit of Heavy/Special to extend combos', () => {
+    // 1. Method A: Heavy hit -> Forward + LT (25 meter) -> Burst Dash Cancel -> X combo extension!
+    const chordState = createGameState('kael', 'yumi', { skipIntro: true });
+    chordState.fighters[0].x = 360;
+    chordState.fighters[1].x = 435;
+    chordState.fighters[0].superMeter = 40;
+
+    stepGame(chordState, [makeInput({ heavy: true }), makeInput()]);
+    expect(waitForMoveHit(chordState, 'heavy', 18)).toBe(true);
+    const meterBeforeBurst = chordState.fighters[0].superMeter;
+
+    // Buffer Forward + LT during Heavy hitstop
+    stepGame(chordState, [makeInput({ right: true, exBtn: true }), makeInput()]);
+    let sawBurstVfx = false;
+    for (let i = 0; i < 12; i++) {
+      stepGame(chordState, [makeInput(), makeInput()]);
+      if (chordState.vfxEvents.some((e) => e.type === 'burstDash')) sawBurstVfx = true;
+      if (chordState.fighters[0].state === 'dashForward' && chordState.fighters[0].isBurstDash) {
+        break;
+      }
+    }
+
+    expect(chordState.fighters[0].state).toBe('dashForward');
+    expect(chordState.fighters[0].isBurstDash).toBe(true);
+    expect(chordState.fighters[0].superMeter).toBe(meterBeforeBurst - BURST_DASH_METER_COST);
+    expect(sawBurstVfx).toBe(true);
+    expect(chordState.callouts.some((c) => c.text === 'BURST DASH!')).toBe(true);
+
+    // Extend combo directly out of Burst Dash with Light Jab!
+    runFrames(chordState, 2);
+    stepGame(chordState, [makeInput({ light: true }), makeInput()]);
+    expect(chordState.fighters[0].currentMove).toBe('light');
+    expect(waitForMoveHit(chordState, 'light', 12)).toBe(true);
+    expect(chordState.fighters[0].comboCount).toBe(2);
+
+    // 2. Method B: Special hit -> double-tap Forward (2x->, 25 meter) -> Burst Dash Cancel!
+    const tapState = createGameState('raja', 'kael', { skipIntro: true });
+    tapState.fighters[0].x = 360;
+    tapState.fighters[1].x = 455;
+    tapState.fighters[0].superMeter = 50;
+
+    stepGame(tapState, [makeInput({ right: true, special1: true }), makeInput()]);
+    expect(waitForMoveHit(tapState, 'specialFwd', 20)).toBe(true);
+    const meterBeforeTapBurst = tapState.fighters[0].superMeter;
+
+    // Wait out hitstop or tap during hitstop: right -> neutral -> right
+    stepGame(tapState, [makeInput({ right: true }), makeInput()]);
+    stepGame(tapState, [makeInput(), makeInput()]);
+    stepGame(tapState, [makeInput({ right: true }), makeInput()]);
+    let sawTapBurst = false;
+    for (let i = 0; i < 12; i++) {
+      if (tapState.fighters[0].state === 'dashForward' && tapState.fighters[0].isBurstDash) {
+        sawTapBurst = true;
+        break;
+      }
+      stepGame(tapState, [makeInput(), makeInput()]);
+      if (tapState.fighters[0].state === 'dashForward' && tapState.fighters[0].isBurstDash) {
+        sawTapBurst = true;
+        break;
+      }
+    }
+    expect(sawTapBurst).toBe(true);
+    expect(tapState.fighters[0].superMeter).toBe(meterBeforeTapBurst - BURST_DASH_METER_COST);
   });
 });

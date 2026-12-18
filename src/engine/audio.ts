@@ -1462,25 +1462,30 @@ export class ArcadeAudio {
         f.currentMove !== null &&
         (f.currentMove !== prev.moves[i] || f.moveFrame < prev.moveFrames[i]);
       if (startedNewMove && f.currentMove) {
-        if (f.currentMove === 'exSpecial1' || f.currentMove === 'exSpecial2') {
+        if (
+          f.currentMove === 'exSpecial1' ||
+          f.currentMove === 'exSpecial2' ||
+          f.currentMove === 'exFollowup'
+        ) {
           this.playExBurst();
           playedExBurst = true;
-        } else if (f.currentMove === 'special2') {
+        } else if (
+          f.currentMove === 'special2' ||
+          f.currentMove === 'specialDown' ||
+          f.currentMove === 'airSpecial2'
+        ) {
           if (f.fighterId === 'kurogane') {
             this.playBladeSlash(false);
           } else {
             this.playRisingUppercut();
           }
-        } else if (f.currentMove === 'special1' && f.fighterId === 'raja') {
-          this.playKickWhoosh();
         } else if (
-          f.currentMove === 'light' ||
-          f.currentMove === 'heavy' ||
-          f.currentMove === 'kick' ||
-          f.currentMove === 'sweep' ||
-          f.currentMove === 'jumpAttack' ||
-          f.currentMove === 'throw'
+          f.currentMove === 'specialFwd' ||
+          f.currentMove === 'airSpecial1' ||
+          (f.currentMove === 'special1' && f.fighterId === 'raja')
         ) {
+          this.playKickWhoosh();
+        } else if (f.currentMove !== 'super' && f.currentMove !== 'special1') {
           this.playKickWhoosh();
         }
       }
@@ -1539,6 +1544,14 @@ export class ArcadeAudio {
           this.playExBurst();
           playedExBurst = true;
         }
+      } else if (ev.type === 'burstDash') {
+        this.playDash(false);
+        if (!playedExBurst) {
+          this.playExBurst();
+          playedExBurst = true;
+        }
+      } else if (ev.type === 'jumpCancel') {
+        this.playDash(false);
       } else if (ev.type === 'armorHit') {
         playedArmorHit = true;
       } else if (ev.type === 'superFlash') {

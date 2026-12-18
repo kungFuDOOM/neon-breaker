@@ -139,31 +139,131 @@ const STAGE_OPTIONS: Array<{
   },
 ];
 
-const SYSTEM_MECHANICS: Array<{ title: string; input: string; desc: string }> = [
+interface MoveGuideGroup {
+  title: string;
+  items: Array<{ title: string; input: string; desc: string }>;
+}
+
+const MOVE_LIST_GUIDE_GROUPS: MoveGuideGroup[] = [
   {
-    title: 'PERFECT PARRY',
-    input: 'TAP → ON HIT',
-    desc: 'Tap Forward right before impact for 0 damage, +15% meter, and punish advantage.',
+    title: 'REGULAR COMBOS & COMMAND NORMALS',
+    items: [
+      {
+        title: 'RAPID MARTIAL STRING',
+        input: 'X > X > X',
+        desc: '3-hit rapid string from jab into cross and snap finisher; cancels into Specials.',
+      },
+      {
+        title: 'KICK COMBO',
+        input: 'A > A > Y',
+        desc: 'High kick into spinning back kick and heavy knockdown finisher.',
+      },
+      {
+        title: 'CLASSIC GATLING',
+        input: 'X > A > Y',
+        desc: 'Responsive normal chain with forward micro-step; cancels into Specials or RT Super.',
+      },
+      {
+        title: 'LOW INTO LAUNCHER',
+        input: '↓+X > ↓+X > A > ↓+Y',
+        desc: 'Fast low jab starter chaining directly into the air-pop launcher.',
+      },
+      {
+        title: 'OVERHEAD STRIKE',
+        input: '→ + X',
+        desc: 'Advancing overhead strike that breaks crouching block.',
+      },
+      {
+        title: 'LUNGING STEP KICK',
+        input: '→ + A',
+        desc: 'Forward lunging kick/knee that closes space and chains into Y or Specials.',
+      },
+      {
+        title: 'WALL-BOUNCE SMASH',
+        input: '→ + Y',
+        desc: 'Heavy smash ender that launches foes into the stage wall for a Wall Bounce.',
+      },
+      {
+        title: 'LOW SWEEP',
+        input: '↓ + A',
+        desc: 'Low sweep for a hard knockdown; must be crouch-blocked.',
+      },
+    ],
   },
   {
-    title: 'DASH / BACKDASH',
-    input: '2× → / 2× ←',
-    desc: 'Double-tap Forward to rush in or Back to evade with 8f strike invulnerability.',
+    title: 'AIR COMBOS (JUMP-CANCEL AIR RAVE)',
+    items: [
+      {
+        title: 'JUMP-CANCEL LAUNCH',
+        input: '↓+Y (HIT) > ↑',
+        desc: 'Press Up on hit of ↓+Y to jump-cancel recovery toward the launched opponent.',
+      },
+      {
+        title: 'FULL AIR RAVE',
+        input: 'j.X > j.A > j.Y > AIR B/RB',
+        desc: 'Chain air normals with gentle juggle gravity and finish with Air B or Air RB.',
+      },
+    ],
   },
   {
-    title: 'THROW & TECH',
-    input: 'THROW / L + K',
-    desc: 'Breaks guarding opponents up close. Press Throw right as you are grabbed to Tech.',
+    title: 'SPECIAL COMBINATIONS & CANCELS',
+    items: [
+      {
+        title: 'SPECIAL-TO-SPECIAL',
+        input: 'B > RB / RB > B',
+        desc: 'Cancel any Special on hit into another Special (up to 2 cancels per combo).',
+      },
+      {
+        title: 'DIRECTIONAL SPECIALS',
+        input: '→ + B / ↓ + B',
+        desc: 'Use →+B for an advancing rush special and ↓+B for a low or anti-air variant.',
+      },
+      {
+        title: 'AIR SPECIALS',
+        input: 'AIR B / AIR RB',
+        desc: 'Execute fighter-specific aerial specials to extend or end Air Raves.',
+      },
+      {
+        title: 'SPECIAL > EX FOLLOW-UP',
+        input: 'SP HIT > LT (25%)',
+        desc: 'Press LT on hit of any Special (ground or air) for an armored EX follow-up hit.',
+      },
+      {
+        title: 'SPECIAL > SUPER CANCEL',
+        input: 'SP / EX HIT > RT (100%)',
+        desc: 'Cancel directly from any Special or EX hit into your fighter Super cut-in.',
+      },
+      {
+        title: 'BURST DASH CANCEL',
+        input: 'HIT > 2x→ / →+LT (25%)',
+        desc: 'Dash-cancel Heavy or Special hit recovery with a cyan/gold spark burst to extend combos.',
+      },
+    ],
   },
   {
-    title: 'EX OVERDRIVE',
-    input: 'EX+SP / H+SP',
-    desc: 'Spend 50% Super Meter for armored, faster, or multi-hit powered-up Specials.',
-  },
-  {
-    title: 'WALL BOUNCE',
-    input: 'EX SP / CORNER',
-    desc: 'Land EX Specials, Oni Charge, EX Tiger Knee, or Void Iaijutsu near the corner to bounce & extend combos.',
+    title: 'UNIVERSAL MECHANICS',
+    items: [
+      {
+        title: 'PERFECT PARRY',
+        input: 'TAP → ON HIT',
+        desc: 'Tap Forward right before impact for 0 damage, +15% meter, and punish advantage.',
+      },
+      {
+        title: 'DASH / BACKDASH',
+        input: '2x → / 2x ←',
+        desc: 'Double-tap Forward to rush in or Back to evade with 8f strike invulnerability.',
+      },
+      {
+        title: 'THROW & TECH',
+        input: 'LB / X + A',
+        desc: 'Breaks guarding opponents up close. Press LB or X+A right as you are grabbed to Tech.',
+      },
+      {
+        title: 'EX OVERDRIVE',
+        input: 'LT + B / LT + RB (50%)',
+        desc: 'Spend 50% Super Meter for armored, faster, or multi-hit powered-up Specials.',
+      },
+    ],
   },
 ];
 
@@ -214,11 +314,35 @@ function getSignatureMoves(def: FighterDefinition): {
 
 function getMoveTag(entry: MoveListEntry): { label: string; cls: string } {
   if (entry.category === 'super') return { label: 'SUPER', cls: 'tag-super' };
-  if (entry.id === 'exSpecial1' || entry.id === 'exSpecial2') {
+  if (entry.id === 'exSpecial1' || entry.id === 'exSpecial2' || entry.id === 'exFollowup') {
     return { label: 'EX', cls: 'tag-ex' };
+  }
+  if (entry.id === 'airSpecial1' || entry.id === 'airSpecial2') {
+    return { label: 'AIR SP', cls: 'tag-special' };
   }
   if (entry.category === 'special') return { label: 'SPECIAL', cls: 'tag-special' };
   if (entry.category === 'throw') return { label: 'THROW', cls: 'tag-throw' };
+  if (
+    entry.id === 'airLight' ||
+    entry.id === 'airKick' ||
+    entry.id === 'airHeavy' ||
+    entry.id === 'jumpAttack'
+  ) {
+    return { label: 'AIR', cls: 'tag-air' };
+  }
+  if (entry.id === 'light3' || entry.id === 'kickFinisher') {
+    return { label: 'COMBO', cls: 'tag-combo' };
+  }
+  if (
+    entry.id === 'crouchLight' ||
+    entry.id === 'crouchHeavy' ||
+    entry.id === 'sweep' ||
+    entry.id === 'forwardLight' ||
+    entry.id === 'forwardKick' ||
+    entry.id === 'forwardHeavy'
+  ) {
+    return { label: 'CMD', cls: 'tag-cmd' };
+  }
   return { label: 'NORMAL', cls: 'tag-normal' };
 }
 
@@ -1513,15 +1637,22 @@ export class ArcadeHud {
       })
       .join('');
 
-    const systemRowsHtml = SYSTEM_MECHANICS.map(
-      (sys) => `
-        <div class="system-item">
-          <div class="system-item-head">
-            <span class="system-item-title">${sys.title}</span>
-            <span class="system-item-input">${sys.input}</span>
+    const systemRowsHtml = MOVE_LIST_GUIDE_GROUPS.map(
+      (group) => `
+        <div class="system-group-title">${group.title}</div>
+        ${group.items
+          .map(
+            (sys) => `
+          <div class="system-item">
+            <div class="system-item-head">
+              <span class="system-item-title">${sys.title}</span>
+              <span class="system-item-input">${sys.input}</span>
+            </div>
+            <div class="system-item-desc">${sys.desc}</div>
           </div>
-          <div class="system-item-desc">${sys.desc}</div>
-        </div>
+        `,
+          )
+          .join('')}
       `,
     ).join('');
 
@@ -1572,12 +1703,12 @@ export class ArcadeHud {
             </div>
 
             <div class="movelist-system-col">
-              <div class="movelist-section-title">UNIVERSAL MECHANICS</div>
+              <div class="movelist-section-title">COMBOS, AIR RAVE & CANCELS</div>
               <div class="system-list">
                 ${systemRowsHtml}
               </div>
               <div class="movelist-pad-ref">
-                <strong>GAMEPAD:</strong> X/Y/A/B = L/H/K/SP1 · LB = Throw · RB = SP2 · LT = EX · RT = Super · Start = Pause
+                <strong>XBOX / PAD:</strong> X = Light · Y = Heavy · A = Kick · B = SP1 · LB = Throw · RB = SP2 · LT = EX · RT = Super · Start = Pause
               </div>
             </div>
           </div>

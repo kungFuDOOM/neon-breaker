@@ -1,6 +1,7 @@
 import { getFighterDef } from './fighters';
 import {
   createEmptyInput,
+  EX_FOLLOWUP_METER_COST,
   EX_METER_COST,
   GameState,
   InputState,
@@ -235,8 +236,11 @@ export function computeAiInput(
       (guardMode === 'afterFirstHit' && self.trainingGuardActive);
     if (shouldGuard) {
       applyDirection(input, self.facing, 'backward');
-      if (opp.state === 'attack' && opp.currentMove === 'sweep') {
-        input.down = true;
+      if (opp.state === 'attack' && opp.currentMove) {
+        const oppMoveDef = getFighterDef(opp.fighterId).moves[opp.currentMove];
+        if (oppMoveDef?.hitHeight === 'low') {
+          input.down = true;
+        }
       }
     }
     return input;
@@ -314,96 +318,206 @@ export function computeAiInput(
     }
   }
 
-  // Hit-confirm combo cancel: when our normal lands, chain or cancel into Launcher, Special, EX Special, or Super.
+  // Hit-confirm combo cancel: when our normal/special lands, chain strings, Jump-Cancel Air Rave,
+  // Special-to-Special, EX Follow-up (25 meter), EX Special (50 meter), or Super (100 meter).
   if (
     self.state === 'attack' &&
     self.moveHitLanded &&
     self.currentMove &&
-    (self.currentMove === 'light' ||
-      self.currentMove === 'heavy' ||
-      self.currentMove === 'kick' ||
-      self.currentMove === 'crouchHeavy') &&
     state.hitstopFrames === 0 &&
     ai.decisionCooldown <= 3
   ) {
-    if (
-      self.superMeter >= MAX_SUPER_METER &&
-      dist < (isBoss ? 520 : isZoner ? 340 : isMuayThai ? 220 : 190) &&
-      nextRand(ai) < tuning.superUseChance
-    ) {
-      input.super = true;
-      ai.decisionCooldown = randRangeInt(ai, 14, 22);
-      return input;
-    }
-    if (
-      self.currentMove === 'heavy' &&
-      dist < 135 &&
-      nextRand(ai) < tuning.cancelComboChance * 0.45
-    ) {
-      // Chain Heavy into ↓ + H air-pop launcher for anime juggle follow-ups!
-      input.down = true;
-      input.heavy = true;
-      ai.decisionCooldown = 2;
-      return input;
-    }
-    if (nextRand(ai) < tuning.cancelComboChance) {
-      const useEx =
-        self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance;
-      if (isZoner) {
-        // Nyx cancels normals cleanly into Plasma Railbeam / EX Hyper Railbeam!
-        if (useEx) {
-          input.exBtn = true;
-        }
-        input.special1 = true;
-        ai.projectileCooldown = 36;
-      } else if (isNinja) {
-        // Kage cancels into Crescent Dive Kick or Shadow Blink cross-up!
-        if (useEx) {
-          input.exBtn = true;
-        }
-        if (nextRand(ai) < 0.65) {
-          input.special2 = true;
-        } else {
-          input.special1 = true;
-        }
-        ai.projectileCooldown = 32;
-      } else if (isMuayThai) {
-        // Raja cancels normals into Tiger Knee Crush or Cyclone Elbow / EX variants!
-        if (useEx) {
-          input.exBtn = true;
-        }
-        if (dist < 130 && nextRand(ai) < 0.62) {
-          input.special2 = true;
-        } else {
-          input.special1 = true;
-        }
-      } else if (isBoss) {
-        // Kurogane cancels Odachi normals into Iaijutsu Dimension Slash or Crimson Crescent!
-        if (useEx) {
-          input.exBtn = true;
-        }
-        if (dist < 215 && nextRand(ai) < 0.68) {
-          input.special2 = true;
-        } else {
-          input.special1 = true;
-          ai.projectileCooldown = 44;
-        }
-      } else if (dist < 130 && nextRand(ai) < (isPower ? 0.72 : 0.55)) {
-        if (useEx) {
-          input.exBtn = true;
-        }
-        input.special2 = true;
-      } else {
-        if (useEx) {
-          input.exBtn = true;
-        }
-        input.special1 = true;
-        ai.projectileCooldown = 40;
+    // 1. Air Rave chain when airborne: airLight -> airKick -> airHeavy -> airSpecial1 / airSpecial2
+    if (!self.grounded) {
+      if (self.currentMove === 'airLight') {
+        input.kick = true;
+        ai.decisionCooldown = 2;
+        return input;
       }
-      ai.decisionCooldown = randRangeInt(ai, 14, 22);
-      return input;
+      if (self.currentMove === 'airKick') {
+        input.heavy = true;
+        ai.decisionCooldown = 2;
+        return input;
+      }
+      if (self.currentMove === 'airHeavy') {
+        if (nextRand(ai) < 0.5) {
+          input.special1 = true;
+        } else {
+          input.special2 = true;
+        }
+        ai.decisionCooldown = 6;
+        return input;
+      }
+      if (
+        (self.currentMove === 'airSpecial1' || self.currentMove === 'airSpecial2') &&
+        self.superMeter >= EX_FOLLOWUP_METER_COST &&
+        nextRand(ai) < tuning.exUseChance * 0.55
+      ) {
+        input.exBtn = true;
+        ai.decisionCooldown = 12;
+        return input;
+      }
     }
-    ai.decisionCooldown = 12;
+
+    // 2. Grounded Special-to-Special Rekka / EX Follow-up / Super Cancel
+    if (
+      self.grounded &&
+      (self.currentMove === 'special1' ||
+        self.currentMove === 'special2' ||
+        self.currentMove === 'specialFwd' ||
+        self.currentMove === 'specialDown')
+    ) {
+      if (
+        self.superMeter >= MAX_SUPER_METER &&
+        dist < (isBoss ? 520 : isZoner ? 340 : 210) &&
+        nextRand(ai) < tuning.superUseChance
+      ) {
+        input.super = true;
+        ai.decisionCooldown = randRangeInt(ai, 14, 22);
+        return input;
+      }
+      if (
+        self.superMeter >= EX_FOLLOWUP_METER_COST &&
+        dist < 155 &&
+        nextRand(ai) < tuning.exUseChance * 0.6
+      ) {
+        input.exBtn = true;
+        ai.decisionCooldown = randRangeInt(ai, 12, 18);
+        return input;
+      }
+      if (self.specialCancelsUsed < 1 && dist < 155 && nextRand(ai) < tuning.cancelComboChance * 0.65) {
+        if (self.currentMove === 'special2') {
+          applyDirection(input, self.facing, 'forward');
+          input.special1 = true;
+        } else {
+          input.special2 = true;
+        }
+        ai.decisionCooldown = randRangeInt(ai, 10, 16);
+        return input;
+      }
+    }
+
+    // 3. Grounded Normal chains (X -> X -> X, A -> A -> Y, Down+Y -> Jump Cancel, Specials)
+    if (
+      self.grounded &&
+      (self.currentMove === 'light' ||
+        self.currentMove === 'light2' ||
+        self.currentMove === 'light3' ||
+        self.currentMove === 'crouchLight' ||
+        self.currentMove === 'heavy' ||
+        self.currentMove === 'kick' ||
+        self.currentMove === 'kick2' ||
+        self.currentMove === 'forwardKick' ||
+        self.currentMove === 'crouchHeavy')
+    ) {
+      if (
+        self.superMeter >= MAX_SUPER_METER &&
+        dist < (isBoss ? 520 : isZoner ? 340 : isMuayThai ? 220 : 190) &&
+        nextRand(ai) < tuning.superUseChance
+      ) {
+        input.super = true;
+        ai.decisionCooldown = randRangeInt(ai, 14, 22);
+        return input;
+      }
+      if (
+        self.currentMove === 'crouchHeavy' &&
+        dist < 155 &&
+        nextRand(ai) < tuning.cancelComboChance * 0.62
+      ) {
+        // Jump-Cancel Down+Y launcher into Air Rave!
+        input.up = true;
+        ai.decisionCooldown = 2;
+        return input;
+      }
+      if (
+        (self.currentMove === 'light' || self.currentMove === 'light2') &&
+        dist < 130 &&
+        nextRand(ai) < tuning.cancelComboChance * 0.55
+      ) {
+        input.light = true;
+        ai.decisionCooldown = 2;
+        return input;
+      }
+      if (self.currentMove === 'kick' && dist < 140 && nextRand(ai) < tuning.cancelComboChance * 0.5) {
+        input.kick = true;
+        ai.decisionCooldown = 2;
+        return input;
+      }
+      if (self.currentMove === 'kick2' && dist < 145 && nextRand(ai) < tuning.cancelComboChance * 0.7) {
+        input.heavy = true;
+        ai.decisionCooldown = 3;
+        return input;
+      }
+      if (
+        self.currentMove === 'heavy' &&
+        dist < 135 &&
+        nextRand(ai) < tuning.cancelComboChance * 0.45
+      ) {
+        // Chain Heavy into Down + Y air-pop launcher for anime juggle follow-ups!
+        input.down = true;
+        input.heavy = true;
+        ai.decisionCooldown = 2;
+        return input;
+      }
+      if (nextRand(ai) < tuning.cancelComboChance) {
+        const useEx =
+          self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance;
+        if (isZoner) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          input.special1 = true;
+          ai.projectileCooldown = 36;
+        } else if (isNinja) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          if (nextRand(ai) < 0.65) {
+            input.special2 = true;
+          } else {
+            input.special1 = true;
+          }
+          ai.projectileCooldown = 32;
+        } else if (isMuayThai) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          if (dist < 130 && nextRand(ai) < 0.62) {
+            input.special2 = true;
+          } else {
+            input.special1 = true;
+          }
+        } else if (isBoss) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          if (dist < 215 && nextRand(ai) < 0.68) {
+            input.special2 = true;
+          } else {
+            input.special1 = true;
+            ai.projectileCooldown = 44;
+          }
+        } else if (dist < 130 && nextRand(ai) < (isPower ? 0.72 : 0.55)) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          input.special2 = true;
+        } else if (!useEx && dist < 160 && nextRand(ai) < 0.35) {
+          // Use Forward+B rush special variant
+          applyDirection(input, self.facing, 'forward');
+          input.special1 = true;
+        } else {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          input.special1 = true;
+          ai.projectileCooldown = 40;
+        }
+        ai.decisionCooldown = randRangeInt(ai, 14, 22);
+        return input;
+      }
+      ai.decisionCooldown = 12;
+    }
   }
 
   // Punish opportunity after a successful Perfect Parry!
@@ -425,9 +539,13 @@ export function computeAiInput(
     return input;
   }
 
-  // Air attack during our own jump-in.
-  if (!self.grounded && self.state === 'jump' && self.vy > -3 && dist < 135) {
-    if (nextRand(ai) < 0.35) {
+  // Air attack during our own jump-in or jump-cancel chase.
+  if (!self.grounded && self.state === 'jump' && dist < 140) {
+    if (!opp.grounded && opp.state === 'hitstun' && self.stateFrame >= 4) {
+      input.light = true;
+      return input;
+    }
+    if (self.vy > -3 && nextRand(ai) < 0.35) {
       input.kick = true;
       return input;
     }
@@ -611,8 +729,12 @@ export function computeAiInput(
         ai.dashSequence = ['none', 'backward', 'none', 'backward'];
         return input;
       } else if (nextRand(ai) < tuning.blockChance) {
-        const oppDoingLow = opp.state === 'attack' && opp.currentMove === 'sweep';
-        const oppOverhead = !opp.grounded;
+        const oppMoveDef =
+          opp.state === 'attack' && opp.currentMove
+            ? getFighterDef(opp.fighterId).moves[opp.currentMove]
+            : null;
+        const oppDoingLow = oppMoveDef?.hitHeight === 'low';
+        const oppOverhead = !opp.grounded || oppMoveDef?.hitHeight === 'overhead';
         if (oppOverhead) {
           ai.intent = 'blockStand';
         } else if (oppDoingLow && nextRand(ai) < 0.7) {

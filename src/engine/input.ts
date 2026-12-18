@@ -58,11 +58,23 @@ export interface TouchElements {
   buttonsZoneEl: HTMLElement;
 }
 
+export type GamepadMenuAction =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'confirm'
+  | 'back'
+  | 'lb'
+  | 'rb'
+  | 'start';
+
 export interface InputCallbacks {
   onFirstGesture?: () => void;
   onPauseToggle?: () => void;
   onTouchVisibilityChange?: (visible: boolean) => void;
   onGamepadConnectionChange?: (connectedCount: number) => void;
+  onGamepadMenuAction?: (action: GamepadMenuAction) => boolean;
 }
 
 function isGamepadBtnPressed(pad: Gamepad, index: number, analog = false): boolean {
@@ -178,13 +190,17 @@ export class InputManager {
 
   // Standard Web Gamepad API state (Bluetooth Xbox / PlayStation / Nintendo / iOS controllers)
   private connectedGamepadCount = 0;
+  private gamepadAutoHideTouch = false;
   private prevPadStartPressed: [boolean, boolean] = [false, false];
+  private prevMenuBtns = { confirm: false, back: false, lb: false, rb: false };
+  private menuDirHoldFrames = { up: 0, down: 0, left: 0, right: 0 };
   private cachedPadInputs: [InputState, InputState] = [createEmptyInput(), createEmptyInput()];
 
   private onFirstGesture?: () => void;
   private onPauseToggle?: () => void;
   private onTouchVisibilityChange?: (visible: boolean) => void;
   private onGamepadConnectionChange?: (connectedCount: number) => void;
+  private onGamepadMenuAction?: (action: GamepadMenuAction) => boolean;
 
   constructor(els: TouchElements, callbacks: InputCallbacks = {}) {
     this.els = els;
@@ -192,12 +208,19 @@ export class InputManager {
     this.onPauseToggle = callbacks.onPauseToggle;
     this.onTouchVisibilityChange = callbacks.onTouchVisibilityChange;
     this.onGamepadConnectionChange = callbacks.onGamepadConnectionChange;
+    this.onGamepadMenuAction = callbacks.onGamepadMenuAction;
     this.superBtnEl = els.buttonsZoneEl.querySelector<HTMLElement>('[data-action="super"]');
     this.exBtnEl = els.buttonsZoneEl.querySelector<HTMLElement>('[data-action="exBtn"]');
 
     this.bindKeyboard();
     this.bindTouchControls();
     this.bindGamepadEvents();
+    window.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.pointerType === 'touch' && this.gamepadAutoHideTouch) {
+        this.gamepadAutoHideTouch = false;
+        this.updateAutoTouchVisibility();
+      }
+    }, { passive: true });
     this.updateAutoTouchVisibility();
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleResize);
@@ -276,6 +299,10 @@ export class InputManager {
     const count = pads.length;
     if (count !== this.connectedGamepadCount) {
       this.connectedGamepadCount = count;
+      if (count === 0 && this.gamepadAutoHideTouch) {
+        this.gamepadAutoHideTouch = false;
+        this.updateAutoTouchVisibility();
+      }
       if (this.onGamepadConnectionChange) {
         this.onGamepadConnectionChange(count);
       }
@@ -297,16 +324,56 @@ export class InputManager {
     this.prevPadStartPressed[0] = start0;
     this.prevPadStartPressed[1] = start1;
 
-    if (
+    const anyActivity =
       hasAnyGamepadActivity(this.cachedPadInputs[0]) ||
       (this.mode === 'local2p' && hasAnyGamepadActivity(this.cachedPadInputs[1])) ||
-      freshStart
-    ) {
+      freshStart;
+
+    if (anyActivity) {
       if (this.onFirstGesture) this.onFirstGesture();
+      if (this.touchOverride === null && !this.gamepadAutoHideTouch) {
+        this.gamepadAutoHideTouch = true;
+        this.updateAutoTouchVisibility();
+      }
     }
 
-    if (freshStart && this.onPauseToggle) {
-      this.onPauseToggle();
+    // Edge-triggered & repeat-debounced menu navigation on Pad 0
+    if (pad0 && this.onGamepadMenuAction) {
+      const p0 = this.cachedPadInputs[0];
+      const dirs: Array<'up' | 'down' | 'left' | 'right'> = ['up', 'down', 'left', 'right'];
+      for (const d of dirs) {
+        if (p0[d]) {
+          this.menuDirHoldFrames[d] += 1;
+          const f = this.menuDirHoldFrames[d];
+          if (f === 1 || (f >= 20 && (f - 20) % 8 === 0)) {
+            this.onGamepadMenuAction(d);
+          }
+        } else {
+          this.menuDirHoldFrames[d] = 0;
+        }
+      }
+
+      const confirm = isGamepadBtnPressed(pad0, 0); // Xbox A
+      const back = isGamepadBtnPressed(pad0, 1);    // Xbox B
+      const lb = isGamepadBtnPressed(pad0, 4);      // Xbox LB
+      const rb = isGamepadBtnPressed(pad0, 5);      // Xbox RB
+
+      if (confirm && !this.prevMenuBtns.confirm) this.onGamepadMenuAction('confirm');
+      if (back && !this.prevMenuBtns.back) this.onGamepadMenuAction('back');
+      if (lb && !this.prevMenuBtns.lb) this.onGamepadMenuAction('lb');
+      if (rb && !this.prevMenuBtns.rb) this.onGamepadMenuAction('rb');
+
+      this.prevMenuBtns = { confirm, back, lb, rb };
+    } else {
+      this.prevMenuBtns = { confirm: false, back: false, lb: false, rb: false };
+      this.menuDirHoldFrames = { up: 0, down: 0, left: 0, right: 0 };
+    }
+
+    if (freshStart) {
+      const handledByMenu = this.onGamepadMenuAction ? this.onGamepadMenuAction('start') : false;
+      if (!handledByMenu && this.onPauseToggle) {
+        this.onPauseToggle();
+      }
     }
   }
 
@@ -357,7 +424,7 @@ export class InputManager {
   }
 
   private updateAutoTouchVisibility(): void {
-    const next = this.touchOverride !== null ? this.touchOverride : this.detectTouchEnvironment();
+    const next = this.touchOverride !== null ? this.touchOverride : (this.detectTouchEnvironment() && !this.gamepadAutoHideTouch);
     const changed = next !== this.touchActive;
     this.touchActive = next;
     this.els.shellEl.classList.toggle('touch-active', this.touchActive);

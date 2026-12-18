@@ -1,4 +1,5 @@
 import {
+  EX_FOLLOWUP_METER_COST,
   EX_METER_COST,
   FighterDefinition,
   FighterId,
@@ -10,12 +11,31 @@ import {
   MoveDefinition,
   MoveHitWindow,
   MoveId,
+  MoveListEntry,
   MoveSpriteAnim,
   MoveStrength,
   MoveTeleportSpec,
   MoveVelocityImpulse,
   ProjectileSpawnSpec,
 } from './types';
+
+type BaseMoveId =
+  | 'light'
+  | 'heavy'
+  | 'kick'
+  | 'crouchHeavy'
+  | 'sweep'
+  | 'jumpAttack'
+  | 'throw'
+  | 'special1'
+  | 'special2'
+  | 'exSpecial1'
+  | 'exSpecial2'
+  | 'super';
+
+type BaseFighterDefinition = Omit<FighterDefinition, 'moves'> & {
+  moves: Record<BaseMoveId, MoveDefinition>;
+};
 
 interface SingleHitMoveConfig {
   id: MoveId;
@@ -38,7 +58,9 @@ interface SingleHitMoveConfig {
   knockdown?: boolean;
   wallBounce?: boolean;
   launcher?: boolean;
+  jumpCancelable?: boolean;
   microStepVx?: number;
+  hitstop?: number;
   isEx?: boolean;
   isThrow?: boolean;
   throwRange?: number;
@@ -59,7 +81,7 @@ interface SingleHitMoveConfig {
 }
 
 function createSingleHitMove(cfg: SingleHitMoveConfig): MoveDefinition {
-  const hitstop = HITSTOP_BY_STRENGTH[cfg.strength];
+  const hitstop = cfg.hitstop ?? HITSTOP_BY_STRENGTH[cfg.strength];
   const chipDamage = cfg.chipDamage ?? 0;
   const knockbackY = cfg.knockbackY ?? 0;
   const knockdown = cfg.knockdown ?? false;
@@ -111,6 +133,7 @@ function createSingleHitMove(cfg: SingleHitMoveConfig): MoveDefinition {
     knockdown,
     wallBounce: cfg.wallBounce,
     launcher: cfg.launcher,
+    jumpCancelable: cfg.jumpCancelable,
     microStepVx: cfg.microStepVx,
     isEx: cfg.isEx,
     isThrow: cfg.isThrow,
@@ -134,7 +157,7 @@ function createSingleHitMove(cfg: SingleHitMoveConfig): MoveDefinition {
   };
 }
 
-export const KAEL_DEF: FighterDefinition = {
+const KAEL_BASE: BaseFighterDefinition = {
   id: 'kael',
   name: 'KAEL',
   title: 'BLAZE FIST',
@@ -784,9 +807,9 @@ export const KAEL_DEF: FighterDefinition = {
       projectile: {
         spawnFrame: 23,
         offsetX: 64,
-        offsetY: -84,
-        width: 110,
-        height: 92,
+        offsetY: -104,
+        width: 116,
+        height: 128,
         speedX: 11.8,
         speedY: 0,
         damage: 75,
@@ -818,7 +841,7 @@ export const KAEL_DEF: FighterDefinition = {
   },
 };
 
-export const YUMI_DEF: FighterDefinition = {
+const YUMI_BASE: BaseFighterDefinition = {
   id: 'yumi',
   name: 'YUMI',
   title: 'NEON EDGE',
@@ -1511,7 +1534,7 @@ export const YUMI_DEF: FighterDefinition = {
   },
 };
 
-export const GAIUS_DEF: FighterDefinition = {
+const GAIUS_BASE: BaseFighterDefinition = {
   id: 'gaius',
   name: 'GAIUS',
   title: 'IRON ONI',
@@ -2166,7 +2189,7 @@ export const GAIUS_DEF: FighterDefinition = {
   },
 };
 
-export const NYX_DEF: FighterDefinition = {
+const NYX_BASE: BaseFighterDefinition = {
   id: 'nyx',
   name: 'NYX',
   title: 'NEON PULSE',
@@ -2800,7 +2823,7 @@ export const NYX_DEF: FighterDefinition = {
   },
 };
 
-export const KAGE_DEF: FighterDefinition = {
+const KAGE_BASE: BaseFighterDefinition = {
   id: 'kage',
   name: 'KAGE',
   title: 'SHADOW FANG',
@@ -3586,7 +3609,7 @@ export const KAGE_DEF: FighterDefinition = {
   },
 };
 
-export const RAJA_DEF: FighterDefinition = {
+const RAJA_BASE: BaseFighterDefinition = {
   id: 'raja',
   name: 'RAJA',
   title: 'IRON TIGER',
@@ -4330,7 +4353,7 @@ export const RAJA_DEF: FighterDefinition = {
   },
 };
 
-export const KUROGANE_DEF: FighterDefinition = {
+const KUROGANE_BASE: BaseFighterDefinition = {
   id: 'kurogane',
   name: 'KUROGANE',
   title: 'MECHA RONIN',
@@ -4985,6 +5008,1555 @@ export const KUROGANE_DEF: FighterDefinition = {
     },
   },
 };
+
+interface FighterExpansionSpec {
+  light2: { name: string; displayName: string; startup: number; recovery: number; damage: number; reachBonus?: number };
+  light3: { name: string; displayName: string; startup: number; recovery: number; damage: number; reachBonus?: number };
+  kick2: { name: string; displayName: string; startup: number; recovery: number; damage: number; reachBonus?: number };
+  kickFinisher: { name: string; displayName: string; startup: number; recovery: number; damage: number; reachBonus?: number };
+  crouchLight: { name: string; displayName: string; startup: number; damage: number; reachBonus?: number };
+  forwardLight: { name: string; displayName: string; desc: string; startup: number; damage: number; lungeVx: number; reachBonus?: number };
+  forwardKick: { name: string; displayName: string; desc: string; startup: number; damage: number; lungeVx: number; reachBonus?: number };
+  forwardHeavy: { name: string; displayName: string; desc: string; startup: number; damage: number; lungeVx: number; reachBonus?: number };
+  airLight: { name: string; displayName: string; damage: number };
+  airKick: { name: string; displayName: string };
+  airHeavy: { name: string; displayName: string; damage: number };
+  specialFwd: {
+    name: string;
+    displayName: string;
+    desc: string;
+    startup: number;
+    active: number;
+    recovery: number;
+    damage: number;
+    chipDamage: number;
+    lungeVx: number;
+    hitbox: LocalBox;
+    armorFrames?: { start: number; end: number; maxHits?: number };
+    knockdown?: boolean;
+  };
+  specialDown: {
+    name: string;
+    displayName: string;
+    desc: string;
+    startup: number;
+    active: number;
+    recovery: number;
+    damage: number;
+    chipDamage: number;
+    hitHeight: HitHeight;
+    lungeVx?: number;
+    launcher?: boolean;
+    knockbackY?: number;
+    hitbox: LocalBox;
+    projectile?: ProjectileSpawnSpec;
+  };
+  airSpecial1: {
+    name: string;
+    displayName: string;
+    desc: string;
+    startup: number;
+    active: number;
+    recovery: number;
+    damage: number;
+    chipDamage: number;
+    hitbox: LocalBox | null;
+    velocityImpulses?: MoveVelocityImpulse[];
+    projectile?: ProjectileSpawnSpec;
+  };
+  airSpecial2: {
+    name: string;
+    displayName: string;
+    desc: string;
+    startup: number;
+    active: number;
+    recovery: number;
+    damage: number;
+    chipDamage: number;
+    hitbox: LocalBox;
+    velocityImpulses: MoveVelocityImpulse[];
+  };
+  exFollowup: {
+    name: string;
+    displayName: string;
+    desc: string;
+    damage: number;
+    reachBonus?: number;
+  };
+}
+
+function normalizeXboxInput(id: BaseMoveId, original: string): string {
+  switch (id) {
+    case 'light':
+      return 'X';
+    case 'heavy':
+      return 'Y';
+    case 'kick':
+      return 'A';
+    case 'crouchHeavy':
+      return '↓ + Y';
+    case 'sweep':
+      return '↓ + A';
+    case 'throw':
+      return 'LB / X+A';
+    case 'special1':
+      return 'B / ↓↘→+X';
+    case 'special2':
+      return 'RB / ↑+B';
+    case 'exSpecial1':
+      return 'LT + B';
+    case 'exSpecial2':
+      return 'LT + RB';
+    case 'super':
+      return 'RT';
+    default:
+      return original;
+  }
+}
+
+function expandFighterDef(
+  base: BaseFighterDefinition,
+  spec: FighterExpansionSpec,
+): FighterDefinition {
+  const reachLight = spec.light2.reachBonus ?? 0;
+  const reachL3 = spec.light3.reachBonus ?? 0;
+  const reachK2 = spec.kick2.reachBonus ?? 0;
+  const reachKF = spec.kickFinisher.reachBonus ?? 0;
+  const reachCL = spec.crouchLight.reachBonus ?? 0;
+  const reachFL = spec.forwardLight.reachBonus ?? 0;
+  const reachFK = spec.forwardKick.reachBonus ?? 0;
+  const reachFH = spec.forwardHeavy.reachBonus ?? 0;
+  const reachExF = spec.exFollowup.reachBonus ?? 0;
+
+  const updatedCrouchHeavy: MoveDefinition = {
+    ...base.moves.crouchHeavy,
+    jumpCancelable: true,
+    hitstun: Math.max(base.moves.crouchHeavy.hitstun, 36),
+    hitWindows: base.moves.crouchHeavy.hitWindows.map((w) => ({
+      ...w,
+      hitstun: Math.max(w.hitstun, 36),
+      launcher: true,
+    })),
+  };
+
+  const light2 = createSingleHitMove({
+    id: 'light2',
+    name: spec.light2.name,
+    displayName: spec.light2.displayName,
+    category: 'normal',
+    strength: 'light',
+    startup: spec.light2.startup,
+    active: 3,
+    recovery: spec.light2.recovery,
+    hitHeight: 'mid',
+    damage: spec.light2.damage,
+    hitstun: 19,
+    blockstun: 11,
+    knockbackX: 4.2,
+    microStepVx: 5.8,
+    hitstop: 4,
+    hitbox: { offsetX: 60 + reachLight * 0.5, offsetY: -84, width: 82 + reachLight, height: 38 },
+    cancelInto: ['normal', 'special', 'super'],
+    meterGainOnWhiff: 2,
+    meterGainOnHit: 6,
+    meterGainOnBlock: 3,
+    anim: {
+      sheet: 'attacks',
+      frameIndex: 1,
+      windupFrame: { sheet: 'attacks', frameIndex: 0 },
+    },
+  });
+
+  const light3 = createSingleHitMove({
+    id: 'light3',
+    name: spec.light3.name,
+    displayName: spec.light3.displayName,
+    category: 'normal',
+    strength: 'heavy',
+    startup: spec.light3.startup,
+    active: 4,
+    recovery: spec.light3.recovery,
+    hitHeight: 'mid',
+    damage: spec.light3.damage,
+    hitstun: 24,
+    blockstun: 13,
+    knockbackX: 8.6,
+    microStepVx: 7.4,
+    hitstop: 6,
+    hitbox: { offsetX: 68 + reachL3 * 0.5, offsetY: -86, width: 94 + reachL3, height: 46 },
+    cancelInto: ['special', 'super'],
+    meterGainOnWhiff: 3,
+    meterGainOnHit: 9,
+    meterGainOnBlock: 4,
+    anim: {
+      sheet: 'attacks',
+      frameIndex: 2,
+      windupFrame: { sheet: 'attacks', frameIndex: 1 },
+    },
+  });
+
+  const kick2 = createSingleHitMove({
+    id: 'kick2',
+    name: spec.kick2.name,
+    displayName: spec.kick2.displayName,
+    category: 'normal',
+    strength: 'heavy',
+    startup: spec.kick2.startup,
+    active: 4,
+    recovery: spec.kick2.recovery,
+    hitHeight: 'mid',
+    damage: spec.kick2.damage,
+    hitstun: 23,
+    blockstun: 13,
+    knockbackX: 5.4,
+    microStepVx: 7.6,
+    hitstop: 6,
+    hitbox: { offsetX: 68 + reachK2 * 0.5, offsetY: -84, width: 96 + reachK2, height: 50 },
+    cancelInto: ['normal', 'special', 'super'],
+    meterGainOnWhiff: 3,
+    meterGainOnHit: 9,
+    meterGainOnBlock: 5,
+    anim: {
+      sheet: 'attacks',
+      frameIndex: 2,
+      windupFrame: { sheet: 'attacks', frameIndex: 0 },
+    },
+  });
+
+  const kickFinisher = createSingleHitMove({
+    id: 'kickFinisher',
+    name: spec.kickFinisher.name,
+    displayName: spec.kickFinisher.displayName,
+    category: 'normal',
+    strength: 'heavy',
+    startup: spec.kickFinisher.startup,
+    active: 4,
+    recovery: spec.kickFinisher.recovery,
+    hitHeight: 'mid',
+    damage: spec.kickFinisher.damage,
+    hitstun: 28,
+    blockstun: 15,
+    knockbackX: 11.4,
+    knockbackY: -8.2,
+    knockdown: true,
+    microStepVx: 8.4,
+    hitstop: 8,
+    hitbox: { offsetX: 72 + reachKF * 0.5, offsetY: -82, width: 102 + reachKF, height: 56 },
+    cancelInto: ['special', 'super'],
+    meterGainOnWhiff: 3,
+    meterGainOnHit: 12,
+    meterGainOnBlock: 6,
+    anim: {
+      sheet: 'attacks',
+      frameIndex: 1,
+      windupFrame: { sheet: 'attacks', frameIndex: 2 },
+    },
+  });
+
+  const crouchLight = createSingleHitMove({
+    id: 'crouchLight',
+    name: spec.crouchLight.name,
+    displayName: spec.crouchLight.displayName,
+    category: 'normal',
+    strength: 'light',
+    startup: spec.crouchLight.startup,
+    active: 3,
+    recovery: 5,
+    hitHeight: 'low',
+    damage: spec.crouchLight.damage,
+    hitstun: 17,
+    blockstun: 10,
+    knockbackX: 3.1,
+    microStepVx: 4.8,
+    hitstop: 3,
+    hitbox: { offsetX: 58 + reachCL * 0.5, offsetY: -26, width: 78 + reachCL, height: 34 },
+    cancelInto: ['normal', 'special', 'super'],
+    meterGainOnWhiff: 2,
+    meterGainOnHit: 5,
+    meterGainOnBlock: 3,
+    anim: { sheet: 'attacks', frameIndex: 3 },
+  });
+
+  const forwardLight = createSingleHitMove({
+    id: 'forwardLight',
+    name: spec.forwardLight.name,
+    displayName: spec.forwardLight.displayName,
+    category: 'normal',
+    strength: 'heavy',
+    startup: spec.forwardLight.startup,
+    active: 4,
+    recovery: 12,
+    hitHeight: 'overhead',
+    damage: spec.forwardLight.damage,
+    hitstun: 22,
+    blockstun: 13,
+    knockbackX: 5.8,
+    microStepVx: 7.0,
+    hitstop: 7,
+    hitbox: { offsetX: 64 + reachFL * 0.5, offsetY: -78, width: 88 + reachFL, height: 64 },
+    cancelInto: ['special', 'super'],
+    meterGainOnWhiff: 3,
+    meterGainOnHit: 9,
+    meterGainOnBlock: 5,
+    velocityImpulses: [{ frame: 2, vx: spec.forwardLight.lungeVx }],
+    anim: {
+      sheet: 'attacks',
+      frameIndex: 1,
+      windupFrame: { sheet: 'attacks', frameIndex: 0 },
+    },
+  });
+
+  const forwardKick = createSingleHitMove({
+    id: 'forwardKick',
+    name: spec.forwardKick.name,
+    displayName: spec.forwardKick.displayName,
+    category: 'normal',
+    strength: 'heavy',
+    startup: spec.forwardKick.startup,
+    active: 5,
+    recovery: 11,
+    hitHeight: 'mid',
+    damage: spec.forwardKick.damage,
+    hitstun: 23,
+    blockstun: 13,
+    knockbackX: 6.4,
+    microStepVx: 8.2,
+    hitstop: 7,
+    hitbox: { offsetX: 70 + reachFK * 0.5, offsetY: -78, width: 96 + reachFK, height: 50 },
+    cancelInto: ['normal', 'special', 'super'],
+    meterGainOnWhiff: 3,
+    meterGainOnHit: 10,
+    meterGainOnBlock: 5,
+    velocityImpulses: [{ frame: 2, vx: spec.forwardKick.lungeVx }],
+    anim: {
+      sheet: 'attacks',
+      frameIndex: 2,
+      windupFrame: { sheet: 'walk', frameIndex: 1 },
+    },
+  });
+
+  const forwardHeavy = createSingleHitMove({
+    id: 'forwardHeavy',
+    name: spec.forwardHeavy.name,
+    displayName: spec.forwardHeavy.displayName,
+    category: 'normal',
+    strength: 'heavy',
+    startup: spec.forwardHeavy.startup,
+    active: 4,
+    recovery: 15,
+    hitHeight: 'mid',
+    damage: spec.forwardHeavy.damage,
+    hitstun: 34,
+    blockstun: 15,
+    knockbackX: 16.5,
+    knockbackY: -6.8,
+    knockdown: false,
+    wallBounce: true,
+    microStepVx: 8.6,
+    hitstop: 8,
+    hitbox: { offsetX: 72 + reachFH * 0.5, offsetY: -82, width: 100 + reachFH, height: 54 },
+    cancelInto: ['special', 'super'],
+    meterGainOnWhiff: 3,
+    meterGainOnHit: 12,
+    meterGainOnBlock: 6,
+    velocityImpulses: [{ frame: 3, vx: spec.forwardHeavy.lungeVx }],
+    anim: {
+      sheet: 'attacks',
+      frameIndex: 1,
+      windupFrame: { sheet: 'attacks', frameIndex: 0 },
+    },
+  });
+
+  const airLight = createSingleHitMove({
+    id: 'airLight',
+    name: spec.airLight.name,
+    displayName: spec.airLight.displayName,
+    category: 'normal',
+    strength: 'light',
+    airOnly: true,
+    groundOnly: false,
+    startup: 4,
+    active: 6,
+    recovery: 7,
+    hitHeight: 'overhead',
+    damage: spec.airLight.damage,
+    hitstun: 26,
+    blockstun: 11,
+    knockbackX: 2.2,
+    knockbackY: -8.6,
+    hitstop: 3,
+    hitbox: { offsetX: 52, offsetY: -58, width: 90, height: 78 },
+    cancelInto: ['normal', 'special', 'super'],
+    meterGainOnWhiff: 2,
+    meterGainOnHit: 6,
+    meterGainOnBlock: 3,
+    anim: { sheet: 'attacks', frameIndex: 0 },
+  });
+
+  const airKick = createSingleHitMove({
+    id: 'airKick',
+    name: spec.airKick.name,
+    displayName: spec.airKick.displayName,
+    category: 'normal',
+    strength: 'heavy',
+    airOnly: true,
+    groundOnly: false,
+    startup: 5,
+    active: 9,
+    recovery: 8,
+    hitHeight: 'overhead',
+    damage: base.moves.jumpAttack.damage,
+    hitstun: 28,
+    blockstun: 13,
+    knockbackX: 2.8,
+    knockbackY: -8.8,
+    hitstop: 6,
+    hitbox: { offsetX: 54, offsetY: -54, width: 94, height: 82 },
+    cancelInto: ['normal', 'special', 'super'],
+    meterGainOnWhiff: 2,
+    meterGainOnHit: 8,
+    meterGainOnBlock: 4,
+    anim: { sheet: 'specials', frameIndex: 2 },
+  });
+
+  const airHeavy = createSingleHitMove({
+    id: 'airHeavy',
+    name: spec.airHeavy.name,
+    displayName: spec.airHeavy.displayName,
+    category: 'normal',
+    strength: 'heavy',
+    airOnly: true,
+    groundOnly: false,
+    startup: 6,
+    active: 7,
+    recovery: 10,
+    hitHeight: 'overhead',
+    damage: spec.airHeavy.damage,
+    hitstun: 30,
+    blockstun: 14,
+    knockbackX: 3.4,
+    knockbackY: -9.0,
+    hitstop: 7,
+    hitbox: { offsetX: 58, offsetY: -56, width: 102, height: 88 },
+    cancelInto: ['special', 'super'],
+    meterGainOnWhiff: 3,
+    meterGainOnHit: 10,
+    meterGainOnBlock: 5,
+    anim: { sheet: 'attacks', frameIndex: 1 },
+  });
+
+  const specialFwd = createSingleHitMove({
+    id: 'specialFwd',
+    name: spec.specialFwd.name,
+    displayName: spec.specialFwd.displayName,
+    category: 'special',
+    strength: 'special',
+    startup: spec.specialFwd.startup,
+    active: spec.specialFwd.active,
+    recovery: spec.specialFwd.recovery,
+    hitHeight: 'mid',
+    damage: spec.specialFwd.damage,
+    chipDamage: spec.specialFwd.chipDamage,
+    hitstun: 26,
+    blockstun: 14,
+    knockbackX: 9.2,
+    knockbackY: spec.specialFwd.knockdown ? -6.5 : 0,
+    knockdown: spec.specialFwd.knockdown ?? false,
+    hitbox: spec.specialFwd.hitbox,
+    armorFrames: spec.specialFwd.armorFrames,
+    cancelInto: ['special', 'super'],
+    meterGainOnWhiff: 5,
+    meterGainOnHit: 12,
+    meterGainOnBlock: 6,
+    velocityImpulses: [
+      { frame: Math.max(2, spec.specialFwd.startup - 3), vx: spec.specialFwd.lungeVx },
+      { frame: spec.specialFwd.startup + spec.specialFwd.active, vx: 1.5 },
+    ],
+    anim: {
+      sheet: 'specials',
+      frameIndex: 0,
+      windupFrame: { sheet: 'attacks', frameIndex: 1 },
+    },
+  });
+
+  const specialDown = createSingleHitMove({
+    id: 'specialDown',
+    name: spec.specialDown.name,
+    displayName: spec.specialDown.displayName,
+    category: 'special',
+    strength: 'special',
+    startup: spec.specialDown.startup,
+    active: spec.specialDown.active,
+    recovery: spec.specialDown.recovery,
+    hitHeight: spec.specialDown.hitHeight,
+    damage: spec.specialDown.damage,
+    chipDamage: spec.specialDown.chipDamage,
+    hitstun: spec.specialDown.launcher ? 32 : 24,
+    blockstun: 13,
+    knockbackX: spec.specialDown.launcher ? 4.2 : 6.4,
+    knockbackY: spec.specialDown.knockbackY ?? (spec.specialDown.launcher ? -11.6 : 0),
+    launcher: spec.specialDown.launcher,
+    hitbox: spec.specialDown.hitbox,
+    cancelInto: ['special', 'super'],
+    meterGainOnWhiff: 5,
+    meterGainOnHit: 12,
+    meterGainOnBlock: 6,
+    velocityImpulses: spec.specialDown.lungeVx
+      ? [{ frame: 3, vx: spec.specialDown.lungeVx }]
+      : undefined,
+    projectile: spec.specialDown.projectile,
+    anim: {
+      sheet: 'specials',
+      frameIndex: spec.specialDown.launcher ? 1 : 0,
+      windupFrame: { sheet: 'attacks', frameIndex: 3 },
+    },
+  });
+
+  const airSpecial1 = createSingleHitMove({
+    id: 'airSpecial1',
+    name: spec.airSpecial1.name,
+    displayName: spec.airSpecial1.displayName,
+    category: 'special',
+    strength: 'special',
+    airOnly: true,
+    groundOnly: false,
+    startup: spec.airSpecial1.startup,
+    active: spec.airSpecial1.active,
+    recovery: spec.airSpecial1.recovery,
+    hitHeight: 'mid',
+    damage: spec.airSpecial1.damage,
+    chipDamage: spec.airSpecial1.chipDamage,
+    hitstun: 28,
+    blockstun: 14,
+    knockbackX: 5.5,
+    knockbackY: -7.5,
+    hitbox: spec.airSpecial1.hitbox,
+    cancelInto: ['special', 'super'],
+    meterGainOnWhiff: 5,
+    meterGainOnHit: 12,
+    meterGainOnBlock: 6,
+    velocityImpulses: spec.airSpecial1.velocityImpulses,
+    projectile: spec.airSpecial1.projectile,
+    anim: { sheet: 'specials', frameIndex: 0 },
+  });
+
+  const airSpecial2 = createSingleHitMove({
+    id: 'airSpecial2',
+    name: spec.airSpecial2.name,
+    displayName: spec.airSpecial2.displayName,
+    category: 'special',
+    strength: 'special',
+    airOnly: true,
+    groundOnly: false,
+    startup: spec.airSpecial2.startup,
+    active: spec.airSpecial2.active,
+    recovery: spec.airSpecial2.recovery,
+    hitHeight: 'overhead',
+    damage: spec.airSpecial2.damage,
+    chipDamage: spec.airSpecial2.chipDamage,
+    hitstun: 30,
+    blockstun: 14,
+    knockbackX: 9.2,
+    knockbackY: -7.2,
+    knockdown: true,
+    hitbox: spec.airSpecial2.hitbox,
+    cancelInto: ['special', 'super'],
+    meterGainOnWhiff: 5,
+    meterGainOnHit: 13,
+    meterGainOnBlock: 6,
+    velocityImpulses: spec.airSpecial2.velocityImpulses,
+    anim: { sheet: 'specials', frameIndex: 1 },
+  });
+
+  const exFollowup = createSingleHitMove({
+    id: 'exFollowup',
+    name: spec.exFollowup.name,
+    displayName: spec.exFollowup.displayName,
+    category: 'special',
+    strength: 'special',
+    airOnly: false,
+    groundOnly: false,
+    startup: 5,
+    active: 6,
+    recovery: 14,
+    hitHeight: 'mid',
+    damage: spec.exFollowup.damage,
+    chipDamage: 18,
+    hitstun: 34,
+    blockstun: 16,
+    knockbackX: 11.5,
+    knockbackY: -9.5,
+    knockdown: false,
+    wallBounce: true,
+    launcher: true,
+    isEx: true,
+    hitstop: 10,
+    hitbox: { offsetX: 66 + reachExF * 0.5, offsetY: -76, width: 108 + reachExF, height: 96 },
+    armorFrames: { start: 0, end: 11, maxHits: 1 },
+    cancelInto: ['super'],
+    meterCost: EX_FOLLOWUP_METER_COST,
+    meterGainOnWhiff: 0,
+    meterGainOnHit: 0,
+    meterGainOnBlock: 0,
+    velocityImpulses: [{ frame: 2, vx: 9.6 }],
+    anim: {
+      sheet: 'specials',
+      frameIndex: 1,
+      windupFrame: { sheet: 'attacks', frameIndex: 1 },
+    },
+  });
+
+  const normalizedBaseList: MoveListEntry[] = base.moveList.map((entry) => ({
+    ...entry,
+    input: normalizeXboxInput(entry.id as BaseMoveId, entry.input),
+    description: entry.description.replace(/[—–]/g, '-'),
+  }));
+
+  const expandedListEntries: MoveListEntry[] = [
+    {
+      id: 'light3',
+      name: `${spec.light2.displayName} > ${spec.light3.displayName}`,
+      input: 'X > X > X',
+      description: '3-hit rapid martial arts string from jab into cross and snap finisher.',
+      category: 'normal',
+    },
+    {
+      id: 'kickFinisher',
+      name: `${spec.kick2.displayName} > ${spec.kickFinisher.displayName}`,
+      input: 'A > A > Y',
+      description: 'High kick into spinning back kick and heavy knockdown finisher.',
+      category: 'normal',
+    },
+    {
+      id: 'crouchLight',
+      name: spec.crouchLight.displayName,
+      input: '↓ + X',
+      description: 'Fast low starter; chains ↓+X > ↓+X > A > ↓+Y into air launcher.',
+      category: 'normal',
+    },
+    {
+      id: 'forwardLight',
+      name: spec.forwardLight.displayName,
+      input: '→ + X',
+      description: spec.forwardLight.desc,
+      category: 'normal',
+    },
+    {
+      id: 'forwardKick',
+      name: spec.forwardKick.displayName,
+      input: '→ + A',
+      description: spec.forwardKick.desc,
+      category: 'normal',
+    },
+    {
+      id: 'forwardHeavy',
+      name: spec.forwardHeavy.displayName,
+      input: '→ + Y',
+      description: spec.forwardHeavy.desc,
+      category: 'normal',
+    },
+    {
+      id: 'airHeavy',
+      name: `AIR RAVE (${spec.airLight.displayName} > ${spec.airHeavy.displayName})`,
+      input: 'AIR X > A > Y',
+      description: 'Jump-cancel ↓+Y on hit with ↑, then chain air normals into an Air Special.',
+      category: 'normal',
+    },
+    {
+      id: 'specialFwd',
+      name: spec.specialFwd.displayName,
+      input: '→ + B',
+      description: spec.specialFwd.desc,
+      category: 'special',
+    },
+    {
+      id: 'specialDown',
+      name: spec.specialDown.displayName,
+      input: '↓ + B',
+      description: spec.specialDown.desc,
+      category: 'special',
+    },
+    {
+      id: 'airSpecial1',
+      name: spec.airSpecial1.displayName,
+      input: 'AIR B',
+      description: spec.airSpecial1.desc,
+      category: 'special',
+    },
+    {
+      id: 'airSpecial2',
+      name: spec.airSpecial2.displayName,
+      input: 'AIR RB',
+      description: spec.airSpecial2.desc,
+      category: 'special',
+    },
+    {
+      id: 'exFollowup',
+      name: spec.exFollowup.displayName,
+      input: 'SP HIT > LT',
+      description: spec.exFollowup.desc,
+      category: 'special',
+      meterCost: EX_FOLLOWUP_METER_COST,
+    },
+  ];
+
+  // Merge base list + expanded entries in clean logical browsing order
+  const byId = new Map<MoveId, MoveListEntry>();
+  for (const e of normalizedBaseList) byId.set(e.id, e);
+  for (const e of expandedListEntries) byId.set(e.id, e);
+
+  const orderedIds: MoveId[] = [
+    'light',
+    'light3',
+    'kick',
+    'kickFinisher',
+    'heavy',
+    'crouchLight',
+    'forwardLight',
+    'forwardKick',
+    'forwardHeavy',
+    'sweep',
+    'crouchHeavy',
+    'airHeavy',
+    'throw',
+    'special1',
+    'specialFwd',
+    'specialDown',
+    'special2',
+    'airSpecial1',
+    'airSpecial2',
+    'exFollowup',
+    'exSpecial1',
+    'exSpecial2',
+    'super',
+  ];
+
+  const moveList: MoveListEntry[] = [];
+  for (const id of orderedIds) {
+    const entry = byId.get(id);
+    if (entry) moveList.push(entry);
+  }
+
+  return {
+    ...base,
+    moveList,
+    moves: {
+      ...base.moves,
+      crouchHeavy: updatedCrouchHeavy,
+      light2,
+      light3,
+      kick2,
+      kickFinisher,
+      crouchLight,
+      forwardLight,
+      forwardKick,
+      forwardHeavy,
+      airLight,
+      airKick,
+      airHeavy,
+      specialFwd,
+      specialDown,
+      airSpecial1,
+      airSpecial2,
+      exFollowup,
+    },
+  };
+}
+
+export const KAEL_DEF: FighterDefinition = expandFighterDef(KAEL_BASE, {
+  light2: { name: 'Blaze Cross', displayName: 'BLAZE CROSS', startup: 4, recovery: 6, damage: 55 },
+  light3: { name: 'Snap Hook', displayName: 'SNAP HOOK', startup: 6, recovery: 11, damage: 80 },
+  kick2: { name: 'Spinning Back Kick', displayName: 'SPINNING BACK KICK', startup: 6, recovery: 11, damage: 88 },
+  kickFinisher: { name: 'Blaze Crescent Finisher', displayName: 'BLAZE CRESCENT', startup: 8, recovery: 14, damage: 112 },
+  crouchLight: { name: 'Low Flame Jab', displayName: 'LOW FLAME JAB', startup: 4, damage: 40 },
+  forwardLight: {
+    name: 'Blaze Palm Overhead',
+    displayName: 'BLAZE PALM',
+    desc: 'Advancing overhead palm strike that breaks crouching guards.',
+    startup: 13,
+    damage: 78,
+    lungeVx: 7.2,
+  },
+  forwardKick: {
+    name: 'Flame Step Knee',
+    displayName: 'FLAME STEP KNEE',
+    desc: 'Lunging forward knee strike that closes mid-range gaps cleanly.',
+    startup: 7,
+    damage: 88,
+    lungeVx: 9.0,
+  },
+  forwardHeavy: {
+    name: 'Inferno Smash',
+    displayName: 'INFERNO SMASH',
+    desc: 'Heavy smash ender that launches foes into the corner for a Wall Bounce.',
+    startup: 10,
+    damage: 110,
+    lungeVx: 8.4,
+  },
+  airLight: { name: 'Air Blaze Jab', displayName: 'AIR JAB', damage: 46 },
+  airKick: { name: 'Air Roundhouse', displayName: 'AIR KICK' },
+  airHeavy: { name: 'Air Flame Hammer', displayName: 'AIR HAMMER', damage: 90 },
+  specialFwd: {
+    name: 'Blaze Rush',
+    displayName: 'BLAZE RUSH',
+    desc: 'Advancing flaming elbow blitz that chains cleanly into RB or LT EX Follow-up.',
+    startup: 7,
+    active: 6,
+    recovery: 16,
+    damage: 92,
+    chipDamage: 14,
+    lungeVx: 12.0,
+    hitbox: { offsetX: 66, offsetY: -80, width: 96, height: 56 },
+  },
+  specialDown: {
+    name: 'Flame Pillar',
+    displayName: 'FLAME PILLAR',
+    desc: 'Volcanic anti-air flame eruption that lifts foes for follow-up juggles.',
+    startup: 6,
+    active: 7,
+    recovery: 18,
+    damage: 90,
+    chipDamage: 14,
+    hitHeight: 'mid',
+    launcher: true,
+    knockbackY: -12.4,
+    hitbox: { offsetX: 58, offsetY: -90, width: 92, height: 104 },
+  },
+  airSpecial1: {
+    name: 'Air Ember Wave',
+    displayName: 'AIR EMBER WAVE',
+    desc: 'Fires an angled aerial fireball downward to extend or end Air Rave combos.',
+    startup: 6,
+    active: 4,
+    recovery: 14,
+    damage: 82,
+    chipDamage: 14,
+    hitbox: null,
+    velocityImpulses: [{ frame: 5, vx: -2.0, vy: -4.2 }],
+    projectile: {
+      spawnFrame: 6,
+      offsetX: 40,
+      offsetY: -56,
+      width: 72,
+      height: 60,
+      speedX: 10.6,
+      speedY: 3.4,
+      damage: 82,
+      chipDamage: 14,
+      hitstun: 26,
+      blockstun: 14,
+      knockbackX: 6.5,
+      knockbackY: -6.5,
+      hitstop: HITSTOP_BY_STRENGTH.special,
+      strength: 'special',
+      hitHeight: 'mid',
+      knockdown: false,
+      maxHits: 1,
+      hitInterval: 0,
+      lifetime: 75,
+      meterGainOnHit: 10,
+      meterGainOnBlock: 5,
+      visualType: 'emberWave',
+      colorPrimary: '#ff5a26',
+      colorSecondary: '#ffe066',
+    },
+  },
+  airSpecial2: {
+    name: 'Meteor Dive',
+    displayName: 'METEOR DIVE',
+    desc: 'Blazing diagonal flame fist dive that slams juggled opponents down.',
+    startup: 6,
+    active: 11,
+    recovery: 14,
+    damage: 102,
+    chipDamage: 16,
+    hitbox: { offsetX: 56, offsetY: -50, width: 96, height: 84 },
+    velocityImpulses: [{ frame: 5, vx: 10.5, vy: 11.2 }],
+  },
+  exFollowup: {
+    name: 'EX Blaze Burst',
+    displayName: 'EX BLAZE BURST',
+    desc: 'Armored golden flame breaker on Special hit with Wall Bounce (25 Meter).',
+    damage: 105,
+  },
+});
+
+export const YUMI_DEF: FighterDefinition = expandFighterDef(YUMI_BASE, {
+  light2: { name: 'Neon Cross Cut', displayName: 'NEON CROSS', startup: 4, recovery: 5, damage: 50, reachBonus: 8 },
+  light3: { name: 'Flicker Snap', displayName: 'FLICKER SNAP', startup: 6, recovery: 10, damage: 76, reachBonus: 12 },
+  kick2: { name: 'Cyclone Heel', displayName: 'CYCLONE HEEL', startup: 6, recovery: 10, damage: 84, reachBonus: 8 },
+  kickFinisher: { name: 'Plasma Crescent Finisher', displayName: 'PLASMA FINISHER', startup: 8, recovery: 13, damage: 106, reachBonus: 12 },
+  crouchLight: { name: 'Low Blade Tap', displayName: 'LOW BLADE TAP', startup: 3, damage: 38, reachBonus: 6 },
+  forwardLight: {
+    name: 'Overhead Pommel Slash',
+    displayName: 'OVERHEAD SLASH',
+    desc: 'Advancing downward katana overhead that breaks crouch block.',
+    startup: 12,
+    damage: 74,
+    lungeVx: 8.2,
+    reachBonus: 10,
+  },
+  forwardKick: {
+    name: 'Cyber Step Kick',
+    displayName: 'CYBER STEP KICK',
+    desc: 'Fast lunging step kick with crisp rushdown momentum.',
+    startup: 7,
+    damage: 82,
+    lungeVx: 10.2,
+    reachBonus: 8,
+  },
+  forwardHeavy: {
+    name: 'Neon Breaker',
+    displayName: 'NEON BREAKER',
+    desc: 'Heavy katana thrust that slams opponents into the stage wall for Wall Bounce.',
+    startup: 9,
+    damage: 104,
+    lungeVx: 9.4,
+    reachBonus: 14,
+  },
+  airLight: { name: 'Air Plasma Cut', displayName: 'AIR CUT', damage: 44 },
+  airKick: { name: 'Air Spin Kick', displayName: 'AIR KICK' },
+  airHeavy: { name: 'Air Crescent Cleave', displayName: 'AIR CLEAVE', damage: 86 },
+  specialFwd: {
+    name: 'Neon Blitz',
+    displayName: 'NEON BLITZ',
+    desc: 'High-speed dashing twin-draw katana rush that bridges into RB or EX Follow-up.',
+    startup: 6,
+    active: 6,
+    recovery: 15,
+    damage: 88,
+    chipDamage: 14,
+    lungeVx: 13.4,
+    hitbox: { offsetX: 72, offsetY: -80, width: 108, height: 58 },
+  },
+  specialDown: {
+    name: 'Cyber Slide',
+    displayName: 'CYBER SLIDE',
+    desc: 'Low skimming katana dash slice; hits low and chains cleanly into specials.',
+    startup: 7,
+    active: 6,
+    recovery: 16,
+    damage: 84,
+    chipDamage: 12,
+    hitHeight: 'low',
+    lungeVx: 11.4,
+    hitbox: { offsetX: 70, offsetY: -28, width: 104, height: 42 },
+  },
+  airSpecial1: {
+    name: 'Air Phase Slash',
+    displayName: 'AIR PHASE SLASH',
+    desc: 'Launches a razor cyan blade wave in mid-air during Air Rave juggles.',
+    startup: 6,
+    active: 4,
+    recovery: 13,
+    damage: 78,
+    chipDamage: 13,
+    hitbox: null,
+    velocityImpulses: [{ frame: 5, vx: -1.8, vy: -4.4 }],
+    projectile: {
+      spawnFrame: 6,
+      offsetX: 42,
+      offsetY: -56,
+      width: 74,
+      height: 60,
+      speedX: 12.0,
+      speedY: 2.2,
+      damage: 78,
+      chipDamage: 13,
+      hitstun: 26,
+      blockstun: 14,
+      knockbackX: 6.2,
+      knockbackY: -6.2,
+      hitstop: HITSTOP_BY_STRENGTH.special,
+      strength: 'special',
+      hitHeight: 'mid',
+      knockdown: false,
+      maxHits: 1,
+      hitInterval: 0,
+      lifetime: 70,
+      meterGainOnHit: 10,
+      meterGainOnBlock: 5,
+      visualType: 'phaseSlash',
+      colorPrimary: '#00e5ff',
+      colorSecondary: '#c04dff',
+    },
+  },
+  airSpecial2: {
+    name: 'Skyline Sever',
+    displayName: 'SKYLINE SEVER',
+    desc: 'Spinning downward katana helm-breaker that spikes airborne targets.',
+    startup: 5,
+    active: 11,
+    recovery: 13,
+    damage: 98,
+    chipDamage: 15,
+    hitbox: { offsetX: 58, offsetY: -52, width: 102, height: 86 },
+    velocityImpulses: [{ frame: 4, vx: 11.4, vy: 11.6 }],
+  },
+  exFollowup: {
+    name: 'EX Neon Rend',
+    displayName: 'EX NEON REND',
+    desc: 'Armored golden katana cross-slash on Special hit with Wall Bounce (25 Meter).',
+    damage: 100,
+    reachBonus: 12,
+  },
+});
+
+export const GAIUS_DEF: FighterDefinition = expandFighterDef(GAIUS_BASE, {
+  light2: { name: 'Iron Cross', displayName: 'IRON CROSS', startup: 5, recovery: 7, damage: 60, reachBonus: 6 },
+  light3: { name: 'Oni Backfist', displayName: 'ONI BACKFIST', startup: 7, recovery: 12, damage: 88, reachBonus: 8 },
+  kick2: { name: 'Titan Spin Kick', displayName: 'TITAN SPIN KICK', startup: 7, recovery: 12, damage: 96, reachBonus: 6 },
+  kickFinisher: { name: 'Iron Crusher Finisher', displayName: 'IRON CRUSHER', startup: 9, recovery: 15, damage: 122, reachBonus: 10 },
+  crouchLight: { name: 'Low Gauntlet Tap', displayName: 'LOW GAUNTLET', startup: 4, damage: 45, reachBonus: 4 },
+  forwardLight: {
+    name: 'Hammer Axe Overhead',
+    displayName: 'HAMMER OVERHEAD',
+    desc: 'Crushing downward hydraulic overhead strike that shatters crouch block.',
+    startup: 14,
+    damage: 90,
+    lungeVx: 6.4,
+    reachBonus: 8,
+  },
+  forwardKick: {
+    name: 'Oni Step Knee',
+    displayName: 'ONI STEP KNEE',
+    desc: 'Heavy advancing step knee that closes space with immense force.',
+    startup: 8,
+    damage: 98,
+    lungeVx: 8.0,
+    reachBonus: 8,
+  },
+  forwardHeavy: {
+    name: 'Seismic Wall Smash',
+    displayName: 'SEISMIC SMASH',
+    desc: 'Colossal horizontal gauntlet smash that sends foes bouncing off the wall.',
+    startup: 11,
+    damage: 124,
+    lungeVx: 7.8,
+    reachBonus: 10,
+  },
+  airLight: { name: 'Air Iron Knuckle', displayName: 'AIR KNUCKLE', damage: 52 },
+  airKick: { name: 'Air Boot Stomp', displayName: 'AIR STOMP' },
+  airHeavy: { name: 'Air Titan Slam', displayName: 'AIR TITAN SLAM', damage: 104 },
+  specialFwd: {
+    name: 'Iron Lariat',
+    displayName: 'IRON LARIAT',
+    desc: 'Armored spinning hydraulic lariat rush that barrels through light pokes.',
+    startup: 8,
+    active: 7,
+    recovery: 17,
+    damage: 108,
+    chipDamage: 18,
+    lungeVx: 10.6,
+    hitbox: { offsetX: 70, offsetY: -84, width: 106, height: 68 },
+    armorFrames: { start: 3, end: 11, maxHits: 1 },
+  },
+  specialDown: {
+    name: 'Earth Crusher',
+    displayName: 'EARTH CRUSHER',
+    desc: 'Low seismic fist slam that hits crouching foes low and pops them airborne.',
+    startup: 8,
+    active: 6,
+    recovery: 18,
+    damage: 102,
+    chipDamage: 16,
+    hitHeight: 'low',
+    launcher: true,
+    knockbackY: -12.0,
+    hitbox: { offsetX: 68, offsetY: -34, width: 108, height: 58 },
+  },
+  airSpecial1: {
+    name: 'Meteor Elbow',
+    displayName: 'METEOR ELBOW',
+    desc: 'Heavy mid-air hydraulic elbow smash that keeps juggled targets airborne.',
+    startup: 6,
+    active: 8,
+    recovery: 14,
+    damage: 96,
+    chipDamage: 15,
+    hitbox: { offsetX: 58, offsetY: -54, width: 98, height: 84 },
+    velocityImpulses: [{ frame: 4, vx: 6.2, vy: -3.2 }],
+  },
+  airSpecial2: {
+    name: 'Sky Breaker',
+    displayName: 'SKY BREAKER',
+    desc: 'Crashing two-handed airborne meteor slam for explosive knockdown damage.',
+    startup: 7,
+    active: 11,
+    recovery: 15,
+    damage: 116,
+    chipDamage: 18,
+    hitbox: { offsetX: 60, offsetY: -48, width: 106, height: 88 },
+    velocityImpulses: [{ frame: 5, vx: 8.8, vy: 12.2 }],
+  },
+  exFollowup: {
+    name: 'EX Titan Impact',
+    displayName: 'EX TITAN IMPACT',
+    desc: 'Armored golden megaton breaker on Special hit with Wall Bounce (25 Meter).',
+    damage: 115,
+    reachBonus: 8,
+  },
+});
+
+export const NYX_DEF: FighterDefinition = expandFighterDef(NYX_BASE, {
+  light2: { name: 'Pulse Cross', displayName: 'PULSE CROSS', startup: 4, recovery: 6, damage: 52, reachBonus: 10 },
+  light3: { name: 'Arc Snap', displayName: 'ARC SNAP', startup: 6, recovery: 11, damage: 78, reachBonus: 14 },
+  kick2: { name: 'Vector Spin Kick', displayName: 'VECTOR SPIN', startup: 6, recovery: 11, damage: 86, reachBonus: 12 },
+  kickFinisher: { name: 'Plasma Burst Finisher', displayName: 'PLASMA BURST', startup: 8, recovery: 14, damage: 108, reachBonus: 16 },
+  crouchLight: { name: 'Low Pulse Tap', displayName: 'LOW PULSE TAP', startup: 4, damage: 39, reachBonus: 8 },
+  forwardLight: {
+    name: 'Grav Palm Overhead',
+    displayName: 'GRAV PALM',
+    desc: 'Advancing overhead plasma palm strike that defeats crouch guard.',
+    startup: 13,
+    damage: 76,
+    lungeVx: 7.4,
+    reachBonus: 12,
+  },
+  forwardKick: {
+    name: 'Pulse Step Kick',
+    displayName: 'PULSE STEP KICK',
+    desc: 'Extended lunging laser kick for long-range neutral control.',
+    startup: 7,
+    damage: 86,
+    lungeVx: 9.2,
+    reachBonus: 14,
+  },
+  forwardHeavy: {
+    name: 'Railgun Palm',
+    displayName: 'RAILGUN PALM',
+    desc: 'High-voltage plasma blast punch that triggers corner Wall Bounce.',
+    startup: 10,
+    damage: 108,
+    lungeVx: 8.0,
+    reachBonus: 16,
+  },
+  airLight: { name: 'Air Spark Jab', displayName: 'AIR SPARK', damage: 45 },
+  airKick: { name: 'Air Vector Kick', displayName: 'AIR VECTOR KICK' },
+  airHeavy: { name: 'Air Plasma Discharge', displayName: 'AIR DISCHARGE', damage: 88 },
+  specialFwd: {
+    name: 'Vector Dash',
+    displayName: 'VECTOR DASH',
+    desc: 'Blink-sliding plasma palm burst that closes distance fast for combo cancels.',
+    startup: 7,
+    active: 6,
+    recovery: 16,
+    damage: 90,
+    chipDamage: 15,
+    lungeVx: 12.6,
+    hitbox: { offsetX: 74, offsetY: -80, width: 106, height: 60 },
+  },
+  specialDown: {
+    name: 'Pulse Snare',
+    displayName: 'PULSE SNARE',
+    desc: 'Close-range low shockwave pulse that hits low and lifts foes for juggles.',
+    startup: 7,
+    active: 6,
+    recovery: 17,
+    damage: 86,
+    chipDamage: 14,
+    hitHeight: 'low',
+    launcher: true,
+    knockbackY: -11.4,
+    hitbox: { offsetX: 72, offsetY: -36, width: 108, height: 62 },
+  },
+  airSpecial1: {
+    name: 'Air Railbeam',
+    displayName: 'AIR RAILBEAM',
+    desc: 'Fires an angled aerial plasma bolt downward to finish or extend Air Raves.',
+    startup: 6,
+    active: 4,
+    recovery: 14,
+    damage: 84,
+    chipDamage: 15,
+    hitbox: null,
+    velocityImpulses: [{ frame: 5, vx: -2.2, vy: -4.2 }],
+    projectile: {
+      spawnFrame: 6,
+      offsetX: 42,
+      offsetY: -56,
+      width: 76,
+      height: 54,
+      speedX: 15.0,
+      speedY: 3.0,
+      damage: 84,
+      chipDamage: 15,
+      hitstun: 26,
+      blockstun: 14,
+      knockbackX: 6.8,
+      knockbackY: -6.2,
+      hitstop: HITSTOP_BY_STRENGTH.special,
+      strength: 'special',
+      hitHeight: 'mid',
+      knockdown: false,
+      maxHits: 1,
+      hitInterval: 0,
+      lifetime: 65,
+      meterGainOnHit: 10,
+      meterGainOnBlock: 5,
+      visualType: 'plasmaRailbeam',
+      colorPrimary: '#c04dff',
+      colorSecondary: '#00e5ff',
+    },
+  },
+  airSpecial2: {
+    name: 'Orbital Drop',
+    displayName: 'ORBITAL DROP',
+    desc: 'Crashing aerial gravity-well discharge that slams airborne targets down.',
+    startup: 6,
+    active: 10,
+    recovery: 14,
+    damage: 100,
+    chipDamage: 16,
+    hitbox: { offsetX: 58, offsetY: -50, width: 104, height: 86 },
+    velocityImpulses: [{ frame: 5, vx: 9.6, vy: 11.4 }],
+  },
+  exFollowup: {
+    name: 'EX Singularity Snap',
+    displayName: 'EX SINGULARITY SNAP',
+    desc: 'Armored golden plasma shockwave on Special hit with Wall Bounce (25 Meter).',
+    damage: 104,
+    reachBonus: 14,
+  },
+});
+
+export const KAGE_DEF: FighterDefinition = expandFighterDef(KAGE_BASE, {
+  light2: { name: 'Fang Cross', displayName: 'FANG CROSS', startup: 4, recovery: 5, damage: 48, reachBonus: 4 },
+  light3: { name: 'Shinobi Snap', displayName: 'SHINOBI SNAP', startup: 6, recovery: 10, damage: 74, reachBonus: 8 },
+  kick2: { name: 'Shadow Spin Kick', displayName: 'SHADOW SPIN', startup: 5, recovery: 10, damage: 82, reachBonus: 6 },
+  kickFinisher: { name: 'Eclipse Heel Finisher', displayName: 'ECLIPSE HEEL', startup: 8, recovery: 13, damage: 104, reachBonus: 8 },
+  crouchLight: { name: 'Low Kunai Jab', displayName: 'LOW KUNAI JAB', startup: 3, damage: 37, reachBonus: 4 },
+  forwardLight: {
+    name: 'Shadow Chop Overhead',
+    displayName: 'SHADOW CHOP',
+    desc: 'Quick advancing shinobi overhead chop that beats crouch block.',
+    startup: 12,
+    damage: 72,
+    lungeVx: 8.6,
+    reachBonus: 6,
+  },
+  forwardKick: {
+    name: 'Phantom Step Kick',
+    displayName: 'PHANTOM STEP',
+    desc: 'Rapid lunging shinobi step kick to close distance instantly.',
+    startup: 6,
+    damage: 82,
+    lungeVx: 10.8,
+    reachBonus: 8,
+  },
+  forwardHeavy: {
+    name: 'Shadow Gale Smash',
+    displayName: 'SHADOW GALE',
+    desc: 'Twin-blade cross smash that sends foes hurtling into a corner Wall Bounce.',
+    startup: 9,
+    damage: 104,
+    lungeVx: 9.8,
+    reachBonus: 10,
+  },
+  airLight: { name: 'Air Fang Slash', displayName: 'AIR FANG', damage: 43 },
+  airKick: { name: 'Air Shinobi Kick', displayName: 'AIR SHINOBI KICK' },
+  airHeavy: { name: 'Air Twin Reaver', displayName: 'AIR TWIN REAVER', damage: 86 },
+  specialFwd: {
+    name: 'Shadow Lunge',
+    displayName: 'SHADOW LUNGE',
+    desc: 'Hyper-fast dashing twin-blade rush that chains smoothly into RB or EX Follow-up.',
+    startup: 6,
+    active: 6,
+    recovery: 15,
+    damage: 88,
+    chipDamage: 14,
+    lungeVx: 14.2,
+    hitbox: { offsetX: 68, offsetY: -78, width: 100, height: 58 },
+  },
+  specialDown: {
+    name: 'Kunai Snare',
+    displayName: 'KUNAI SNARE',
+    desc: 'Low shinobi ankle cut into smoke pop-up kick; hits low and launches.',
+    startup: 6,
+    active: 6,
+    recovery: 16,
+    damage: 84,
+    chipDamage: 13,
+    hitHeight: 'low',
+    launcher: true,
+    knockbackY: -11.8,
+    hitbox: { offsetX: 64, offsetY: -34, width: 98, height: 60 },
+  },
+  airSpecial1: {
+    name: 'Air Kunai Fan',
+    displayName: 'AIR KUNAI FAN',
+    desc: 'Throws an angled emerald shadow blade volley in mid-air during Air Raves.',
+    startup: 5,
+    active: 4,
+    recovery: 13,
+    damage: 78,
+    chipDamage: 13,
+    hitbox: null,
+    velocityImpulses: [{ frame: 4, vx: -2.0, vy: -4.5 }],
+    projectile: {
+      spawnFrame: 5,
+      offsetX: 40,
+      offsetY: -56,
+      width: 70,
+      height: 58,
+      speedX: 12.6,
+      speedY: 3.2,
+      damage: 78,
+      chipDamage: 13,
+      hitstun: 26,
+      blockstun: 14,
+      knockbackX: 6.0,
+      knockbackY: -6.2,
+      hitstop: HITSTOP_BY_STRENGTH.special,
+      strength: 'special',
+      hitHeight: 'mid',
+      knockdown: false,
+      maxHits: 1,
+      hitInterval: 0,
+      lifetime: 68,
+      meterGainOnHit: 10,
+      meterGainOnBlock: 5,
+      visualType: 'phaseSlash',
+      colorPrimary: '#10ff88',
+      colorSecondary: '#5b4bff',
+    },
+  },
+  airSpecial2: {
+    name: 'Air Crescent Dive',
+    displayName: 'AIR CRESCENT DIVE',
+    desc: 'High-speed diagonal shinobi dive kick that slams juggled foes down.',
+    startup: 5,
+    active: 12,
+    recovery: 13,
+    damage: 98,
+    chipDamage: 15,
+    hitbox: { offsetX: 56, offsetY: -48, width: 98, height: 84 },
+    velocityImpulses: [{ frame: 4, vx: 12.4, vy: 11.8 }],
+  },
+  exFollowup: {
+    name: 'EX Phantom Fang',
+    displayName: 'EX PHANTOM FANG',
+    desc: 'Armored golden shinobi cross-cleave on Special hit with Wall Bounce (25 Meter).',
+    damage: 102,
+    reachBonus: 8,
+  },
+});
+
+export const RAJA_DEF: FighterDefinition = expandFighterDef(RAJA_BASE, {
+  light2: { name: 'Muay Cross', displayName: 'MUAY CROSS', startup: 4, recovery: 6, damage: 56, reachBonus: 6 },
+  light3: { name: 'Elbow Snap', displayName: 'ELBOW SNAP', startup: 6, recovery: 11, damage: 84, reachBonus: 8 },
+  kick2: { name: 'Spinning Thai Back Kick', displayName: 'THAI BACK KICK', startup: 6, recovery: 11, damage: 94, reachBonus: 10 },
+  kickFinisher: { name: 'Iron Tiger Roundhouse', displayName: 'TIGER FINISHER', startup: 8, recovery: 14, damage: 118, reachBonus: 12 },
+  crouchLight: { name: 'Low Shin Tap', displayName: 'LOW SHIN TAP', startup: 4, damage: 42, reachBonus: 6 },
+  forwardLight: {
+    name: 'Tomahawk Elbow',
+    displayName: 'TOMAHAWK ELBOW',
+    desc: 'Advancing downward Muay Thai elbow overhead that cracks crouch block.',
+    startup: 13,
+    damage: 84,
+    lungeVx: 7.8,
+    reachBonus: 8,
+  },
+  forwardKick: {
+    name: 'Tiger Step Teep',
+    displayName: 'TIGER STEP TEEP',
+    desc: 'Long-range lunging push kick that commands mid-screen footsies.',
+    startup: 7,
+    damage: 92,
+    lungeVx: 9.6,
+    reachBonus: 14,
+  },
+  forwardHeavy: {
+    name: 'Emperor Tiger Smash',
+    displayName: 'EMPEROR SMASH',
+    desc: 'Devastating Muay Thai knee-smash that launches foes into a corner Wall Bounce.',
+    startup: 10,
+    damage: 118,
+    lungeVx: 8.8,
+    reachBonus: 10,
+  },
+  airLight: { name: 'Air Thai Elbow', displayName: 'AIR ELBOW', damage: 48 },
+  airKick: { name: 'Air Tiger Kick', displayName: 'AIR TIGER KICK' },
+  airHeavy: { name: 'Air Axe Heel', displayName: 'AIR AXE HEEL', damage: 96 },
+  specialFwd: {
+    name: 'Tiger Step Elbow',
+    displayName: 'TIGER STEP ELBOW',
+    desc: 'Blazing lunging tomahawk elbow rush that cancels cleanly into RB or EX.',
+    startup: 7,
+    active: 6,
+    recovery: 16,
+    damage: 98,
+    chipDamage: 16,
+    lungeVx: 12.6,
+    hitbox: { offsetX: 70, offsetY: -80, width: 104, height: 60 },
+  },
+  specialDown: {
+    name: 'Low Shin Breaker',
+    displayName: 'LOW SHIN BREAKER',
+    desc: 'Brutal low Thai shin whip that hits low and staggers for special chains.',
+    startup: 7,
+    active: 6,
+    recovery: 16,
+    damage: 92,
+    chipDamage: 14,
+    hitHeight: 'low',
+    lungeVx: 8.2,
+    hitbox: { offsetX: 74, offsetY: -28, width: 108, height: 44 },
+  },
+  airSpecial1: {
+    name: 'Sky Tiger Knee',
+    displayName: 'SKY TIGER KNEE',
+    desc: 'Mid-air flaming flying knee strike that keeps Air Rave combos soaring.',
+    startup: 5,
+    active: 8,
+    recovery: 13,
+    damage: 92,
+    chipDamage: 15,
+    hitbox: { offsetX: 58, offsetY: -56, width: 98, height: 84 },
+    velocityImpulses: [{ frame: 4, vx: 7.4, vy: -3.6 }],
+  },
+  airSpecial2: {
+    name: 'Garuda Axe Kick',
+    displayName: 'GARUDA AXE KICK',
+    desc: 'Crashing downward flaming heel drop that spikes juggled foes to the floor.',
+    startup: 6,
+    active: 11,
+    recovery: 14,
+    damage: 110,
+    chipDamage: 17,
+    hitbox: { offsetX: 60, offsetY: -48, width: 104, height: 88 },
+    velocityImpulses: [{ frame: 5, vx: 10.4, vy: 11.8 }],
+  },
+  exFollowup: {
+    name: 'EX Emperor Knee',
+    displayName: 'EX EMPEROR KNEE',
+    desc: 'Armored golden flaming knee finisher on Special hit with Wall Bounce (25 Meter).',
+    damage: 112,
+    reachBonus: 10,
+  },
+});
+
+export const KUROGANE_DEF: FighterDefinition = expandFighterDef(KUROGANE_BASE, {
+  light2: { name: 'Odachi Reverse Cut', displayName: 'ODACHI REVERSE', startup: 5, recovery: 7, damage: 68, reachBonus: 16 },
+  light3: { name: 'Ronin Hilt Snap', displayName: 'RONIN SNAP', startup: 7, recovery: 12, damage: 88, reachBonus: 18 },
+  kick2: { name: 'Crimson Spin Arc', displayName: 'CRIMSON SPIN', startup: 7, recovery: 12, damage: 96, reachBonus: 16 },
+  kickFinisher: { name: 'Shogun Guillotine', displayName: 'SHOGUN GUILLOTINE', startup: 9, recovery: 15, damage: 122, reachBonus: 20 },
+  crouchLight: { name: 'Low Odachi Tap', displayName: 'LOW ODACHI TAP', startup: 4, damage: 44, reachBonus: 12 },
+  forwardLight: {
+    name: 'Crimson Helm Overhead',
+    displayName: 'CRIMSON HELM',
+    desc: 'Advancing overhead Odachi chop that breaks crouch block at long range.',
+    startup: 14,
+    damage: 88,
+    lungeVx: 7.0,
+    reachBonus: 18,
+  },
+  forwardKick: {
+    name: 'Ronin Step Slash',
+    displayName: 'RONIN STEP SLASH',
+    desc: 'Lunging armored boot-and-blade thrust with commanding reach.',
+    startup: 8,
+    damage: 96,
+    lungeVx: 8.6,
+    reachBonus: 18,
+  },
+  forwardHeavy: {
+    name: 'Void Wall Breaker',
+    displayName: 'VOID BREAKER',
+    desc: 'Massive horizontal Odachi smash that launches foes into a corner Wall Bounce.',
+    startup: 11,
+    damage: 125,
+    lungeVx: 8.2,
+    reachBonus: 22,
+  },
+  airLight: { name: 'Air Odachi Flick', displayName: 'AIR ODACHI', damage: 50 },
+  airKick: { name: 'Air Crimson Arc', displayName: 'AIR CRIMSON ARC' },
+  airHeavy: { name: 'Air Shogun Cleave', displayName: 'AIR SHOGUN CLEAVE', damage: 105 },
+  specialFwd: {
+    name: 'Crimson Pierce',
+    displayName: 'CRIMSON PIERCE',
+    desc: 'Rocket-boosted horizontal Odachi thrust rush with huge reach.',
+    startup: 8,
+    active: 6,
+    recovery: 17,
+    damage: 106,
+    chipDamage: 18,
+    lungeVx: 12.4,
+    hitbox: { offsetX: 84, offsetY: -82, width: 126, height: 64 },
+  },
+  specialDown: {
+    name: 'Void Reap',
+    displayName: 'VOID REAP',
+    desc: 'Low sweeping crimson plasma blade arc that hits low and pops foes up.',
+    startup: 8,
+    active: 6,
+    recovery: 18,
+    damage: 100,
+    chipDamage: 16,
+    hitHeight: 'low',
+    launcher: true,
+    knockbackY: -12.0,
+    hitbox: { offsetX: 82, offsetY: -34, width: 124, height: 60 },
+  },
+  airSpecial1: {
+    name: 'Air Crimson Crescent',
+    displayName: 'AIR CRESCENT',
+    desc: 'Unleashes an angled crimson Odachi blade wave during Air Rave combos.',
+    startup: 6,
+    active: 4,
+    recovery: 15,
+    damage: 90,
+    chipDamage: 16,
+    hitbox: null,
+    velocityImpulses: [{ frame: 5, vx: -1.8, vy: -4.2 }],
+    projectile: {
+      spawnFrame: 6,
+      offsetX: 44,
+      offsetY: -58,
+      width: 82,
+      height: 64,
+      speedX: 11.4,
+      speedY: 2.8,
+      damage: 90,
+      chipDamage: 16,
+      hitstun: 28,
+      blockstun: 15,
+      knockbackX: 7.2,
+      knockbackY: -6.5,
+      hitstop: HITSTOP_BY_STRENGTH.special,
+      strength: 'special',
+      hitHeight: 'mid',
+      knockdown: false,
+      maxHits: 1,
+      hitInterval: 0,
+      lifetime: 72,
+      meterGainOnHit: 10,
+      meterGainOnBlock: 5,
+      visualType: 'crimsonCrescent',
+      colorPrimary: '#ff1e42',
+      colorSecondary: '#f5b700',
+    },
+  },
+  airSpecial2: {
+    name: 'Eclipse Cleave',
+    displayName: 'ECLIPSE CLEAVE',
+    desc: 'Devastating downward aerial Odachi guillotine slam.',
+    startup: 7,
+    active: 11,
+    recovery: 16,
+    damage: 116,
+    chipDamage: 18,
+    hitbox: { offsetX: 68, offsetY: -52, width: 118, height: 92 },
+    velocityImpulses: [{ frame: 5, vx: 9.8, vy: 12.0 }],
+  },
+  exFollowup: {
+    name: 'EX Crimson Sever',
+    displayName: 'EX CRIMSON SEVER',
+    desc: 'Armored golden Odachi breaker on Special hit with Wall Bounce (25 Meter).',
+    damage: 115,
+    reachBonus: 18,
+  },
+});
 
 export const FIGHTERS: Record<FighterId, FighterDefinition> = {
   kael: KAEL_DEF,
