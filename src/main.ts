@@ -17,10 +17,10 @@ import {
 import { ArcadeHud, ScreenMode, UiConfigSnapshot } from './ui/hud';
 
 const STEP_MS = 1000 / FPS;
-const MAX_FRAME_DELTA_MS = 100;
-const MAX_STEPS_PER_FRAME = 4;
+const MAX_FRAME_DELTA_MS = 50;
+const MAX_STEPS_PER_FRAME = 3;
 const MATCH_END_MODAL_DELAY_FRAMES = 72; // ~1.2s so victory pose & banner shine first
-const ARCADE_TOTAL_STAGES = 3;
+const ARCADE_TOTAL_STAGES = 4;
 
 function requireEl<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -30,9 +30,13 @@ function requireEl<T extends HTMLElement>(id: string): T {
   return el as T;
 }
 
-function buildArcadeLadder(firstOpponent: FighterId): FighterId[] {
-  const others = ROSTER_ORDER.filter((id) => id !== firstOpponent);
-  return [firstOpponent, ...others];
+function buildArcadeLadder(playerFighter: FighterId, firstOpponent: FighterId): FighterId[] {
+  const others = ROSTER_ORDER.filter((id) => id !== firstOpponent && id !== playerFighter);
+  const ladder: FighterId[] = [firstOpponent, ...others];
+  if (ladder.length < ARCADE_TOTAL_STAGES) {
+    ladder.push(playerFighter);
+  }
+  return ladder.slice(0, ARCADE_TOTAL_STAGES);
 }
 
 class NeonBreakerApp {
@@ -50,7 +54,7 @@ class NeonBreakerApp {
   private controlsCollapsed = false;
 
   // Arcade ladder progression
-  private arcadeLadder: FighterId[] = ['yumi', 'gaius', 'kael'];
+  private arcadeLadder: FighterId[] = ['yumi', 'gaius', 'nyx', 'kage'];
   private arcadeStage = 1;
 
   // Training mode live toggles
@@ -333,7 +337,7 @@ class NeonBreakerApp {
     this.audio.startBgm();
 
     if (this.mode === 'arcade') {
-      this.arcadeLadder = buildArcadeLadder(this.p2Fighter);
+      this.arcadeLadder = buildArcadeLadder(this.p1Fighter, this.p2Fighter);
       this.arcadeStage = 1;
       this.p2Fighter = this.arcadeLadder[0];
     }
@@ -551,6 +555,9 @@ class NeonBreakerApp {
       this.stepSimulation();
       this.accumulatorMs -= STEP_MS;
       steps += 1;
+    }
+    if (steps === MAX_STEPS_PER_FRAME && this.accumulatorMs > STEP_MS) {
+      this.accumulatorMs = 0;
     }
 
     // Render crisp 960x540 Canvas + update live HUD bars

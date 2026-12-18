@@ -24,10 +24,10 @@ export const HITSTOP_BY_STRENGTH: Record<MoveStrength, number> = {
   super: 12,
 };
 
-export type FighterId = 'kael' | 'yumi' | 'gaius';
+export type FighterId = 'kael' | 'yumi' | 'gaius' | 'nyx' | 'kage';
 export type StageId = 'neon_rooftop' | 'shibuya_skyrail';
 export type GameMode = 'arcade' | 'vsCpu' | 'local2p' | 'training';
-export type FighterArchetype = 'SHOTO' | 'RUSHDOWN' | 'POWER';
+export type FighterArchetype = 'SHOTO' | 'RUSHDOWN' | 'POWER' | 'ZONER' | 'NINJA';
 export type PlayerIndex = 0 | 1;
 export type Facing = 1 | -1;
 
@@ -101,7 +101,12 @@ export type ProjectileVisualType =
   | 'seismicWave'
   | 'exEmberWave'
   | 'exPhaseSlash'
-  | 'exSeismicWave';
+  | 'exSeismicWave'
+  | 'plasmaRailbeam'
+  | 'exPlasmaRailbeam'
+  | 'arcMine'
+  | 'exArcMine'
+  | 'orbitalSingularity';
 
 export type CombatCalloutText =
   | 'FIRST ATTACK!'
@@ -219,6 +224,19 @@ export interface MoveVelocityImpulse {
   airborne?: boolean;
 }
 
+export interface MoveTeleportSpec {
+  /** Move frame on which the teleport fires. */
+  frame: number;
+  /** Horizontal distance past the opponent (behind them relative to attacker's prior side). */
+  behindOffset: number;
+  /** Optional vertical offset relative to GROUND_Y (default 0 = grounded). */
+  offsetY?: number;
+  /** Flip facing toward the opponent after teleporting (default true). */
+  flipFacing?: boolean;
+  /** Optional accent color for smoke & afterimage VFX. */
+  color?: string;
+}
+
 export interface ProjectileSpawnSpec {
   spawnFrame: number;
   offsetX: number;
@@ -227,6 +245,16 @@ export interface ProjectileSpawnSpec {
   height: number;
   speedX: number;
   speedY: number;
+  /** Optional horizontal velocity damping per frame (e.g. 0.84 for lobbed traps). */
+  dragX?: number;
+  /** Marks this projectile as a battlefield shock trap / mine. */
+  isTrap?: boolean;
+  /** Proximity trigger radius (px) for shock traps/mines. */
+  triggerRadius?: number;
+  /** Frames after spawn before proximity trigger arms. */
+  armDelay?: number;
+  /** Detonate with shock blast when lifetime expires. */
+  detonateOnExpire?: boolean;
   damage: number;
   chipDamage: number;
   hitstun: number;
@@ -310,7 +338,9 @@ export interface MoveDefinition {
   meterGainOnBlock: number;
   superFlashFrames: number;
   velocityImpulses?: MoveVelocityImpulse[];
+  teleports?: MoveTeleportSpec[];
   projectile?: ProjectileSpawnSpec;
+  extraProjectiles?: ProjectileSpawnSpec[];
   anim: MoveSpriteAnim;
 }
 
@@ -384,6 +414,11 @@ export interface FighterState {
   y: number;
   vx: number;
   vy: number;
+  dragX?: number;
+  isTrap?: boolean;
+  triggerRadius?: number;
+  armDelay?: number;
+  detonateOnExpire?: boolean;
   facing: Facing;
   grounded: boolean;
   health: number;
@@ -455,6 +490,11 @@ export interface ProjectileState {
   y: number;
   vx: number;
   vy: number;
+  dragX?: number;
+  isTrap?: boolean;
+  triggerRadius?: number;
+  armDelay?: number;
+  detonateOnExpire?: boolean;
   facing: Facing;
   width: number;
   height: number;
@@ -496,7 +536,9 @@ export type VfxEventType =
   | 'projectileClash'
   | 'moveCallout'
   | 'slashTrail'
-  | 'flameBurst';
+  | 'flameBurst'
+  | 'mineDetonate'
+  | 'shadowBlink';
 
 export interface VfxEvent {
   id: number;

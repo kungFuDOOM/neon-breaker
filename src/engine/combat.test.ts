@@ -8,7 +8,16 @@ import {
   rematch,
   stepGame,
 } from './combat';
-import { FIGHTER_LIST, FIGHTERS, GAIUS_DEF, KAEL_DEF, YUMI_DEF } from './fighters';
+import {
+  FIGHTER_LIST,
+  FIGHTERS,
+  GAIUS_DEF,
+  KAEL_DEF,
+  KAGE_DEF,
+  NYX_DEF,
+  ROSTER_ORDER,
+  YUMI_DEF,
+} from './fighters';
 import {
   createEmptyInput,
   EX_METER_COST,
@@ -612,7 +621,8 @@ describe('Deterministic Fair CPU Opponent AI', () => {
 
 describe('Fighter 3: GAIUS "IRON ONI"', () => {
   it('registers Gaius in FIGHTERS and FIGHTER_LIST with POWER stats, 1120 HP, and wider boxes', () => {
-    expect(FIGHTER_LIST.map((f) => f.id)).toEqual(['kael', 'yumi', 'gaius']);
+    expect(FIGHTER_LIST.map((f) => f.id)).toEqual(['kael', 'yumi', 'gaius', 'nyx', 'kage']);
+    expect(ROSTER_ORDER).toEqual(['kael', 'yumi', 'gaius', 'nyx', 'kage']);
     expect(FIGHTERS.gaius).toBe(GAIUS_DEF);
     expect(GAIUS_DEF.archetype).toBe('POWER');
     expect(GAIUS_DEF.maxHealth).toBe(1120);
@@ -929,5 +939,208 @@ describe('NEON BREAKER v2 Core Combat Mechanics', () => {
     expect(state.roundTimerSeconds).toBe(ROUND_TIME_SECONDS);
     expect(state.fighters[1].health).toBe(MAX_HEALTH);
     expect(state.fighters[0].superMeter).toBe(MAX_SUPER_METER);
+  });
+});
+
+describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
+  it('registers NYX and KAGE with exact stats, colors, HP, and snappy boosted walk speeds', () => {
+    expect(FIGHTERS.nyx).toBe(NYX_DEF);
+    expect(FIGHTERS.kage).toBe(KAGE_DEF);
+
+    expect(NYX_DEF.title).toBe('NEON PULSE');
+    expect(NYX_DEF.archetype).toBe('ZONER');
+    expect(NYX_DEF.accentColor).toBe('#c04dff');
+    expect(NYX_DEF.secondaryColor).toBe('#00e5ff');
+    expect(NYX_DEF.stats).toEqual({ power: 4, speed: 3, range: 5 });
+    expect(NYX_DEF.maxHealth).toBe(940);
+    expect(NYX_DEF.walkForwardSpeed).toBe(5.8);
+    expect(NYX_DEF.walkBackwardSpeed).toBe(5.0);
+
+    expect(KAGE_DEF.title).toBe('SHADOW FANG');
+    expect(KAGE_DEF.archetype).toBe('NINJA');
+    expect(KAGE_DEF.accentColor).toBe('#10ff88');
+    expect(KAGE_DEF.secondaryColor).toBe('#5b4bff');
+    expect(KAGE_DEF.stats).toEqual({ power: 3, speed: 5, range: 3 });
+    expect(KAGE_DEF.maxHealth).toBe(920);
+    expect(KAGE_DEF.walkForwardSpeed).toBe(7.4);
+    expect(KAGE_DEF.walkBackwardSpeed).toBe(6.2);
+
+    // Verify snappy boosted fighter walk speeds in live simulation
+    const speedState = createGameState('kage', 'nyx', { skipIntro: true });
+    speedState.fighters[0].x = 220;
+    speedState.fighters[1].x = 740;
+    const kageStart = speedState.fighters[0].x;
+    const nyxStart = speedState.fighters[1].x;
+
+    runFrames(speedState, 10, { right: true }, { left: true });
+    const kageDelta = speedState.fighters[0].x - kageStart;
+    const nyxDelta = nyxStart - speedState.fighters[1].x;
+
+    expect(kageDelta).toBeCloseTo(KAGE_DEF.walkForwardSpeed * 10, 1);
+    expect(nyxDelta).toBeCloseTo(NYX_DEF.walkForwardSpeed * 10, 1);
+    expect(kageDelta).toBeGreaterThan(nyxDelta);
+    expect(KAEL_DEF.walkForwardSpeed).toBeGreaterThanOrEqual(6.0);
+    expect(YUMI_DEF.walkForwardSpeed).toBeGreaterThanOrEqual(6.8);
+  });
+
+  it('fires NYX Plasma Railbeam projectile, deploys Arc Mine with proximity detonation, and executes Orbital Singularity', () => {
+    // 1. Plasma Railbeam (special1) fast horizontal laser bolt hits opponent.
+    const beamState = createGameState('nyx', 'kael', { skipIntro: true });
+    beamState.fighters[0].x = 240;
+    beamState.fighters[1].x = 640;
+
+    stepGame(beamState, [makeInput({ special1: true }), makeInput()]);
+    runFrames(beamState, 11);
+    expect(beamState.projectiles.length).toBe(1);
+    expect(beamState.projectiles[0].visualType).toBe('plasmaRailbeam');
+    expect(beamState.projectiles[0].vx).toBeGreaterThan(14);
+
+    runFrames(beamState, 35);
+    expect(beamState.fighters[1].health).toBe(MAX_HEALTH - NYX_DEF.moves.special1.damage);
+    expect(beamState.projectiles.length).toBe(0);
+
+    // 2. Arc Mine (special2) deploys a stationary cyber shock trap and detonates when opponent steps into proximity!
+    const mineState = createGameState('nyx', 'kael', { skipIntro: true });
+    mineState.fighters[0].x = 260;
+    mineState.fighters[1].x = 680;
+
+    stepGame(mineState, [makeInput({ special2: true }), makeInput()]);
+    runFrames(mineState, 15);
+    expect(mineState.projectiles.length).toBe(1);
+    const mine = mineState.projectiles[0];
+    expect(mine.visualType).toBe('arcMine');
+    expect(mine.isTrap).toBe(true);
+    expect(mine.triggerRadius).toBeGreaterThan(50);
+
+    // Opponent walks left toward the armed Arc Mine -> triggers proximity shock detonation!
+    let sawMineDetonate = false;
+    for (let i = 0; i < 60; i++) {
+      stepGame(mineState, [makeInput(), makeInput({ left: true })]);
+      if (mineState.vfxEvents.some((e) => e.type === 'mineDetonate')) {
+        sawMineDetonate = true;
+      }
+      if (sawMineDetonate) break;
+    }
+    expect(sawMineDetonate).toBe(true);
+    expect(mineState.projectiles.length).toBe(0);
+    expect(mineState.fighters[1].health).toBe(MAX_HEALTH - NYX_DEF.moves.special2.damage);
+
+    // 3. EX Dual Arc Mines spawns two staggered shock traps spending 50 meter.
+    const exMineState = createGameState('nyx', 'kael', { skipIntro: true });
+    exMineState.fighters[0].x = 240;
+    exMineState.fighters[1].x = 760;
+    exMineState.fighters[0].superMeter = EX_METER_COST;
+
+    stepGame(exMineState, [makeInput({ exBtn: true, special2: true }), makeInput()]);
+    expect(exMineState.fighters[0].currentMove).toBe('exSpecial2');
+    expect(exMineState.fighters[0].superMeter).toBe(0);
+    runFrames(exMineState, 11);
+    expect(exMineState.projectiles.length).toBe(2);
+    expect(exMineState.projectiles.every((p) => p.visualType === 'exArcMine' && p.isTrap)).toBe(
+      true,
+    );
+
+    // 4. Orbital Singularity Super flashes and blasts opponent with massive multi-hit damage.
+    const superState = createGameState('nyx', 'kael', { skipIntro: true });
+    superState.fighters[0].x = 300;
+    superState.fighters[1].x = 560;
+    superState.fighters[0].superMeter = MAX_SUPER_METER;
+
+    stepGame(superState, [makeInput({ super: true }), makeInput()]);
+    expect(superState.superFlashMoveName).toBe('ORBITAL SINGULARITY');
+    runFrames(superState, 120);
+    expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 200);
+  });
+
+  it('teleports KAGE behind opponent with facing flip on Shadow Blink and lands Crescent Dive Kick & Phantom Mirage', () => {
+    // 1. Shadow Blink (special1): teleports Kage behind opponent clamped in bounds, flips facing, and lands ambush slash!
+    const blinkState = createGameState('kage', 'nyx', { skipIntro: true });
+    blinkState.fighters[0].x = 280;
+    blinkState.fighters[1].x = 520;
+    expect(blinkState.fighters[0].facing).toBe(1);
+
+    stepGame(blinkState, [makeInput({ special1: true }), makeInput()]);
+    let sawBlinkVfx = false;
+    let teleportedBehind = false;
+    let flippedFacing = false;
+
+    for (let i = 0; i < 20; i++) {
+      stepGame(blinkState, [makeInput(), makeInput()]);
+      if (blinkState.vfxEvents.some((e) => e.type === 'shadowBlink')) {
+        sawBlinkVfx = true;
+      }
+      if (blinkState.fighters[0].x > blinkState.fighters[1].x) {
+        teleportedBehind = true;
+        if (blinkState.fighters[0].facing === -1) {
+          flippedFacing = true;
+        }
+      }
+    }
+
+    expect(sawBlinkVfx).toBe(true);
+    expect(teleportedBehind).toBe(true);
+    expect(flippedFacing).toBe(true);
+    expect(blinkState.fighters[0].x).toBeGreaterThanOrEqual(STAGE_LEFT_BOUND);
+    expect(blinkState.fighters[0].x).toBeLessThanOrEqual(STAGE_RIGHT_BOUND);
+    expect(blinkState.fighters[1].health).toBe(NYX_DEF.maxHealth - KAGE_DEF.moves.special1.damage);
+
+    // 2. Crescent Dive Kick (special2): leaps airborne then dives downward-forward and hits opponent!
+    const diveState = createGameState('kage', 'nyx', { skipIntro: true });
+    diveState.fighters[0].x = 320;
+    diveState.fighters[1].x = 465;
+
+    stepGame(diveState, [makeInput({ special2: true }), makeInput()]);
+    let minY = GROUND_Y;
+    let sawDownwardDive = false;
+    for (let i = 0; i < 42; i++) {
+      stepGame(diveState, [makeInput(), makeInput()]);
+      minY = Math.min(minY, diveState.fighters[0].y);
+      if (!diveState.fighters[0].grounded && diveState.fighters[0].vy > 6 && diveState.fighters[0].vx > 8) {
+        sawDownwardDive = true;
+      }
+    }
+
+    expect(minY).toBeLessThan(GROUND_Y - 35);
+    expect(sawDownwardDive).toBe(true);
+    expect(diveState.fighters[0].x).toBeGreaterThan(380);
+    expect(diveState.fighters[1].health).toBeLessThan(NYX_DEF.maxHealth);
+
+    // 3. Phantom Mirage Super: omnislash teleport flurry across opponent with portrait cut-in!
+    const superState = createGameState('kage', 'nyx', { skipIntro: true });
+    superState.fighters[0].x = 340;
+    superState.fighters[1].x = 500;
+    superState.fighters[0].superMeter = MAX_SUPER_METER;
+
+    stepGame(superState, [makeInput({ super: true }), makeInput()]);
+    expect(superState.superFlashMoveName).toBe('PHANTOM MIRAGE');
+    let peakCombo = 0;
+    for (let i = 0; i < 140; i++) {
+      stepGame(superState, [makeInput(), makeInput()]);
+      peakCombo = Math.max(peakCombo, superState.fighters[0].comboCount);
+    }
+    expect(peakCombo).toBeGreaterThanOrEqual(4);
+    expect(superState.fighters[1].health).toBeLessThan(NYX_DEF.maxHealth - 200);
+  });
+
+  it('runs deterministic CPU AI match between NYX (zoner) and KAGE (ninja) within bounds', () => {
+    const state = createGameState('nyx', 'kage', { skipIntro: true });
+    const aiNyx = createAiState('hard', 44444);
+    const aiKage = createAiState('hard', 55555);
+
+    for (let i = 0; i < 480; i++) {
+      const in1 = computeAiInput(state, 0, aiNyx);
+      const in2 = computeAiInput(state, 1, aiKage);
+      stepGame(state, [in1, in2]);
+      for (const f of state.fighters) {
+        expect(Number.isNaN(f.x)).toBe(false);
+        expect(Number.isNaN(f.y)).toBe(false);
+        expect(f.x).toBeGreaterThanOrEqual(STAGE_LEFT_BOUND);
+        expect(f.x).toBeLessThanOrEqual(STAGE_RIGHT_BOUND);
+      }
+    }
+
+    const totalDamage =
+      NYX_DEF.maxHealth - state.fighters[0].health + (KAGE_DEF.maxHealth - state.fighters[1].health);
+    expect(totalDamage).toBeGreaterThan(0);
   });
 });

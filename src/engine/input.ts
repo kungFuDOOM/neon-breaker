@@ -148,11 +148,22 @@ export class InputManager {
   private stickPointerId: number | null = null;
   private stickOriginX = 0;
   private stickOriginY = 0;
+  private cachedStickRect: DOMRect | null = null;
   private touchDir = { left: false, right: false, up: false, down: false };
 
   // Multi-touch arcade button tracking
   private activeButtonPointers = new Map<number, { action: TouchButtonAction; el: HTMLElement }>();
   private touchButtons: Record<TouchButtonAction, boolean> = {
+    light: false,
+    heavy: false,
+    kick: false,
+    special1: false,
+    special2: false,
+    super: false,
+    throwBtn: false,
+    exBtn: false,
+  };
+  private touchButtonsLatched: Record<TouchButtonAction, boolean> = {
     light: false,
     heavy: false,
     kick: false,
@@ -189,6 +200,7 @@ export class InputManager {
     this.bindGamepadEvents();
     this.updateAutoTouchVisibility();
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
   }
 
   public setMode(mode: GameMode): void {
@@ -250,6 +262,7 @@ export class InputManager {
     this.resetStick();
     this.activeButtonPointers.forEach(({ el }) => el.classList.remove('pressed'));
     this.activeButtonPointers.clear();
+    this.clearLatchedTouchButtons();
     this.recomputeTouchButtons();
     this.cachedPadInputs = [createEmptyInput(), createEmptyInput()];
   }
@@ -354,19 +367,34 @@ export class InputManager {
     }
   }
 
+  private refreshStickRect(): DOMRect {
+    const rect = this.els.stickZoneEl.getBoundingClientRect();
+    this.cachedStickRect = rect;
+    return rect;
+  }
+
   private syncTouchDomVisibility(): void {
     const show = this.touchActive && this.touchVisibleInGameplay;
     this.els.touchLayerEl.classList.toggle('hidden', !show);
-    if (!show) {
+    if (show) {
+      this.refreshStickRect();
+    } else {
+      this.cachedStickRect = null;
       this.resetStick();
       this.activeButtonPointers.forEach(({ el }) => el.classList.remove('pressed'));
       this.activeButtonPointers.clear();
+      this.clearLatchedTouchButtons();
       this.recomputeTouchButtons();
     }
   }
 
   private handleResize = (): void => {
     this.updateAutoTouchVisibility();
+    if (this.touchActive && this.touchVisibleInGameplay) {
+      this.refreshStickRect();
+    } else {
+      this.cachedStickRect = null;
+    }
   };
 
   private bindKeyboard(): void {
@@ -418,27 +446,33 @@ export class InputManager {
         /* ignore */
       }
 
-      const rect = stickZoneEl.getBoundingClientRect();
+      // Cache rect on pointerdown (never queried inside pointermove)
+      const rect = this.refreshStickRect();
       const rawX = e.clientX - rect.left;
       const rawY = e.clientY - rect.top;
-      this.stickOriginX = Math.max(62, Math.min(rect.width - 62, rawX));
-      this.stickOriginY = Math.max(62, Math.min(rect.height - 62, rawY));
+      const padX = Math.min(58, rect.width * 0.35);
+      const padY = Math.min(58, rect.height * 0.35);
+      this.stickOriginX = Math.max(padX, Math.min(rect.width - padX, rawX));
+      this.stickOriginY = Math.max(padY, Math.min(rect.height - padY, rawY));
 
       this.els.stickBaseEl.style.left = `${this.stickOriginX}px`;
       this.els.stickBaseEl.style.top = `${this.stickOriginY}px`;
       this.els.stickBaseEl.classList.add('visible');
       stickZoneEl.classList.add('active');
 
-      this.updateStickVector(rawX - this.stickOriginX, rawY - this.stickOriginY);
+      this.updateStickVector(rawX - this.stickOriginX, rawY - this.stickOriginY, rawX, rawY);
     });
 
     stickZoneEl.addEventListener('pointermove', (e: PointerEvent) => {
       if (e.pointerId !== this.stickPointerId) return;
       e.preventDefault();
-      const rect = stickZoneEl.getBoundingClientRect();
-      const dx = e.clientX - rect.left - this.stickOriginX;
-      const dy = e.clientY - rect.top - this.stickOriginY;
-      this.updateStickVector(dx, dy);
+      const rect = this.cachedStickRect;
+      if (!rect) return;
+      const rawX = e.clientX - rect.left;
+      const rawY = e.clientY - rect.top;
+      const dx = rawX - this.stickOriginX;
+      const dy = rawY - this.stickOriginY;
+      this.updateStickVector(dx, dy, rawX, rawY);
     });
 
     const endStick = (e: PointerEvent) => {
@@ -450,7 +484,23 @@ export class InputManager {
     stickZoneEl.addEventListener('pointercancel', endStick);
     stickZoneEl.addEventListener('lostpointercapture', endStick);
 
-    // Ergonomic Right-Side Arcade Buttons & Pills (multi-touch safe)
+    const releaseButtonPointer = (pointerId: number): void => {
+      const entry = this.activeButtonPointers.get(pointerId);
+      if (!entry) return;
+      this.activeButtonPointers.delete(pointerId);
+
+      // Only remove pressed visual if no other active finger is still holding the same button
+      let stillHeld = false;
+      this.activeButtonPointers.forEach((other) => {
+        if (other.el === entry.el) stillHeld = true;
+      });
+      if (!stillHeld) {
+        entry.el.classList.remove('pressed');
+      }
+      this.recomputeTouchButtons();
+    };
+
+    // Ergonomic Right-Side Arcade Buttons & Pills (multi-touch safe, instant pointerdown trigger)
     const buttons = buttonsZoneEl.querySelectorAll<HTMLElement>('.touch-btn, .touch-pill');
     buttons.forEach((btn) => {
       const action = btn.dataset.action as TouchButtonAction | undefined;
@@ -458,6 +508,7 @@ export class InputManager {
 
       btn.addEventListener('pointerdown', (e: PointerEvent) => {
         e.preventDefault();
+        e.stopPropagation();
         if (this.onFirstGesture) this.onFirstGesture();
         try {
           btn.setPointerCapture(e.pointerId);
@@ -466,48 +517,87 @@ export class InputManager {
         }
         btn.classList.add('pressed');
         this.activeButtonPointers.set(e.pointerId, { action, el: btn });
-        this.recomputeTouchButtons();
+        this.touchButtons[action] = true;
+        this.touchButtonsLatched[action] = true;
       });
 
       const releaseBtn = (e: PointerEvent) => {
         if (!this.activeButtonPointers.has(e.pointerId)) return;
         e.preventDefault();
-        const entry = this.activeButtonPointers.get(e.pointerId);
-        if (entry) entry.el.classList.remove('pressed');
-        this.activeButtonPointers.delete(e.pointerId);
-        this.recomputeTouchButtons();
+        releaseButtonPointer(e.pointerId);
       };
 
       btn.addEventListener('pointerup', releaseBtn);
       btn.addEventListener('pointercancel', releaseBtn);
-      btn.addEventListener('lostpointercapture', releaseBtn);
+    });
+
+    // Global safety net so multi-touch pointers never get stuck if capture isn't supported
+    window.addEventListener('pointerup', (e: PointerEvent) => {
+      if (e.pointerId === this.stickPointerId) {
+        this.resetStick();
+      }
+      if (this.activeButtonPointers.has(e.pointerId)) {
+        releaseButtonPointer(e.pointerId);
+      }
+    });
+    window.addEventListener('pointercancel', (e: PointerEvent) => {
+      if (e.pointerId === this.stickPointerId) {
+        this.resetStick();
+      }
+      if (this.activeButtonPointers.has(e.pointerId)) {
+        releaseButtonPointer(e.pointerId);
+      }
     });
   }
 
-  private updateStickVector(dx: number, dy: number): void {
+  private updateStickVector(dx: number, dy: number, rawX?: number, rawY?: number): void {
     const maxRadius = 46;
-    const dist = Math.hypot(dx, dy);
+    let dist = Math.hypot(dx, dy);
+
+    // Smooth follow-origin when thumb pushes past maxRadius so reversing direction is instant
+    if (dist > maxRadius) {
+      const excess = dist - maxRadius;
+      const invDist = 1 / dist;
+      const ux = dx * invDist;
+      const uy = dy * invDist;
+
+      let nextOriginX = this.stickOriginX + ux * excess;
+      let nextOriginY = this.stickOriginY + uy * excess;
+      const rect = this.cachedStickRect;
+      if (rect) {
+        const padX = Math.min(58, rect.width * 0.35);
+        const padY = Math.min(58, rect.height * 0.35);
+        nextOriginX = Math.max(padX, Math.min(rect.width - padX, nextOriginX));
+        nextOriginY = Math.max(padY, Math.min(rect.height - padY, nextOriginY));
+      }
+
+      this.stickOriginX = nextOriginX;
+      this.stickOriginY = nextOriginY;
+      this.els.stickBaseEl.style.left = `${this.stickOriginX.toFixed(1)}px`;
+      this.els.stickBaseEl.style.top = `${this.stickOriginY.toFixed(1)}px`;
+
+      if (rawX !== undefined && rawY !== undefined) {
+        dx = rawX - this.stickOriginX;
+        dy = rawY - this.stickOriginY;
+        dist = Math.hypot(dx, dy);
+      } else {
+        dx = ux * maxRadius;
+        dy = uy * maxRadius;
+        dist = maxRadius;
+      }
+    }
+
     const clampedDist = Math.min(dist, maxRadius);
-    const angle = Math.atan2(dy, dx);
-    const knobX = dist > 0.001 ? Math.cos(angle) * clampedDist : 0;
-    const knobY = dist > 0.001 ? Math.sin(angle) * clampedDist : 0;
+    const knobX = dist > 0.001 ? (dx / dist) * clampedDist : 0;
+    const knobY = dist > 0.001 ? (dy / dist) * clampedDist : 0;
 
     this.els.stickKnobEl.style.transform = `translate3d(${knobX.toFixed(1)}px, ${knobY.toFixed(1)}px, 0)`;
 
-    const deadzone = 13;
-    if (dist < deadzone) {
-      this.touchDir.left = false;
-      this.touchDir.right = false;
-      this.touchDir.up = false;
-      this.touchDir.down = false;
-      return;
-    }
-
-    // Crisp fighting-game directional thresholds (slightly higher threshold for up so horizontal walks stay grounded)
-    this.touchDir.left = dx < -15;
-    this.touchDir.right = dx > 15;
-    this.touchDir.up = dy < -24;
-    this.touchDir.down = dy > 18;
+    // Snappy fighting-game directional thresholds (6px horizontal deadzone for instant dashes/reversals)
+    this.touchDir.left = dx < -6;
+    this.touchDir.right = dx > 6;
+    this.touchDir.up = dy < -20;
+    this.touchDir.down = dy > 16;
   }
 
   private resetStick(): void {
@@ -519,6 +609,17 @@ export class InputManager {
     this.els.stickBaseEl.classList.remove('visible');
     this.els.stickZoneEl.classList.remove('active');
     this.els.stickKnobEl.style.transform = 'translate3d(0px, 0px, 0)';
+  }
+
+  private clearLatchedTouchButtons(): void {
+    this.touchButtonsLatched.light = false;
+    this.touchButtonsLatched.heavy = false;
+    this.touchButtonsLatched.kick = false;
+    this.touchButtonsLatched.special1 = false;
+    this.touchButtonsLatched.special2 = false;
+    this.touchButtonsLatched.super = false;
+    this.touchButtonsLatched.throwBtn = false;
+    this.touchButtonsLatched.exBtn = false;
   }
 
   private recomputeTouchButtons(): void {
@@ -587,20 +688,27 @@ export class InputManager {
       input.exBtn = this.isDown('KeyH') || this.isDown('KeyG');
     }
 
-    // Merge virtual touch controls cleanly into P1 input
+    // Merge virtual touch controls cleanly into P1 input (including sub-frame latched taps)
     if (this.touchActive && this.touchVisibleInGameplay) {
       input.left = input.left || this.touchDir.left;
       input.right = input.right || this.touchDir.right;
       input.up = input.up || this.touchDir.up;
       input.down = input.down || this.touchDir.down;
-      input.light = input.light || this.touchButtons.light;
-      input.heavy = input.heavy || this.touchButtons.heavy;
-      input.kick = input.kick || this.touchButtons.kick;
-      input.special1 = input.special1 || this.touchButtons.special1;
-      input.special2 = input.special2 || this.touchButtons.special2;
-      input.super = input.super || this.touchButtons.super;
-      input.throwBtn = Boolean(input.throwBtn || this.touchButtons.throwBtn);
-      input.exBtn = Boolean(input.exBtn || this.touchButtons.exBtn);
+      input.light = input.light || this.touchButtons.light || this.touchButtonsLatched.light;
+      input.heavy = input.heavy || this.touchButtons.heavy || this.touchButtonsLatched.heavy;
+      input.kick = input.kick || this.touchButtons.kick || this.touchButtonsLatched.kick;
+      input.special1 =
+        input.special1 || this.touchButtons.special1 || this.touchButtonsLatched.special1;
+      input.special2 =
+        input.special2 || this.touchButtons.special2 || this.touchButtonsLatched.special2;
+      input.super = input.super || this.touchButtons.super || this.touchButtonsLatched.super;
+      input.throwBtn = Boolean(
+        input.throwBtn || this.touchButtons.throwBtn || this.touchButtonsLatched.throwBtn,
+      );
+      input.exBtn = Boolean(
+        input.exBtn || this.touchButtons.exBtn || this.touchButtonsLatched.exBtn,
+      );
+      this.clearLatchedTouchButtons();
     }
 
     // Merge Gamepad 0 into P1 input

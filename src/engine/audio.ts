@@ -1030,6 +1030,85 @@ export class ArcadeAudio {
     osc.stop(now + 0.1);
   }
 
+  /** NYX Arc Mine detonation: crisp cyber shock crackle + sub thump. */
+  public playMineDetonate(): void {
+    if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    const sub = this.ctx.createOscillator();
+    const sGain = this.ctx.createGain();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(165, now);
+    sub.frequency.exponentialRampToValueAtTime(42, now + 0.16);
+    sGain.gain.setValueAtTime(0.68, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    sub.connect(sGain);
+    sGain.connect(this.sfxGain);
+    sub.start(now);
+    sub.stop(now + 0.19);
+
+    const zap = this.ctx.createOscillator();
+    const zGain = this.ctx.createGain();
+    zap.type = 'square';
+    zap.frequency.setValueAtTime(980, now);
+    zap.frequency.exponentialRampToValueAtTime(240, now + 0.11);
+    zGain.gain.setValueAtTime(0.24, now);
+    zGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    zap.connect(zGain);
+    zGain.connect(this.sfxGain);
+    zap.start(now);
+    zap.stop(now + 0.13);
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2600, now);
+    bp.Q.setValueAtTime(1.2, now);
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.55, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.sfxGain);
+    noise.start(now);
+    noise.stop(now + 0.13);
+  }
+
+  /** KAGE Shadow Blink: snappy emerald smoke pop + fast phase zip. */
+  public playShadowBlink(): void {
+    if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1800, now);
+    bp.frequency.exponentialRampToValueAtTime(420, now + 0.085);
+    bp.Q.setValueAtTime(1.4, now);
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.42, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.sfxGain);
+    noise.start(now);
+    noise.stop(now + 0.105);
+
+    const zip = this.ctx.createOscillator();
+    const zGain = this.ctx.createGain();
+    zip.type = 'triangle';
+    zip.frequency.setValueAtTime(840, now);
+    zip.frequency.exponentialRampToValueAtTime(260, now + 0.075);
+    zGain.gain.setValueAtTime(0.22, now);
+    zGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    zip.connect(zGain);
+    zGain.connect(this.sfxGain);
+    zip.start(now);
+    zip.stop(now + 0.09);
+  }
+
   public playUiSelect(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
@@ -1158,6 +1237,8 @@ export class ArcadeAudio {
     let playedArmorHit = false;
     let playedSuper = false;
     let playedClash = false;
+    let playedMineDetonate = false;
+    let playedShadowBlink = false;
 
     for (const ev of events) {
       if (ev.type === 'hitSpark') {
@@ -1189,6 +1270,10 @@ export class ArcadeAudio {
         playedSuper = true;
       } else if (ev.type === 'projectileClash') {
         playedClash = true;
+      } else if (ev.type === 'mineDetonate') {
+        playedMineDetonate = true;
+      } else if (ev.type === 'shadowBlink') {
+        playedShadowBlink = true;
       }
     }
 
@@ -1206,6 +1291,12 @@ export class ArcadeAudio {
     }
     if (playedArmorHit) {
       this.playArmorHit();
+    }
+    if (playedMineDetonate) {
+      this.playMineDetonate();
+    }
+    if (playedShadowBlink) {
+      this.playShadowBlink();
     }
     if (playedCounter) {
       this.playCounterHit();

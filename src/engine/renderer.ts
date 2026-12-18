@@ -5,7 +5,7 @@ import {
   getPushbox,
   localBoxToRect,
 } from './combat';
-import { getFighterDef } from './fighters';
+import { getFighterDef, ROSTER_ORDER } from './fighters';
 import {
   AfterimageGhost,
   CombatCallout,
@@ -141,6 +141,22 @@ export class ArcadeRenderer {
     neon_rooftop: null,
     shibuya_skyrail: null,
   };
+  private stageSkyGradients: Record<StageId, CanvasGradient>;
+  private stageFloorGradients: Record<StageId, CanvasGradient>;
+  private stageVignetteGradient: CanvasGradient;
+  private shibuyaSunReflectGradient: CanvasGradient;
+  private rooftopSignGradients: Array<{
+    cx: number;
+    cy: number;
+    rad: number;
+    grad: CanvasGradient;
+  }>;
+  private shibuyaSignGradients: Array<{
+    x: number;
+    y: number;
+    r: number;
+    grad: CanvasGradient;
+  }>;
   private sheets: Record<FighterId, SheetMap>;
 
   // Ambient stage atmosphere
@@ -204,6 +220,78 @@ export class ArcadeRenderer {
     this.tintCtx = tCtx;
     this.tintCtx.imageSmoothingEnabled = false;
 
+    // Cache static sky, floor, vignette, and ambient sign gradients per stage (zero per-frame allocations)
+    const rooftopSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    rooftopSky.addColorStop(0, '#070b1e');
+    rooftopSky.addColorStop(0.7, '#111a3d');
+    rooftopSky.addColorStop(1, '#090c1a');
+
+    const shibuyaSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    shibuyaSky.addColorStop(0, '#1d1035');
+    shibuyaSky.addColorStop(0.45, '#8f2438');
+    shibuyaSky.addColorStop(0.68, '#e86a33');
+    shibuyaSky.addColorStop(1, '#1a192b');
+
+    this.stageSkyGradients = {
+      neon_rooftop: rooftopSky,
+      shibuya_skyrail: shibuyaSky,
+    };
+
+    const rooftopFloor = ctx.createLinearGradient(0, GROUND_Y - 12, 0, STAGE_HEIGHT);
+    rooftopFloor.addColorStop(0, 'rgba(0, 229, 255, 0.14)');
+    rooftopFloor.addColorStop(0.5, 'rgba(18, 28, 62, 0.08)');
+    rooftopFloor.addColorStop(1, 'rgba(6, 10, 24, 0.18)');
+
+    const shibuyaFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    shibuyaFloor.addColorStop(0, 'rgba(255, 130, 56, 1)');
+    shibuyaFloor.addColorStop(0.5, 'rgba(255, 198, 92, 0.68)');
+    shibuyaFloor.addColorStop(1, 'rgba(180, 40, 60, 0.36)');
+
+    this.stageFloorGradients = {
+      neon_rooftop: rooftopFloor,
+      shibuya_skyrail: shibuyaFloor,
+    };
+
+    const vignette = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    vignette.addColorStop(0, 'rgba(4, 7, 18, 0.32)');
+    vignette.addColorStop(0.55, 'rgba(4, 7, 18, 0.03)');
+    vignette.addColorStop(1, 'rgba(4, 7, 18, 0.22)');
+    this.stageVignetteGradient = vignette;
+
+    const sunReflect = ctx.createRadialGradient(0, 0, 16, 0, 0, 210);
+    sunReflect.addColorStop(0, 'rgba(255, 215, 110, 0.14)');
+    sunReflect.addColorStop(0.5, 'rgba(255, 110, 60, 0.06)');
+    sunReflect.addColorStop(1, 'rgba(255, 110, 60, 0)');
+    this.shibuyaSunReflectGradient = sunReflect;
+
+    const rooftopSigns = [
+      { x: 118, y: 86, w: 54, h: 146, color: '#00e5ff' },
+      { x: 246, y: 82, w: 42, h: 96, color: '#d946ef' },
+      { x: 604, y: 124, w: 44, h: 96, color: '#00e5ff' },
+      { x: 712, y: 86, w: 64, h: 140, color: '#ec4899' },
+    ];
+    this.rooftopSignGradients = rooftopSigns.map((s) => {
+      const cx = s.x + s.w / 2;
+      const cy = s.y + s.h / 2;
+      const rad = Math.max(s.w, s.h) * 0.72;
+      const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
+      grad.addColorStop(0, s.color);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      return { cx, cy, rad, grad };
+    });
+
+    const shibuyaSigns = [
+      { x: 132, y: 205, r: 62, color: '#ff7b29' },
+      { x: 198, y: 205, r: 58, color: '#e879f9' },
+      { x: 548, y: 230, r: 68, color: '#ff3b30' },
+    ];
+    this.shibuyaSignGradients = shibuyaSigns.map((s) => {
+      const grad = ctx.createRadialGradient(s.x, s.y, 4, s.x, s.y, s.r);
+      grad.addColorStop(0, s.color);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      return { x: s.x, y: s.y, r: s.r, grad };
+    });
+
     this.sheets = {
       kael: {
         idle: null,
@@ -222,6 +310,22 @@ export class ArcadeRenderer {
         portrait: null,
       },
       gaius: {
+        idle: null,
+        walk: null,
+        attacks: null,
+        specials: null,
+        reactions: null,
+        portrait: null,
+      },
+      nyx: {
+        idle: null,
+        walk: null,
+        attacks: null,
+        specials: null,
+        reactions: null,
+        portrait: null,
+      },
+      kage: {
         idle: null,
         walk: null,
         attacks: null,
@@ -294,7 +398,7 @@ export class ArcadeRenderer {
         // Fallback procedural sunset skyline drawn automatically if missing
       });
 
-    const fighterIds: FighterId[] = ['kael', 'yumi', 'gaius'];
+    const fighterIds: readonly FighterId[] = ROSTER_ORDER;
     const keys: SpriteSheetKey[] = [
       'idle',
       'walk',
@@ -437,6 +541,10 @@ export class ArcadeRenderer {
       maxAge = 36;
     } else if (ev.type === 'projectileClash') {
       maxAge = 18;
+    } else if (ev.type === 'mineDetonate') {
+      maxAge = 24;
+    } else if (ev.type === 'shadowBlink') {
+      maxAge = 18;
     } else if (ev.type === 'moveCallout') {
       maxAge = 38;
     }
@@ -448,6 +556,7 @@ export class ArcadeRenderer {
       ev.type === 'exFlash' ||
       ev.type === 'superFlash' ||
       ev.type === 'wallBounce' ||
+      ev.type === 'mineDetonate' ||
       ev.type === 'koBurst'
     ) {
       this.triggerNeonFlicker(
@@ -849,27 +958,20 @@ export class ArcadeRenderer {
         STAGE_HEIGHT + pad * 2,
       );
     } else if (stageId === 'shibuya_skyrail') {
-      // Fallback procedural sunset skyline while Shibuya Skyrail image loads
-      const sky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
-      sky.addColorStop(0, '#1d1035');
-      sky.addColorStop(0.45, '#8f2438');
-      sky.addColorStop(0.68, '#e86a33');
-      sky.addColorStop(1, '#1a192b');
-      ctx.fillStyle = sky;
+      // Fallback procedural sunset skyline while Shibuya Skyrail image loads (cached sky gradient)
+      ctx.fillStyle = this.stageSkyGradients.shibuya_skyrail;
       ctx.fillRect(-pad, -pad, STAGE_WIDTH + pad * 2, STAGE_HEIGHT + pad * 2);
       ctx.fillStyle = '#25263a';
       ctx.fillRect(-pad, GROUND_Y - 14, STAGE_WIDTH + pad * 2, STAGE_HEIGHT - GROUND_Y + 42);
       ctx.fillStyle = '#e5a922';
       ctx.fillRect(-pad, GROUND_Y - 2, STAGE_WIDTH + pad * 2, 12);
     } else {
-      // Fallback procedural neon rooftop skyline while loading
-      const sky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
-      sky.addColorStop(0, '#070b1e');
-      sky.addColorStop(0.7, '#111a3d');
-      sky.addColorStop(1, '#090c1a');
-      ctx.fillStyle = sky;
+      // Fallback procedural neon rooftop skyline while loading (cached sky gradient)
+      ctx.fillStyle = this.stageSkyGradients.neon_rooftop;
       ctx.fillRect(-pad, -pad, STAGE_WIDTH + pad * 2, STAGE_HEIGHT + pad * 2);
       ctx.fillStyle = '#151c38';
+      ctx.fillRect(-pad, GROUND_Y - 12, STAGE_WIDTH + pad * 2, STAGE_HEIGHT - GROUND_Y + 40);
+      ctx.fillStyle = this.stageFloorGradients.neon_rooftop;
       ctx.fillRect(-pad, GROUND_Y - 12, STAGE_WIDTH + pad * 2, STAGE_HEIGHT - GROUND_Y + 40);
       ctx.fillStyle = 'rgba(0, 229, 255, 0.25)';
       ctx.fillRect(-pad, GROUND_Y - 12, STAGE_WIDTH + pad * 2, 2);
@@ -884,12 +986,8 @@ export class ArcadeRenderer {
       this.drawShibuyaNeonPulse(ctx);
     }
 
-    // Subtle contrast vignette for fighter silhouette readability
-    const grad = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
-    grad.addColorStop(0, 'rgba(4, 7, 18, 0.32)');
-    grad.addColorStop(0.55, 'rgba(4, 7, 18, 0.03)');
-    grad.addColorStop(1, 'rgba(4, 7, 18, 0.22)');
-    ctx.fillStyle = grad;
+    // Subtle contrast vignette for fighter silhouette readability (cached gradient)
+    ctx.fillStyle = this.stageVignetteGradient;
     ctx.fillRect(-pad, -pad, STAGE_WIDTH + pad * 2, STAGE_HEIGHT + pad * 2);
   }
 
@@ -948,28 +1046,24 @@ export class ArcadeRenderer {
 
     if (flickerWave <= 0.01) return;
 
-    const signs: Array<{ x: number; y: number; w: number; h: number; color: string }> = [
-      { x: 118, y: 86, w: 54, h: 146, color: '#00e5ff' },
-      { x: 246, y: 82, w: 42, h: 96, color: '#d946ef' },
-      { x: 604, y: 124, w: 44, h: 96, color: '#00e5ff' },
-      { x: 712, y: 86, w: 64, h: 140, color: '#ec4899' },
-    ];
-
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < signs.length; i++) {
-      const s = signs[i];
+    for (let i = 0; i < this.rooftopSignGradients.length; i++) {
+      const s = this.rooftopSignGradients[i];
       const useHitTint = reactive && (i + this.neonFlickerTimer) % 2 === 0;
-      const col = useHitTint ? this.neonFlickerColor : s.color;
-      const cx = s.x + s.w / 2;
-      const cy = s.y + s.h / 2;
-      const rad = Math.max(s.w, s.h) * (reactive ? 0.95 : 0.72);
-      const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
-      grad.addColorStop(0, col);
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.globalAlpha = flickerWave * (reactive ? 0.85 : 0.65);
-      ctx.fillStyle = grad;
-      ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+      if (useHitTint) {
+        const rad = s.rad * 1.32;
+        const grad = ctx.createRadialGradient(s.cx, s.cy, 4, s.cx, s.cy, rad);
+        grad.addColorStop(0, this.neonFlickerColor);
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.globalAlpha = flickerWave * 0.85;
+        ctx.fillStyle = grad;
+        ctx.fillRect(s.cx - rad, s.cy - rad, rad * 2, rad * 2);
+      } else {
+        ctx.globalAlpha = flickerWave * (reactive ? 0.85 : 0.65);
+        ctx.fillStyle = s.grad;
+        ctx.fillRect(s.cx - s.rad, s.cy - s.rad, s.rad * 2, s.rad * 2);
+      }
     }
     ctx.restore();
   }
@@ -1030,20 +1124,18 @@ export class ArcadeRenderer {
       : 0.05 + Math.sin(this.animTick * 0.06) * 0.02;
     if (intensity <= 0.01) return;
 
-    const signs = [
-      { x: 132, y: 205, r: 62, color: '#ff7b29' },
-      { x: 198, y: 205, r: 58, color: '#e879f9' },
-      { x: 548, y: 230, r: 68, color: '#ff3b30' },
-    ];
-
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    for (const s of signs) {
-      const grad = ctx.createRadialGradient(s.x, s.y, 4, s.x, s.y, s.r);
-      grad.addColorStop(0, reactive ? this.neonFlickerColor : s.color);
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.globalAlpha = intensity;
-      ctx.fillStyle = grad;
+    ctx.globalAlpha = intensity;
+    for (const s of this.shibuyaSignGradients) {
+      if (reactive) {
+        const grad = ctx.createRadialGradient(s.x, s.y, 4, s.x, s.y, s.r);
+        grad.addColorStop(0, this.neonFlickerColor);
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = grad;
+      } else {
+        ctx.fillStyle = s.grad;
+      }
       ctx.fillRect(s.x - s.r, s.y - s.r, s.r * 2, s.r * 2);
     }
     ctx.restore();
@@ -1079,30 +1171,18 @@ export class ArcadeRenderer {
 
   private drawWarmGroundReflections(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    // Warm sunset amber/crimson sheen shimmering gently across the skyrail platform
+    // Warm sunset amber/crimson sheen shimmering gently across the skyrail platform (cached gradient)
     const shimmer = 0.08 + Math.sin(this.animTick * 0.05) * 0.025;
-    const floorGrad = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
-    floorGrad.addColorStop(0, `rgba(255, 130, 56, ${(shimmer * 1.1).toFixed(3)})`);
-    floorGrad.addColorStop(0.5, `rgba(255, 198, 92, ${(shimmer * 0.75).toFixed(3)})`);
-    floorGrad.addColorStop(1, 'rgba(180, 40, 60, 0.04)');
-    ctx.fillStyle = floorGrad;
+    ctx.globalAlpha = shimmer * 1.1;
+    ctx.fillStyle = this.stageFloorGradients.shibuya_skyrail;
     ctx.fillRect(-STAGE_DRAW_PAD, 412, STAGE_WIDTH + STAGE_DRAW_PAD * 2, STAGE_HEIGHT - 384);
 
-    // Subtle sunlit reflection band along the tactile strip near GROUND_Y
+    // Subtle sunlit reflection band along the tactile strip near GROUND_Y (cached radial gradient)
+    ctx.globalAlpha = 1;
     const sunBandX = 418 + Math.sin(this.animTick * 0.03) * 12;
-    const sunReflect = ctx.createRadialGradient(
-      sunBandX,
-      GROUND_Y + 6,
-      16,
-      sunBandX,
-      GROUND_Y + 6,
-      210,
-    );
-    sunReflect.addColorStop(0, 'rgba(255, 215, 110, 0.14)');
-    sunReflect.addColorStop(0.5, 'rgba(255, 110, 60, 0.06)');
-    sunReflect.addColorStop(1, 'rgba(255, 110, 60, 0)');
-    ctx.fillStyle = sunReflect;
-    ctx.fillRect(180, 412, 480, STAGE_HEIGHT - 412);
+    ctx.translate(sunBandX, GROUND_Y + 6);
+    ctx.fillStyle = this.shibuyaSunReflectGradient;
+    ctx.fillRect(-210, 412 - (GROUND_Y + 6), 420, STAGE_HEIGHT - 412);
     ctx.restore();
   }
 
@@ -1215,6 +1295,21 @@ export class ArcadeRenderer {
             if (cycle === 0) return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
             if (cycle === 1) return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
             return { sheet: 'specials', frameIndex: 1, offsetY: 0 };
+          }
+          return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
+        }
+
+        // Kinetic omnislash animation for Kage's Phantom Mirage super
+        if (fighter.fighterId === 'kage' && fighter.currentMove === 'super') {
+          if (fighter.moveFrame < move.startup) {
+            return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
+          }
+          if (fighter.moveFrame < move.startup + move.active) {
+            const cycle = Math.floor((fighter.moveFrame - move.startup) / 4) % 4;
+            if (cycle === 0) return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
+            if (cycle === 1) return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
+            if (cycle === 2) return { sheet: 'specials', frameIndex: 0, offsetY: 0 };
+            return { sheet: 'attacks', frameIndex: 2, offsetY: 0 };
           }
           return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
         }
@@ -1654,6 +1749,21 @@ export class ArcadeRenderer {
           fighter.flashTimer > 0,
         );
       }
+
+      // Kage Crescent Dive Kick emerald/gold kinetic slash arc trail (zero shadowBlur)
+      if (
+        fighter.fighterId === 'kage' &&
+        fighter.state === 'attack' &&
+        (fighter.currentMove === 'special2' || fighter.currentMove === 'exSpecial2') &&
+        fighter.moveFrame >= 6 &&
+        fighter.moveFrame <= 23
+      ) {
+        this.drawKageDiveKickTrail(
+          ctx,
+          fighter.currentMove === 'exSpecial2',
+          fighter.moveFrame,
+        );
+      }
     } else {
       // Clean fallback silhouette if sprite hasn't loaded yet
       ctx.fillStyle = def.accentColor;
@@ -1705,6 +1815,53 @@ export class ArcadeRenderer {
     ctx.restore();
   }
 
+  private drawKageDiveKickTrail(
+    ctx: CanvasRenderingContext2D,
+    isEx: boolean,
+    moveFrame: number,
+  ): void {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Diagonal velocity streak lines trailing up-behind Kage's dive kick
+    const streakCount = isEx ? 5 : 3;
+    for (let i = 0; i < streakCount; i++) {
+      const offY = -66 + i * 16;
+      const offX = 16 - i * 12;
+      const len = (isEx ? 78 : 58) + ((moveFrame * 7 + i * 13) % 24);
+      ctx.strokeStyle = isEx
+        ? i % 2 === 0
+          ? 'rgba(255, 215, 0, 0.72)'
+          : 'rgba(16, 255, 136, 0.78)'
+        : i % 2 === 0
+          ? 'rgba(16, 255, 136, 0.72)'
+          : 'rgba(91, 75, 255, 0.62)';
+      ctx.lineWidth = isEx ? 4.5 : 3.5;
+      ctx.beginPath();
+      ctx.moveTo(offX + 30, offY + 26);
+      ctx.lineTo(offX - len * 0.75, offY - len * 0.65);
+      ctx.stroke();
+    }
+
+    // Crisp emerald crescent arc slicing forward-downward
+    ctx.fillStyle = isEx ? 'rgba(255, 215, 0, 0.36)' : 'rgba(16, 255, 136, 0.32)';
+    ctx.beginPath();
+    ctx.arc(38, -46, isEx ? 56 : 46, -0.35, Math.PI * 0.68);
+    ctx.arc(24, -58, isEx ? 36 : 30, Math.PI * 0.62, -0.3, true);
+    ctx.closePath();
+    ctx.fill();
+
+    // Razor white-emerald leading edge
+    ctx.fillStyle = isEx ? '#fff9cc' : '#c8ffe4';
+    ctx.beginPath();
+    ctx.arc(44, -42, isEx ? 48 : 39, -0.22, Math.PI * 0.62);
+    ctx.arc(35, -51, isEx ? 37 : 31, Math.PI * 0.56, -0.18, true);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
   private drawProjectile(ctx: CanvasRenderingContext2D, proj: ProjectileState): void {
     ctx.save();
     ctx.translate(Math.round(proj.x), Math.round(proj.y));
@@ -1712,7 +1869,218 @@ export class ArcadeRenderer {
 
     const pulse = 1 + Math.sin(proj.age * 0.55) * 0.1;
 
-    if (proj.visualType === 'seismicWave' || proj.visualType === 'exSeismicWave') {
+    if (proj.visualType === 'plasmaRailbeam' || proj.visualType === 'exPlasmaRailbeam') {
+      const isEx = proj.visualType === 'exPlasmaRailbeam';
+      const beamLen = (isEx ? 156 : 118) * pulse;
+      const halfH = (isEx ? 22 : 13) * pulse;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Outer violet-magenta plasma sheath (layered additive fills, zero shadowBlur)
+      const outerGrad = ctx.createLinearGradient(beamLen * 0.45, 0, -beamLen * 0.95, 0);
+      outerGrad.addColorStop(0, isEx ? 'rgba(255, 224, 96, 0.85)' : 'rgba(0, 229, 255, 0.82)');
+      outerGrad.addColorStop(0.32, isEx ? 'rgba(192, 77, 255, 0.72)' : 'rgba(192, 77, 255, 0.68)');
+      outerGrad.addColorStop(1, 'rgba(192, 77, 255, 0)');
+      ctx.fillStyle = outerGrad;
+      ctx.fillRect(-beamLen * 0.95, -halfH * 1.45, beamLen * 1.4, halfH * 2.9);
+
+      // EX golden overdrive top/bottom laser rails
+      if (isEx) {
+        ctx.fillStyle = 'rgba(255, 215, 0, 0.82)';
+        ctx.fillRect(-beamLen * 0.75, -halfH * 1.12, beamLen * 1.12, 3.5);
+        ctx.fillRect(-beamLen * 0.75, halfH * 1.12 - 3.5, beamLen * 1.12, 3.5);
+      }
+
+      // Inner cyber-cyan plasma beam body
+      const midGrad = ctx.createLinearGradient(beamLen * 0.45, 0, -beamLen * 0.85, 0);
+      midGrad.addColorStop(0, '#ffffff');
+      midGrad.addColorStop(0.25, '#00e5ff');
+      midGrad.addColorStop(0.75, '#c04dff');
+      midGrad.addColorStop(1, 'rgba(0, 229, 255, 0)');
+      ctx.fillStyle = midGrad;
+      ctx.fillRect(-beamLen * 0.85, -halfH * 0.72, beamLen * 1.3, halfH * 1.44);
+
+      // White-hot razor laser core
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-beamLen * 0.55, -halfH * 0.28, beamLen * 0.98, halfH * 0.56);
+
+      // Leading piercing shockcone chevron(s)
+      const coneCount = isEx ? 2 : 1;
+      for (let c = 0; c < coneCount; c++) {
+        const cx = beamLen * 0.42 - c * 22;
+        ctx.strokeStyle = c === 0 ? '#ffffff' : '#ffd700';
+        ctx.lineWidth = isEx ? 3.5 : 2.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - 18, -halfH * 1.25);
+        ctx.lineTo(cx + 12, 0);
+        ctx.lineTo(cx - 18, halfH * 1.25);
+        ctx.stroke();
+      }
+
+      // Crackling violet/cyan pixel plasma sparks along railbeam
+      const sparkCount = isEx ? 10 : 6;
+      for (let i = 0; i < sparkCount; i++) {
+        const sx = beamLen * 0.35 - ((proj.age * 11 + i * 19) % Math.round(beamLen * 1.2));
+        const sy = Math.sin(proj.age * 0.9 + i * 2.3) * (halfH * 1.35);
+        ctx.fillStyle = isEx && i % 3 === 0 ? '#ffd700' : i % 2 === 0 ? '#00e5ff' : '#e08aff';
+        ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 5 : 4, 3);
+      }
+
+      ctx.restore();
+    } else if (proj.visualType === 'arcMine' || proj.visualType === 'exArcMine') {
+      const isEx = proj.visualType === 'exArcMine';
+      const hoverY = Math.sin(proj.age * 0.22) * 3.5;
+      const armed = proj.age >= (proj.armDelay ?? 0);
+      const remainingRatio = Math.max(0, 1 - proj.age / Math.max(1, proj.lifetime));
+      const blinkFreq = remainingRatio < 0.25 ? 0.65 : 0.24;
+      const ringPulse = 0.55 + Math.sin(proj.age * blinkFreq) * 0.35;
+      const trigR = proj.triggerRadius ?? (isEx ? 86 : 72);
+      const floorLocalY = Math.round(GROUND_Y - proj.y);
+
+      // Ground projection tether shadow/glow
+      ctx.save();
+      ctx.fillStyle = isEx ? 'rgba(255, 215, 0, 0.28)' : 'rgba(192, 77, 255, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(0, floorLocalY + 1, 24, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.translate(0, Math.round(hoverY));
+
+      // Pulsing proximity trigger zone ring (dashed neon sensor perimeter)
+      ctx.save();
+      ctx.strokeStyle = isEx
+        ? `rgba(255, 215, 0, ${(armed ? 0.34 * ringPulse : 0.14).toFixed(3)})`
+        : `rgba(0, 229, 255, ${(armed ? 0.32 * ringPulse : 0.14).toFixed(3)})`;
+      ctx.lineWidth = isEx ? 2.5 : 2;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, trigR * (0.94 + ringPulse * 0.06), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Additive neon core halo (zero shadowBlur)
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const haloR = (isEx ? 42 : 34) * (0.9 + ringPulse * 0.16);
+      const haloGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, haloR);
+      haloGrad.addColorStop(0, isEx ? 'rgba(255, 245, 175, 0.85)' : 'rgba(180, 250, 255, 0.82)');
+      haloGrad.addColorStop(0.45, isEx ? 'rgba(255, 215, 0, 0.42)' : 'rgba(192, 77, 255, 0.48)');
+      haloGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = haloGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, haloR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Rotating outer cyber hexagonal frame
+      const hexR = isEx ? 25 : 20;
+      const rot = proj.age * (isEx ? 0.09 : 0.06);
+      ctx.fillStyle = 'rgba(10, 14, 34, 0.88)';
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i + rot;
+        const px = Math.cos(a) * hexR;
+        const py = Math.sin(a) * hexR;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = isEx ? '#ffd700' : '#c04dff';
+      ctx.lineWidth = isEx ? 3.5 : 2.8;
+      this.strokePolygon(ctx, 0, 0, hexR, 6, rot);
+
+      // Counter-rotating inner shock ring
+      ctx.strokeStyle = isEx ? '#c04dff' : '#00e5ff';
+      ctx.lineWidth = 2;
+      this.strokePolygon(ctx, 0, 0, hexR * 0.64, 4, -rot * 1.4);
+
+      // White-cyan pulsing central crystal core
+      ctx.fillStyle = remainingRatio < 0.25 && proj.age % 6 < 3 ? '#ff3b6b' : '#ffffff';
+      ctx.fillRect(-4, -4, 8, 8);
+
+      // Orbiting electric pixel sparks around the mine
+      const orbCount = isEx ? 4 : 3;
+      for (let i = 0; i < orbCount; i++) {
+        const a = rot * 2.2 + (i * Math.PI * 2) / orbCount;
+        const ox = Math.cos(a) * (hexR + 7);
+        const oy = Math.sin(a) * (hexR + 7);
+        ctx.fillStyle = i % 2 === 0 ? '#00e5ff' : isEx ? '#ffd700' : '#c04dff';
+        ctx.fillRect(Math.round(ox) - 2, Math.round(oy) - 2, 4, 4);
+      }
+      ctx.restore();
+    } else if (proj.visualType === 'orbitalSingularity') {
+      // Massive anime plasma cannon blast projectile (zero shadowBlur)
+      const rx = 82 * pulse;
+      const ry = 54 * pulse;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Wide streaking plasma cannon tail beam
+      const tailGrad = ctx.createLinearGradient(rx * 0.5, 0, -rx * 2.1, 0);
+      tailGrad.addColorStop(0, 'rgba(0, 229, 255, 0.85)');
+      tailGrad.addColorStop(0.35, 'rgba(192, 77, 255, 0.72)');
+      tailGrad.addColorStop(1, 'rgba(120, 20, 220, 0)');
+      ctx.fillStyle = tailGrad;
+      ctx.fillRect(-rx * 2.1, -ry * 0.92, rx * 2.5, ry * 1.84);
+
+      // Swirling plasma outer aura
+      const auraGrad = ctx.createRadialGradient(0, 0, 10, 0, 0, rx * 1.25);
+      auraGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+      auraGrad.addColorStop(0.28, 'rgba(0, 229, 255, 0.82)');
+      auraGrad.addColorStop(0.62, 'rgba(192, 77, 255, 0.65)');
+      auraGrad.addColorStop(1, 'rgba(90, 10, 180, 0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx * 1.25, ry * 1.15, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Concentric orbital rings
+      ctx.strokeStyle = '#00e5ff';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx * 0.88, ry * 0.72, Math.sin(proj.age * 0.25) * 0.22, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffd700';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx * 0.72, ry * 0.96, -Math.sin(proj.age * 0.25) * 0.22, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Dark-violet singularity void rim + white-hot core
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#1b0736';
+      ctx.beginPath();
+      ctx.ellipse(6, 0, rx * 0.36, ry * 0.42, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(10, 0, rx * 0.24, ry * 0.26, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Leading plasma shockwave arcs + high-speed sparks
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(16, 0, ry * 1.08, -Math.PI * 0.46, Math.PI * 0.46);
+      ctx.stroke();
+
+      for (let i = 0; i < 14; i++) {
+        const sx = rx * 0.4 - ((proj.age * 13 + i * 21) % 210);
+        const sy = Math.sin(proj.age * 0.65 + i * 1.7) * (ry * 1.15);
+        ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#00e5ff' : '#c04dff';
+        ctx.fillRect(Math.round(sx), Math.round(sy), 6, 4);
+      }
+
+      ctx.restore();
+    } else if (proj.visualType === 'seismicWave' || proj.visualType === 'exSeismicWave') {
       const isEx = proj.visualType === 'exSeismicWave';
       const baseW = isEx ? 78 : 56;
       const maxH = (isEx ? 96 : 68) * pulse;
@@ -1825,10 +2193,16 @@ export class ArcadeRenderer {
         ctx.fill();
       }
 
-      // Outer cyan/violet crescent glow
-      ctx.shadowColor = isEx ? '#ffd700' : '#00e5ff';
-      ctx.shadowBlur = isEx ? 20 : 16;
-      ctx.fillStyle = isEx ? 'rgba(0, 240, 255, 0.44)' : 'rgba(0, 229, 255, 0.32)';
+      // Outer cyan/gold crescent soft halo (layered fill, zero shadowBlur for 60/120Hz mobile perf)
+      ctx.fillStyle = isEx ? 'rgba(255, 215, 0, 0.24)' : 'rgba(0, 229, 255, 0.22)';
+      ctx.beginPath();
+      ctx.arc(-8, 0, 44 * scaleR * pulse, -Math.PI * 0.49, Math.PI * 0.49);
+      ctx.arc(-20, 0, 26 * scaleR * pulse, Math.PI * 0.44, -Math.PI * 0.44, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // Inner cyan/violet crescent glow
+      ctx.fillStyle = isEx ? 'rgba(0, 240, 255, 0.46)' : 'rgba(0, 229, 255, 0.36)';
       ctx.beginPath();
       ctx.arc(-8, 0, 38 * scaleR * pulse, -Math.PI * 0.46, Math.PI * 0.46);
       ctx.arc(-18, 0, 28 * scaleR * pulse, Math.PI * 0.42, -Math.PI * 0.42, true);
@@ -1844,7 +2218,6 @@ export class ArcadeRenderer {
       ctx.fill();
 
       // Electric edge pixel sparks
-      ctx.shadowBlur = 0;
       const sparkCount = isEx ? 9 : 5;
       for (let i = 0; i < sparkCount; i++) {
         const sx = -10 - ((proj.age * 8 + i * 13) % (isEx ? 52 : 36));
@@ -2229,6 +2602,97 @@ export class ArcadeRenderer {
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(0, 0, rad * 0.68, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (sp.type === 'mineDetonate') {
+        // NYX Arc Mine cyber shock detonation burst (zero shadowBlur)
+        const rOuter = 20 + t * 92;
+        const rInner = 12 + t * 56;
+        ctx.globalAlpha = alpha;
+
+        // Expanding outer violet/gold shock ring + inner cyan hex blast
+        ctx.strokeStyle = sp.color || '#c04dff';
+        ctx.lineWidth = 5 * (1 - t * 0.5);
+        ctx.beginPath();
+        ctx.arc(0, 0, rOuter, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#00e5ff';
+        ctx.lineWidth = 3 * (1 - t * 0.4);
+        this.strokeHexagon(ctx, 0, 0, rInner);
+
+        // Bright white electric flash core
+        if (t < 0.45) {
+          ctx.fillStyle = '#ffffff';
+          ctx.globalAlpha = (1 - t / 0.45) * 0.85;
+          ctx.beginPath();
+          ctx.arc(0, 0, 26 * (1 - t), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = alpha;
+        }
+
+        // 6 jagged cyber lightning arcs radiating outward
+        ctx.strokeStyle = t < 0.35 ? '#ffffff' : '#00e5ff';
+        ctx.lineWidth = 2.5;
+        for (let i = 0; i < 6; i++) {
+          const ang = (i * Math.PI) / 3 + (sp.seed % 10) * 0.08;
+          const len = 26 + t * 68;
+          const midX = Math.cos(ang + 0.16) * (len * 0.52);
+          const midY = Math.sin(ang + 0.16) * (len * 0.52);
+          const endX = Math.cos(ang) * len;
+          const endY = Math.sin(ang) * len;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(midX, midY);
+          ctx.lineTo(endX, endY);
+          ctx.stroke();
+        }
+
+        // Flying pixel electric sparks
+        for (let i = 0; i < 8; i++) {
+          const ang = (i * Math.PI) / 4 + 0.2;
+          const d = 18 + t * 82;
+          ctx.fillStyle = i % 2 === 0 ? '#00e5ff' : sp.color || '#c04dff';
+          ctx.fillRect(Math.round(Math.cos(ang) * d) - 2, Math.round(Math.sin(ang) * d) - 2, 5, 5);
+        }
+      } else if (sp.type === 'shadowBlink') {
+        // KAGE Shadow Blink emerald smoke puff + diamond shinobi flash (zero shadowBlur)
+        const emerald = sp.color || '#10ff88';
+        ctx.globalAlpha = alpha;
+
+        // Expanding emerald-indigo ninja smoke cloud squares
+        for (let i = 0; i < 8; i++) {
+          const ang = (i * Math.PI) / 4 + t * 0.35;
+          const dist = 10 + t * (46 + (i % 3) * 14);
+          const sz = Math.max(4, Math.round((16 - (i % 3) * 3) * (1 - t * 0.55)));
+          ctx.fillStyle = i % 3 === 0 ? '#5b4bff' : i % 2 === 0 ? emerald : '#0d3b2e';
+          ctx.globalAlpha = alpha * (i % 3 === 0 ? 0.65 : 0.8);
+          ctx.fillRect(
+            Math.round(Math.cos(ang) * dist) - sz / 2,
+            Math.round(Math.sin(ang) * dist - t * 18) - sz / 2,
+            sz,
+            sz,
+          );
+        }
+
+        // Sharp shinobi cross-glint burst at blink center
+        ctx.globalAlpha = alpha;
+        const arm = 48 * (1 - t * 0.45);
+        ctx.strokeStyle = emerald;
+        ctx.lineWidth = 4 * (1 - t * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(-arm, 0);
+        ctx.lineTo(arm, 0);
+        ctx.moveTo(0, -arm * 1.15);
+        ctx.lineTo(0, arm * 1.15);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-arm * 0.72, 0);
+        ctx.lineTo(arm * 0.72, 0);
+        ctx.moveTo(0, -arm * 0.82);
+        ctx.lineTo(0, arm * 0.82);
         ctx.stroke();
       } else if (sp.type === 'koBurst') {
         const rad = 28 + t * 155;
@@ -2646,11 +3110,21 @@ export class ArcadeRenderer {
       }
     }
 
-    // 5. Red: Active projectile hitboxes
+    // 5. Red: Active projectile hitboxes (and dashed violet proximity ring for shock traps)
     for (const proj of state.projectiles) {
       if (!proj.active) continue;
       const pRect = getProjectileRect(proj);
       this.drawDebugRect(ctx, pRect, 'rgba(255, 48, 64, 0.34)', '#ff3040', 2, false);
+      if (proj.isTrap && proj.triggerRadius) {
+        ctx.save();
+        ctx.strokeStyle = '#c04dff';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(Math.round(proj.x), Math.round(proj.y), proj.triggerRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     ctx.restore();

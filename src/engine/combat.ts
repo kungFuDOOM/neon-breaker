@@ -692,6 +692,18 @@ function resolveRequestedMove(
       return 'light';
     }
   } else {
+    if (fighter.superMeter >= EX_METER_COST && !def.moves.exSpecial2.groundOnly) {
+      const airExSp2 =
+        (pressedEx && (input.special2 || input.up)) ||
+        (Boolean(input.exBtn) && pressedSpecial2) ||
+        (input.heavy && input.special2 && (pressedHeavy || pressedSpecial2));
+      if (airExSp2) {
+        return 'exSpecial2';
+      }
+    }
+    if (!def.moves.special2.groundOnly && pressedSpecial2) {
+      return 'special2';
+    }
     if (anyNormal) {
       return 'jumpAttack';
     }
@@ -1892,12 +1904,69 @@ function updateFighterPreMove(
       }
     }
 
+    if (move.teleports) {
+      for (const tp of move.teleports) {
+        if (tp.frame === fighter.moveFrame) {
+          const fxColor = tp.color ?? def.accentColor;
+          emitAfterimage(state, fighter, move.anim.sheet, move.anim.frameIndex, fxColor, 0.78);
+          emitVfx(state, 'shadowBlink', fighter.x, fighter.y - 76, {
+            facing: fighter.facing,
+            strength: move.strength,
+            color: fxColor,
+            owner: fighter.playerIndex,
+          });
+          emitDustPuff(state, fighter.x, GROUND_Y, fighter.facing, 3);
+
+          const dirToOpp: Facing =
+            opponent.x > fighter.x ? 1 : opponent.x < fighter.x ? -1 : fighter.facing;
+          let targetX = Math.max(
+            STAGE_LEFT_BOUND,
+            Math.min(STAGE_RIGHT_BOUND, opponent.x + dirToOpp * tp.behindOffset),
+          );
+          // If opponent is flush against a corner wall with zero room behind them, appear tightly in front
+          if (Math.abs(targetX - opponent.x) < 26) {
+            targetX = Math.max(
+              STAGE_LEFT_BOUND,
+              Math.min(STAGE_RIGHT_BOUND, opponent.x - dirToOpp * 58),
+            );
+          }
+          fighter.x = targetX;
+          if (tp.offsetY !== undefined) {
+            fighter.y = GROUND_Y + tp.offsetY;
+            fighter.grounded = tp.offsetY === 0;
+          }
+          fighter.vx = 0;
+
+          if (tp.flipFacing !== false) {
+            if (opponent.x !== fighter.x) {
+              fighter.facing = opponent.x > fighter.x ? 1 : -1;
+            } else {
+              fighter.facing = (-dirToOpp) as Facing;
+            }
+          }
+
+          emitAfterimage(state, fighter, move.anim.sheet, move.anim.frameIndex, fxColor, 0.72);
+          emitVfx(state, 'shadowBlink', fighter.x, fighter.y - 76, {
+            facing: fighter.facing,
+            strength: move.strength,
+            color: fxColor,
+            owner: fighter.playerIndex,
+          });
+        }
+      }
+    }
+
     if (
       move.projectile &&
       !fighter.projectileSpawned &&
       fighter.moveFrame >= move.projectile.spawnFrame
     ) {
       spawnProjectile(state, fighter, move.projectile);
+      if (move.extraProjectiles) {
+        for (const extraSpec of move.extraProjectiles) {
+          spawnProjectile(state, fighter, extraSpec);
+        }
+      }
       fighter.projectileSpawned = true;
     }
 
@@ -1975,14 +2044,35 @@ function spawnProjectile(
   owner: FighterState,
   spec: NonNullable<MoveDefinition['projectile']>,
 ): void {
+  if (spec.isTrap) {
+    // Cap active traps per fighter to at most 2 (replacing oldest cleanly)
+    const ownTraps = state.projectiles.filter(
+      (p) => p.active && p.isTrap && p.owner === owner.playerIndex,
+    );
+    while (ownTraps.length >= 2) {
+      const oldest = ownTraps.shift();
+      if (oldest) oldest.active = false;
+    }
+  }
+
+  let spawnX = owner.x + spec.offsetX * owner.facing;
+  if (spec.isTrap) {
+    spawnX = Math.max(STAGE_LEFT_BOUND + 22, Math.min(STAGE_RIGHT_BOUND - 22, spawnX));
+  }
+
   const proj: ProjectileState = {
     id: state.nextEntityId++,
     owner: owner.playerIndex,
     fighterId: owner.fighterId,
-    x: owner.x + spec.offsetX * owner.facing,
+    x: spawnX,
     y: owner.y + spec.offsetY,
     vx: spec.speedX * owner.facing,
     vy: spec.speedY,
+    dragX: spec.dragX,
+    isTrap: spec.isTrap,
+    triggerRadius: spec.triggerRadius,
+    armDelay: spec.armDelay,
+    detonateOnExpire: spec.detonateOnExpire,
     facing: owner.facing,
     width: spec.width,
     height: spec.height,
@@ -2183,6 +2273,60 @@ function resolveMeleeCollisions(
   }
 }
 
+function pointNearRect(px: number, py: number, rect: Rect, radius: number): boolean {
+  const closestX = Math.max(rect.x, Math.min(px, rect.x + rect.width));
+  const closestY = Math.max(rect.y, Math.min(py, rect.y + rect.height));
+  const dx = px - closestX;
+  const dy = py - closestY;
+  return dx * dx + dy * dy <= radius * radius;
+}
+
+function detonateTrap(
+  state: GameState,
+  p: ProjectileState,
+  inputs: [InputState, InputState],
+  blastRadius: number,
+): void {
+  emitVfx(state, 'mineDetonate', p.x, p.y, {
+    facing: p.facing,
+    strength: p.strength,
+    color: p.colorPrimary,
+    owner: p.owner,
+  });
+  triggerScreenShake(state, 7, 8, p.facing);
+
+  const defenderIndex = (1 - p.owner) as PlayerIndex;
+  const attacker = state.fighters[p.owner];
+  const defender = state.fighters[defenderIndex];
+  const hurtbox = getHurtbox(defender);
+
+  if (hurtbox && pointNearRect(p.x, p.y, hurtbox, blastRadius)) {
+    const pushFacing: Facing =
+      defender.x > p.x ? 1 : defender.x < p.x ? -1 : p.facing;
+    applyHitResolution(state, attacker, defender, inputs[defenderIndex], {
+      damage: p.damage,
+      chipDamage: p.chipDamage,
+      hitstun: p.hitstun,
+      blockstun: p.blockstun,
+      knockbackX: p.knockbackX,
+      knockbackY: p.knockbackY,
+      knockdown: p.knockdown,
+      wallBounce: p.wallBounce,
+      hitHeight: p.hitHeight,
+      hitstop: p.hitstop,
+      strength: p.strength,
+      meterGainOnHit: p.meterGainOnHit,
+      meterGainOnBlock: p.meterGainOnBlock,
+      attackerFacing: pushFacing,
+      isProjectile: true,
+      contactX: p.x,
+      contactY: p.y,
+    });
+  }
+
+  p.active = false;
+}
+
 function updateProjectiles(
   state: GameState,
   inputs: [InputState, InputState],
@@ -2191,21 +2335,33 @@ function updateProjectiles(
     if (!p.active) continue;
     p.x += p.vx;
     p.y += p.vy;
+    if (p.dragX !== undefined) {
+      p.vx *= p.dragX;
+      if (Math.abs(p.vx) < 0.15) p.vx = 0;
+    }
+    if (p.isTrap) {
+      p.x = Math.max(STAGE_LEFT_BOUND + 18, Math.min(STAGE_RIGHT_BOUND - 18, p.x));
+    }
     p.age += 1;
     if (p.hitCooldown > 0) p.hitCooldown -= 1;
 
-    if (p.age >= p.lifetime || p.x < -120 || p.x > STAGE_WIDTH + 120) {
-      p.active = false;
+    if (p.age >= p.lifetime || (!p.isTrap && (p.x < -120 || p.x > STAGE_WIDTH + 120))) {
+      if (p.isTrap && p.detonateOnExpire) {
+        const expireRadius = (p.triggerRadius ?? 72) * 1.15;
+        detonateTrap(state, p, inputs, expireRadius);
+      } else {
+        p.active = false;
+      }
     }
   }
 
-  // Projectile vs Projectile clashes.
+  // Projectile vs Projectile clashes (shock traps stay deployed on the field).
   for (let i = 0; i < state.projectiles.length; i++) {
     const a = state.projectiles[i];
-    if (!a.active) continue;
+    if (!a.active || a.isTrap) continue;
     for (let j = i + 1; j < state.projectiles.length; j++) {
       const b = state.projectiles[j];
-      if (!b.active || a.owner === b.owner) continue;
+      if (!b.active || b.isTrap || a.owner === b.owner) continue;
       const ra = getProjectileRect(a);
       const rb = getProjectileRect(b);
       if (rectsOverlap(ra, rb)) {
@@ -2221,7 +2377,7 @@ function updateProjectiles(
     }
   }
 
-  // Projectile vs Opponent Hurtbox.
+  // Projectile & Trap vs Opponent Hurtbox.
   for (const p of state.projectiles) {
     if (!p.active || p.hitCooldown > 0) continue;
     const defenderIndex = (1 - p.owner) as PlayerIndex;
@@ -2229,6 +2385,15 @@ function updateProjectiles(
     const defender = state.fighters[defenderIndex];
     const hurtbox = getHurtbox(defender);
     if (!hurtbox) continue;
+
+    if (p.isTrap) {
+      if (p.age < (p.armDelay ?? 0)) continue;
+      const radius = p.triggerRadius ?? Math.max(p.width, p.height) * 0.75;
+      if (pointNearRect(p.x, p.y, hurtbox, radius)) {
+        detonateTrap(state, p, inputs, radius * 1.1);
+      }
+      continue;
+    }
 
     const pRect = getProjectileRect(p);
     if (rectsOverlap(pRect, hurtbox)) {

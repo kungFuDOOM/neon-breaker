@@ -189,14 +189,20 @@ function applyQueuedAction(input: InputState, action: QueuedAction): void {
 function hasApproachingProjectile(state: GameState, playerIndex: PlayerIndex): boolean {
   const self = state.fighters[playerIndex];
   for (const p of state.projectiles) {
-    if (!p.active || p.owner === playerIndex) continue;
+    if (!p.active || p.owner === playerIndex || p.isTrap) continue;
     const dx = self.x - p.x;
     const movingToward = (dx > 0 && p.vx > 0) || (dx < 0 && p.vx < 0);
-    if (movingToward && Math.abs(dx) < 230) {
+    if (movingToward && Math.abs(dx) < 250) {
       return true;
     }
   }
   return false;
+}
+
+function hasActiveOwnTrap(state: GameState, playerIndex: PlayerIndex): boolean {
+  return state.projectiles.some(
+    (p) => p.active && p.isTrap && p.owner === playerIndex,
+  );
 }
 
 /**
@@ -235,6 +241,8 @@ export function computeAiInput(
   const selfDef = getFighterDef(self.fighterId);
   const isPower = selfDef.archetype === 'POWER';
   const isRushdown = selfDef.archetype === 'RUSHDOWN';
+  const isZoner = selfDef.archetype === 'ZONER';
+  const isNinja = selfDef.archetype === 'NINJA';
 
   if (self.state === 'ko' || self.state === 'victory') {
     return input;
@@ -305,7 +313,7 @@ export function computeAiInput(
   ) {
     if (
       self.superMeter >= MAX_SUPER_METER &&
-      dist < 175 &&
+      dist < (isZoner ? 340 : 190) &&
       nextRand(ai) < tuning.superUseChance
     ) {
       input.super = true;
@@ -315,7 +323,25 @@ export function computeAiInput(
     if (nextRand(ai) < tuning.cancelComboChance) {
       const useEx =
         self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance;
-      if (dist < 130 && nextRand(ai) < (isPower ? 0.72 : 0.55)) {
+      if (isZoner) {
+        // Nyx cancels normals cleanly into Plasma Railbeam / EX Hyper Railbeam!
+        if (useEx) {
+          input.exBtn = true;
+        }
+        input.special1 = true;
+        ai.projectileCooldown = 36;
+      } else if (isNinja) {
+        // Kage cancels into Crescent Dive Kick or Shadow Blink cross-up!
+        if (useEx) {
+          input.exBtn = true;
+        }
+        if (nextRand(ai) < 0.65) {
+          input.special2 = true;
+        } else {
+          input.special1 = true;
+        }
+        ai.projectileCooldown = 32;
+      } else if (dist < 130 && nextRand(ai) < (isPower ? 0.72 : 0.55)) {
         if (useEx) {
           input.exBtn = true;
         }
@@ -407,6 +433,23 @@ export function computeAiInput(
         ai.antiAirCooldown = 36;
         ai.intent = 'idle';
         ai.intentFrames = 0;
+        if (isZoner) {
+          // Nyx anti-airs with long-reach Vector Kick or backdashes away from jump-ins.
+          input.kick = true;
+          return input;
+        }
+        if (isNinja) {
+          // Kage blinks behind jumping opponents or challenges with Crescent Dive Kick.
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+            input.exBtn = true;
+          }
+          if (nextRand(ai) < 0.55) {
+            input.special1 = true;
+          } else {
+            input.special2 = true;
+          }
+          return input;
+        }
         if (
           self.superMeter >= EX_METER_COST &&
           nextRand(ai) < tuning.exUseChance * 0.6
@@ -420,7 +463,25 @@ export function computeAiInput(
 
     // 2. Defensive reaction to visible attack or approaching projectile.
     if (ai.threatFrames >= 3) {
-      if (incomingProj && dist > 180 && nextRand(ai) < 0.28) {
+      if (
+        isNinja &&
+        incomingProj &&
+        dist > 105 &&
+        ai.projectileCooldown <= 0 &&
+        nextRand(ai) < 0.62 * tuning.aggression
+      ) {
+        // Kage punishes projectiles with Shadow Blink teleport behind or Crescent Dive Kick over!
+        if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.65) {
+          input.exBtn = true;
+        }
+        if (nextRand(ai) < 0.55) {
+          input.special1 = true;
+        } else {
+          input.special2 = true;
+        }
+        ai.projectileCooldown = randRangeInt(ai, 32, 50);
+        return input;
+      } else if (incomingProj && dist > 180 && nextRand(ai) < 0.28) {
         ai.intent = 'jumpForward';
         ai.intentFrames = 6;
       } else if (
@@ -440,7 +501,7 @@ export function computeAiInput(
         ai.dashCooldown <= 0 &&
         oppAttackingClose &&
         dist < 110 &&
-        nextRand(ai) < tuning.dashChance * 0.45
+        nextRand(ai) < tuning.dashChance * (isZoner ? 0.85 : 0.45)
       ) {
         // Backdash to evade pressure with strike invulnerability.
         ai.dashCooldown = 38;
@@ -461,12 +522,13 @@ export function computeAiInput(
     }
 
     // 3. Super punish / burst when meter is full and opponent is grounded in range.
+    const superRange = isZoner ? 440 : isNinja ? 360 : 220;
     if (
       ai.intentFrames <= 0 &&
       self.superMeter >= MAX_SUPER_METER &&
       opp.grounded &&
-      dist < 220 &&
-      nextRand(ai) < tuning.superUseChance * 0.45
+      dist < superRange &&
+      nextRand(ai) < tuning.superUseChance * 0.48
     ) {
       input.super = true;
       ai.decisionCooldown = 28;
@@ -476,10 +538,57 @@ export function computeAiInput(
     // 4. Neutral footsies, spacing, dashes, throws, EX specials, and offense by distance band.
     if (ai.intentFrames <= 0) {
       const roll = nextRand(ai);
+      const ownTrapActive = isZoner && hasActiveOwnTrap(state, playerIndex);
 
       if (dist > 260) {
-        // Far range: approach, forward dash in, or launch projectile / EX projectile.
-        if (ai.projectileCooldown <= 0 && roll < 0.34 * tuning.aggression) {
+        // Far range behavior tailored per archetype
+        if (isZoner) {
+          // NYX Zoner: dominates full-screen with Plasma Railbeam and Arc Mines!
+          if (ai.projectileCooldown <= 0 && roll < 0.56 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 34, 58);
+            return input;
+          } else if (!ownTrapActive && ai.projectileCooldown <= 12 && roll < 0.82) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.45) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            ai.projectileCooldown = randRangeInt(ai, 32, 52);
+            return input;
+          } else if (roll < 0.92) {
+            ai.intent = 'retreat';
+            ai.intentFrames = randRangeInt(ai, 10, 18);
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 10, 16);
+          }
+        } else if (isNinja) {
+          // KAGE Ninja: closes distance instantly with Shadow Blink, Crescent Dive Kick, or dash!
+          if (ai.projectileCooldown <= 0 && roll < 0.36 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 42, 68);
+            return input;
+          } else if (roll < 0.54 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            return input;
+          } else if (ai.dashCooldown <= 0 && roll < 0.78) {
+            ai.dashCooldown = randRangeInt(ai, 24, 42);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 14, 24);
+          }
+        } else if (ai.projectileCooldown <= 0 && roll < 0.34 * tuning.aggression) {
           if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
             input.exBtn = true;
           }
@@ -501,8 +610,61 @@ export function computeAiInput(
           ai.intentFrames = 5;
         }
       } else if (dist > 125) {
-        // Mid footsie range: poke, sweep, Gaius Oni Charge, forward dash, or projectile.
-        if (isPower && roll < 0.24 * tuning.aggression) {
+        // Mid footsie range
+        if (isZoner) {
+          // NYX controls mid-range with Arc Mines, Plasma Railbeam, long pokes, and spacing retreat.
+          if (!ownTrapActive && roll < 0.34 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            ai.projectileCooldown = randRangeInt(ai, 36, 56);
+            return input;
+          } else if (ai.projectileCooldown <= 0 && dist > 155 && roll < 0.56 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 36, 62);
+            return input;
+          } else if (roll < 0.72) {
+            ai.queuedButton = nextRand(ai) < 0.6 ? 'heavy' : 'kick';
+            ai.queuedDelay = randRangeInt(ai, 1, 3);
+          } else if (ai.dashCooldown <= 0 && roll < 0.84) {
+            ai.dashCooldown = randRangeInt(ai, 34, 52);
+            ai.dashSequence = ['none', 'backward', 'none', 'backward'];
+            return input;
+          } else {
+            ai.intent = 'retreat';
+            ai.intentFrames = randRangeInt(ai, 12, 22);
+          }
+        } else if (isNinja) {
+          // KAGE mixes Shadow Blink cross-ups, Crescent Dive Kick, fast dashes, and sweeps!
+          if (ai.projectileCooldown <= 0 && roll < 0.28 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 42, 68);
+            return input;
+          } else if (roll < 0.48 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            return input;
+          } else if (ai.dashCooldown <= 0 && roll < 0.68) {
+            ai.dashCooldown = randRangeInt(ai, 24, 40);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else if (roll < 0.82) {
+            ai.queuedButton = nextRand(ai) < 0.5 ? 'sweep' : 'heavy';
+            ai.queuedDelay = randRangeInt(ai, 1, 3);
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 10, 18);
+          }
+        } else if (isPower && roll < 0.24 * tuning.aggression) {
           if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.65) {
             input.exBtn = true;
           }
@@ -548,7 +710,9 @@ export function computeAiInput(
         const oppBlocking =
           opp.state === 'blockStand' || opp.state === 'blockCrouch';
         const effectiveThrowChance =
-          tuning.throwChance * (isPower ? 1.45 : 1.0) * (oppBlocking ? 1.65 : 1.0);
+          tuning.throwChance *
+          (isPower ? 1.45 : isNinja ? 1.25 : 1.0) *
+          (oppBlocking ? 1.65 : 1.0);
 
         if (
           dist < 88 &&
@@ -561,15 +725,31 @@ export function computeAiInput(
           return input;
         }
 
-        if (roll < 0.34 * tuning.aggression) {
+        if (isZoner && ai.dashCooldown <= 0 && roll < 0.32) {
+          // Nyx prefers creating space when crowded up close
+          ai.dashCooldown = 34;
+          ai.dashSequence = ['none', 'backward', 'none', 'backward'];
+          return input;
+        }
+
+        if (roll < (isNinja ? 0.42 : 0.34) * tuning.aggression) {
           input.light = true;
           return input;
-        } else if (roll < 0.54 * tuning.aggression) {
+        } else if (roll < (isNinja ? 0.64 : 0.54) * tuning.aggression) {
           input.heavy = true;
           return input;
-        } else if (roll < 0.68 * tuning.aggression) {
+        } else if (roll < (isNinja ? 0.78 : 0.68) * tuning.aggression) {
           input.down = true;
           input.kick = true;
+          return input;
+        } else if (
+          isNinja &&
+          ai.projectileCooldown <= 0 &&
+          roll < 0.86
+        ) {
+          // Close-range Shadow Blink cross-up mixup!
+          input.special1 = true;
+          ai.projectileCooldown = randRangeInt(ai, 44, 70);
           return input;
         } else if (
           ai.dashCooldown <= 0 &&

@@ -12,16 +12,19 @@
   <body>
     <div id="app" class="arcade-shell">
       <div id="viewport" class="stage-viewport">
-        <!-- Main 960x540 Pixel-Art Canvas -->
-        <canvas
-          id="game-canvas"
-          width="960"
-          height="540"
-          aria-label="Neon Breaker Fighting Arena"
-        ></canvas>
+        <!-- 16:9 Game Stage Container (Canvas + Fight HUD) -->
+        <div id="stage-frame" class="stage-frame">
+          <!-- Main 960x540 Pixel-Art Canvas -->
+          <canvas
+            id="game-canvas"
+            width="960"
+            height="540"
+            aria-label="Neon Breaker Fighting Arena"
+          ></canvas>
 
-        <!-- Slanted Arcade Fight HUD (mounted and updated by hud.ts) -->
-        <div id="hud-layer" class="hud-layer" aria-live="off"></div>
+          <!-- Slanted Arcade Fight HUD (mounted and updated by hud.ts) -->
+          <div id="hud-layer" class="hud-layer" aria-live="off"></div>
+        </div>
 
         <!-- Touch Controls Overlay (Floating Left Stick + Right Arcade Buttons) -->
         <div id="touch-layer" class="touch-layer hidden" aria-label="Touch Controls">

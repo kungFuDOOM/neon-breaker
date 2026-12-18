@@ -188,6 +188,34 @@ export class ArcadeHud {
   private lastOverlaySignature = '';
   private lastControlsSignature = '';
 
+  // Dirty-check caches for zero-waste 60Hz/120Hz HUD DOM updates
+  private lastHudVisible: boolean | null = null;
+  private lastP1Tag = '';
+  private lastP2Tag = '';
+  private lastTimerText = '';
+  private lastTimerInfinite: boolean | null = null;
+  private lastTimerLow: boolean | null = null;
+  private lastRoundBadgeText = '';
+  private lastSfxEnabled: boolean | null = null;
+  private lastBgmEnabled: boolean | null = null;
+  private lastShowMoveList: boolean | null = null;
+  private lastTouchUiEnabled: boolean | null = null;
+  private lastControlsCollapsed: boolean | null = null;
+  private lastPadCount = -1;
+  private lastIsTraining: boolean | null = null;
+  private lastDebugHitboxes: boolean | null = null;
+  private lastDummyGuard: boolean | null = null;
+  private lastHealthFillWidth: [string, string] = ['', ''];
+  private lastHealthDanger: [boolean | null, boolean | null] = [null, null];
+  private lastHealthDrainWidth: [string, string] = ['', ''];
+  private lastPipHidden: [boolean | null, boolean | null] = [null, null];
+  private lastRoundWins: [number, number] = [-1, -1];
+  private lastRoundsToWin: [number, number] = [-1, -1];
+  private lastMeterWidth: [string, string] = ['', ''];
+  private lastMeterReady: [boolean | null, boolean | null] = [null, null];
+  private lastMeterLabel: [string, string] = ['', ''];
+  private lastMeterPctText: [string, string] = ['', ''];
+
   constructor(
     shellEl: HTMLElement,
     hudLayer: HTMLElement,
@@ -368,7 +396,10 @@ export class ArcadeHud {
 
   public updateFightHud(state: GameState, config: UiConfigSnapshot): void {
     const showHud = config.screen !== 'title';
-    this.hudLayer.classList.toggle('hidden', !showHud);
+    if (this.lastHudVisible !== showHud) {
+      this.lastHudVisible = showHud;
+      this.hudLayer.classList.toggle('hidden', !showHud);
+    }
     if (!showHud) return;
 
     const isTraining = config.mode === 'training';
@@ -394,64 +425,126 @@ export class ArcadeHud {
       this.p2FighterRoot.style.setProperty('--fighter-glow', `${d1.accentColor}88`);
     }
 
-    this.p1TagEl.textContent = 'P1';
-    this.p2TagEl.textContent =
-      config.mode === 'local2p' ? 'P2' : isTraining ? 'DUMMY' : 'CPU';
+    if (this.lastP1Tag !== 'P1') {
+      this.lastP1Tag = 'P1';
+      this.p1TagEl.textContent = 'P1';
+    }
+    const p2Tag = config.mode === 'local2p' ? 'P2' : isTraining ? 'DUMMY' : 'CPU';
+    if (this.lastP2Tag !== p2Tag) {
+      this.lastP2Tag = p2Tag;
+      this.p2TagEl.textContent = p2Tag;
+    }
 
-    // Update timer & round badge
+    // Update timer & round badge (dirty-checked)
     if (isTraining) {
-      this.timerEl.textContent = '∞';
-      this.timerEl.classList.remove('low');
-      this.timerEl.classList.add('infinite');
-      this.roundBadgeEl.textContent = 'TRAINING MODE';
+      if (this.lastTimerText !== '∞') {
+        this.lastTimerText = '∞';
+        this.timerEl.textContent = '∞';
+      }
+      if (this.lastTimerLow !== false) {
+        this.lastTimerLow = false;
+        this.timerEl.classList.remove('low');
+      }
+      if (this.lastTimerInfinite !== true) {
+        this.lastTimerInfinite = true;
+        this.timerEl.classList.add('infinite');
+      }
+      if (this.lastRoundBadgeText !== 'TRAINING MODE') {
+        this.lastRoundBadgeText = 'TRAINING MODE';
+        this.roundBadgeEl.textContent = 'TRAINING MODE';
+      }
     } else {
       const secs = Math.max(0, Math.min(99, state.roundTimerSeconds));
-      this.timerEl.textContent = secs.toString().padStart(2, '0');
-      this.timerEl.classList.remove('infinite');
-      this.timerEl.classList.toggle('low', secs <= 10 && state.phase === 'fighting');
+      const timerText = secs.toString().padStart(2, '0');
+      if (this.lastTimerText !== timerText) {
+        this.lastTimerText = timerText;
+        this.timerEl.textContent = timerText;
+      }
+      if (this.lastTimerInfinite !== false) {
+        this.lastTimerInfinite = false;
+        this.timerEl.classList.remove('infinite');
+      }
+      const isLow = secs <= 10 && state.phase === 'fighting';
+      if (this.lastTimerLow !== isLow) {
+        this.lastTimerLow = isLow;
+        this.timerEl.classList.toggle('low', isLow);
+      }
 
       const isFinalRound =
         state.roundWins[0] === state.roundsToWin - 1 &&
         state.roundWins[1] === state.roundsToWin - 1;
       const roundText = isFinalRound ? 'FINAL ROUND' : `ROUND ${state.roundNumber}`;
-      this.roundBadgeEl.textContent =
+      const badgeText =
         config.mode === 'arcade'
           ? `STAGE ${config.arcadeStage}/${config.arcadeTotalStages} · ${roundText}`
           : roundText;
+      if (this.lastRoundBadgeText !== badgeText) {
+        this.lastRoundBadgeText = badgeText;
+        this.roundBadgeEl.textContent = badgeText;
+      }
     }
 
-    // Update utility toggle states
-    this.utilSfxBtn.classList.toggle('active', config.sfxEnabled);
-    this.utilSfxBtn.classList.toggle('muted', !config.sfxEnabled);
-    this.utilSfxBtn.textContent = config.sfxEnabled ? 'SFX' : 'SFX OFF';
+    // Update utility toggle states (dirty-checked)
+    if (this.lastSfxEnabled !== config.sfxEnabled) {
+      this.lastSfxEnabled = config.sfxEnabled;
+      this.utilSfxBtn.classList.toggle('active', config.sfxEnabled);
+      this.utilSfxBtn.classList.toggle('muted', !config.sfxEnabled);
+      this.utilSfxBtn.textContent = config.sfxEnabled ? 'SFX' : 'SFX OFF';
+    }
 
-    this.utilBgmBtn.classList.toggle('active', config.bgmEnabled);
-    this.utilBgmBtn.classList.toggle('muted', !config.bgmEnabled);
-    this.utilBgmBtn.textContent = config.bgmEnabled ? 'BGM' : 'BGM OFF';
+    if (this.lastBgmEnabled !== config.bgmEnabled) {
+      this.lastBgmEnabled = config.bgmEnabled;
+      this.utilBgmBtn.classList.toggle('active', config.bgmEnabled);
+      this.utilBgmBtn.classList.toggle('muted', !config.bgmEnabled);
+      this.utilBgmBtn.textContent = config.bgmEnabled ? 'BGM' : 'BGM OFF';
+    }
 
-    this.utilMovesBtn.classList.toggle('active', config.showMoveList);
-    this.utilTouchBtn.classList.toggle('active', config.touchUiEnabled);
-    this.utilLegendBtn.classList.toggle('active', !config.controlsCollapsed);
-    this.utilLegendBtn.style.display = config.touchUiEnabled ? 'none' : '';
+    if (this.lastShowMoveList !== config.showMoveList) {
+      this.lastShowMoveList = config.showMoveList;
+      this.utilMovesBtn.classList.toggle('active', config.showMoveList);
+    }
+
+    if (this.lastTouchUiEnabled !== config.touchUiEnabled) {
+      this.lastTouchUiEnabled = config.touchUiEnabled;
+      this.utilTouchBtn.classList.toggle('active', config.touchUiEnabled);
+      this.utilLegendBtn.style.display = config.touchUiEnabled ? 'none' : '';
+    }
+
+    if (this.lastControlsCollapsed !== config.controlsCollapsed) {
+      this.lastControlsCollapsed = config.controlsCollapsed;
+      this.utilLegendBtn.classList.toggle('active', !config.controlsCollapsed);
+    }
 
     // Gamepad connected badge
-    const hasPad = config.gamepadConnectedCount > 0;
-    this.utilPadBadge.classList.toggle('hidden', !hasPad);
-    if (hasPad) {
-      this.utilPadBadge.textContent =
-        config.gamepadConnectedCount > 1 ? `PAD×${config.gamepadConnectedCount}` : 'PAD';
+    if (this.lastPadCount !== config.gamepadConnectedCount) {
+      this.lastPadCount = config.gamepadConnectedCount;
+      const hasPad = config.gamepadConnectedCount > 0;
+      this.utilPadBadge.classList.toggle('hidden', !hasPad);
+      if (hasPad) {
+        this.utilPadBadge.textContent =
+          config.gamepadConnectedCount > 1 ? `PAD×${config.gamepadConnectedCount}` : 'PAD';
+      }
     }
 
     // Training Mode quick-toggle pills
-    this.trainingBarEl.classList.toggle('hidden', !isTraining);
+    if (this.lastIsTraining !== isTraining) {
+      this.lastIsTraining = isTraining;
+      this.trainingBarEl.classList.toggle('hidden', !isTraining);
+    }
     if (isTraining) {
-      this.utilHitboxesBtn.classList.toggle('active', config.debugHitboxes);
-      this.utilHitboxesBtn.textContent = config.debugHitboxes ? 'HITBOXES ON' : 'HITBOXES';
-      this.utilGuardBtn.classList.toggle('active', config.dummyGuardEnabled);
-      this.utilGuardBtn.textContent = config.dummyGuardEnabled ? 'GUARD ON' : 'GUARD OFF';
+      if (this.lastDebugHitboxes !== config.debugHitboxes) {
+        this.lastDebugHitboxes = config.debugHitboxes;
+        this.utilHitboxesBtn.classList.toggle('active', config.debugHitboxes);
+        this.utilHitboxesBtn.textContent = config.debugHitboxes ? 'HITBOXES ON' : 'HITBOXES';
+      }
+      if (this.lastDummyGuard !== config.dummyGuardEnabled) {
+        this.lastDummyGuard = config.dummyGuardEnabled;
+        this.utilGuardBtn.classList.toggle('active', config.dummyGuardEnabled);
+        this.utilGuardBtn.textContent = config.dummyGuardEnabled ? 'GUARD ON' : 'GUARD OFF';
+      }
     }
 
-    // Update health bars, smooth delayed drain, round pips, and super meters
+    // Update health bars, smooth delayed drain, round pips, and super meters (dirty-checked)
     for (let i = 0; i < 2; i++) {
       const f = state.fighters[i];
       const ratio = Math.max(0, Math.min(1, f.health / f.maxHealth));
@@ -474,41 +567,82 @@ export class ArcadeHud {
         this.drainRatio[i] = ratio;
       }
 
-      this.healthFillEls[i].style.width = `${(ratio * 100).toFixed(2)}%`;
-      this.healthFillEls[i].classList.toggle('danger', ratio <= 0.25 && ratio > 0);
-      this.healthDrainEls[i].style.width = `${(this.drainRatio[i] * 100).toFixed(2)}%`;
+      const healthWidth = `${(ratio * 100).toFixed(2)}%`;
+      if (this.lastHealthFillWidth[i] !== healthWidth) {
+        this.lastHealthFillWidth[i] = healthWidth;
+        this.healthFillEls[i].style.width = healthWidth;
+      }
+
+      const isDanger = ratio <= 0.25 && ratio > 0;
+      if (this.lastHealthDanger[i] !== isDanger) {
+        this.lastHealthDanger[i] = isDanger;
+        this.healthFillEls[i].classList.toggle('danger', isDanger);
+      }
+
+      const drainWidth = `${(this.drainRatio[i] * 100).toFixed(2)}%`;
+      if (this.lastHealthDrainWidth[i] !== drainWidth) {
+        this.lastHealthDrainWidth[i] = drainWidth;
+        this.healthDrainEls[i].style.width = drainWidth;
+      }
 
       // Round win pips (hidden in training mode)
       const container = this.pipContainers[i];
-      container.style.display = isTraining ? 'none' : '';
+      if (this.lastPipHidden[i] !== isTraining) {
+        this.lastPipHidden[i] = isTraining;
+        container.style.display = isTraining ? 'none' : '';
+      }
       if (!isTraining) {
         const wins = state.roundWins[i];
-        if (container.childElementCount !== state.roundsToWin) {
-          container.innerHTML = '';
-          for (let p = 0; p < state.roundsToWin; p++) {
-            const span = document.createElement('span');
-            span.className = 'hud-pip';
-            container.appendChild(span);
+        if (
+          this.lastRoundWins[i] !== wins ||
+          this.lastRoundsToWin[i] !== state.roundsToWin
+        ) {
+          this.lastRoundWins[i] = wins;
+          this.lastRoundsToWin[i] = state.roundsToWin;
+          if (container.childElementCount !== state.roundsToWin) {
+            container.innerHTML = '';
+            for (let p = 0; p < state.roundsToWin; p++) {
+              const span = document.createElement('span');
+              span.className = 'hud-pip';
+              container.appendChild(span);
+            }
           }
-        }
-        for (let p = 0; p < state.roundsToWin; p++) {
-          const pip = container.children[p];
-          if (pip) pip.classList.toggle('won', p < wins);
+          for (let p = 0; p < state.roundsToWin; p++) {
+            const pip = container.children[p];
+            if (pip) pip.classList.toggle('won', p < wins);
+          }
         }
       }
 
       // Segmented Super Meter
       const meterPct = Math.round((f.superMeter / MAX_SUPER_METER) * 100);
+      const meterWidth = `${meterPct}%`;
+      if (this.lastMeterWidth[i] !== meterWidth) {
+        this.lastMeterWidth[i] = meterWidth;
+        this.meterFillEls[i].style.width = meterWidth;
+      }
+
       const ready = f.superMeter >= MAX_SUPER_METER;
-      this.meterFillEls[i].style.width = `${meterPct}%`;
-      this.meterTrackEls[i].classList.toggle('ready', ready);
-      this.meterLabelEls[i].classList.toggle('ready', ready);
-      this.meterLabelEls[i].textContent = ready
+      if (this.lastMeterReady[i] !== ready) {
+        this.lastMeterReady[i] = ready;
+        this.meterTrackEls[i].classList.toggle('ready', ready);
+        this.meterLabelEls[i].classList.toggle('ready', ready);
+      }
+
+      const meterLabel = ready
         ? 'SUPER READY!'
         : f.superMeter >= 50
           ? 'EX READY'
           : 'SUPER METER';
-      this.meterPctEls[i].textContent = `${meterPct}%`;
+      if (this.lastMeterLabel[i] !== meterLabel) {
+        this.lastMeterLabel[i] = meterLabel;
+        this.meterLabelEls[i].textContent = meterLabel;
+      }
+
+      if (this.lastMeterPctText[i] !== meterWidth) {
+        this.lastMeterPctText[i] = meterWidth;
+        this.meterPctEls[i].textContent = meterWidth;
+      }
     }
   }
 
@@ -667,7 +801,7 @@ export class ArcadeHud {
           : 'FIGHT!';
 
     this.overlayLayer.innerHTML = `
-      <div class="overlay-backdrop">
+      <div class="overlay-backdrop select-backdrop">
         <div class="select-panel">
           <div class="title-header">
             <div class="title-brand">
@@ -703,33 +837,35 @@ export class ArcadeHud {
             ${rightConfigHtml}
           </div>
 
-          <div class="roster-grid">
-            <div class="side-selector p1">
-              <div class="side-header">
-                <span class="side-tag">PLAYER 1</span>
-                <span class="side-picked-name">${p1Def.name} · <small>${p1Def.archetype}</small></span>
+          <div class="select-scroll-body">
+            <div class="roster-grid">
+              <div class="side-selector p1">
+                <div class="side-header">
+                  <span class="side-tag">PLAYER 1</span>
+                  <span class="side-picked-name">${p1Def.name} · <small>${p1Def.archetype}</small></span>
+                </div>
+                <div class="fighter-cards">
+                  ${renderFighterCards(0, config.p1Fighter)}
+                </div>
               </div>
-              <div class="fighter-cards">
-                ${renderFighterCards(0, config.p1Fighter)}
+
+              <div class="vs-emblem">VS</div>
+
+              <div class="side-selector p2">
+                <div class="side-header">
+                  <span class="side-tag">${p2SideLabel}</span>
+                  <span class="side-picked-name">${p2Def.name} · <small>${p2Def.archetype}</small></span>
+                </div>
+                <div class="fighter-cards">
+                  ${renderFighterCards(1, config.p2Fighter)}
+                </div>
               </div>
             </div>
 
-            <div class="vs-emblem">VS</div>
-
-            <div class="side-selector p2">
-              <div class="side-header">
-                <span class="side-tag">${p2SideLabel}</span>
-                <span class="side-picked-name">${p2Def.name} · <small>${p2Def.archetype}</small></span>
-              </div>
-              <div class="fighter-cards">
-                ${renderFighterCards(1, config.p2Fighter)}
-              </div>
+            <div class="stage-select-row">
+              <span class="stage-row-label">STAGE</span>
+              <div class="stage-cards">${stagesHtml}</div>
             </div>
-          </div>
-
-          <div class="stage-select-row">
-            <span class="stage-row-label">STAGE</span>
-            <div class="stage-cards">${stagesHtml}</div>
           </div>
 
           <div class="select-footer">
@@ -940,7 +1076,7 @@ export class ArcadeHud {
     const rematchPrimary = config.canAdvanceArcade ? '' : 'primary';
 
     this.overlayLayer.innerHTML = `
-      <div class="overlay-backdrop" style="background: rgba(5, 7, 17, 0.35); backdrop-filter: none;">
+      <div class="overlay-backdrop" style="background: rgba(5, 7, 17, 0.35);">
         <div class="modal-card match-end">
           <div class="modal-title">${config.matchEndTitle}</div>
           <div class="modal-sub">${config.matchEndSubtitle}</div>
