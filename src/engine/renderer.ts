@@ -6,6 +6,7 @@ import {
   localBoxToRect,
 } from './combat';
 import { getFighterDef, ROSTER_ORDER } from './fighters';
+import { walkFrameIndex, walkStepPhase } from './walkAnim';
 import {
   AfterimageGhost,
   CombatCallout,
@@ -1055,9 +1056,10 @@ export class ArcadeRenderer {
       scaleX = 1 - breath * 0.014;
     } else if (fighter.state === 'walkForward') {
       skewX = -0.05;
-      offsetY = -Math.abs(Math.sin(fighter.stateFrame * 0.3)) * 2.5;
+      offsetY = -Math.sin(Math.PI * walkStepPhase('forward', fighter.stateFrame, getFighterDef(fighter.fighterId).walkForwardSpeed)) * 2.5;
     } else if (fighter.state === 'walkBackward') {
       skewX = 0.035;
+      offsetY = -Math.sin(Math.PI * walkStepPhase('backward', fighter.stateFrame, getFighterDef(fighter.fighterId).walkBackwardSpeed)) * 1.5;
     } else if (fighter.state === 'crouch' && fighter.stateFrame < 5) {
       const c = 1 - fighter.stateFrame / 5;
       scaleY = 1 - 0.07 * c;
@@ -2173,13 +2175,13 @@ export class ArcadeRenderer {
       case 'walkForward':
         return {
           sheet: 'walk',
-          frameIndex: Math.floor(fighter.stateFrame / 7) % 4,
+          frameIndex: walkFrameIndex('forward', fighter.stateFrame, def.walkForwardSpeed),
           offsetY: 0,
         };
       case 'walkBackward':
         return {
           sheet: 'walk',
-          frameIndex: 3 - (Math.floor(fighter.stateFrame / 8) % 4),
+          frameIndex: walkFrameIndex('backward', fighter.stateFrame, def.walkBackwardSpeed),
           offsetY: 0,
         };
       case 'dashForward':
