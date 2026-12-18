@@ -1,5 +1,5 @@
 import { AiDifficulty } from '../engine/ai';
-import { getFighterDef, ROSTER_ORDER } from '../engine/fighters';
+import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
 import { FighterId, GameState, MAX_SUPER_METER, MoveListEntry, StageId } from '../engine/types';
 
@@ -19,6 +19,7 @@ export interface HudCallbacks {
   onOpenMoveList: (player?: 0 | 1) => void;
   onCloseMoveList: () => void;
   onSelectMoveListTab: (player: 0 | 1) => void;
+  onSelectMoveListFighter: (id: FighterId) => void;
   onToggleHitboxes: () => void;
   onToggleDummyGuard: () => void;
   onToggleSfx: () => void;
@@ -37,6 +38,8 @@ export interface UiConfigSnapshot {
   stageId: StageId;
   arcadeStage: number;
   arcadeTotalStages: number;
+  isFinalBossStage: boolean;
+  isNextStageFinalBoss: boolean;
   canAdvanceArcade: boolean;
   layout: SinglePlayerLayout;
   sfxEnabled: boolean;
@@ -48,6 +51,7 @@ export interface UiConfigSnapshot {
   dummyGuardEnabled: boolean;
   showMoveList: boolean;
   moveListTab: 0 | 1;
+  moveListFighter: FighterId;
   showMatchEndModal: boolean;
   matchEndTitle: string;
   matchEndSubtitle: string;
@@ -109,8 +113,8 @@ const SYSTEM_MECHANICS: Array<{ title: string; input: string; desc: string }> = 
   },
   {
     title: 'WALL BOUNCE',
-    input: 'EX SP2 / CORNER',
-    desc: 'Land EX SP2, Oni Charge, or Oni Haymaker near the corner to bounce & extend combos.',
+    input: 'EX SP / CORNER',
+    desc: 'Land EX Specials, Oni Charge, EX Tiger Knee, or Void Iaijutsu near the corner to bounce & extend combos.',
   },
 ];
 
@@ -166,7 +170,10 @@ export class ArcadeHud {
   private meterPctEls: [HTMLElement, HTMLElement] = [null!, null!];
 
   private timerEl!: HTMLElement;
+  private bossBadgeEl!: HTMLElement;
   private roundBadgeEl!: HTMLElement;
+  private bossCalloutEl!: HTMLElement;
+  private bossCalloutNameEl!: HTMLElement;
   private utilSfxBtn!: HTMLButtonElement;
   private utilBgmBtn!: HTMLButtonElement;
   private utilMovesBtn!: HTMLButtonElement;
@@ -196,6 +203,9 @@ export class ArcadeHud {
   private lastTimerInfinite: boolean | null = null;
   private lastTimerLow: boolean | null = null;
   private lastRoundBadgeText = '';
+  private lastIsFinalBoss: boolean | null = null;
+  private lastBossCalloutVisible: boolean | null = null;
+  private lastBossCalloutText = '';
   private lastSfxEnabled: boolean | null = null;
   private lastBgmEnabled: boolean | null = null;
   private lastShowMoveList: boolean | null = null;
@@ -260,6 +270,7 @@ export class ArcadeHud {
           <div class="hud-timer-box">
             <div id="hud-timer" class="hud-timer-value">99</div>
           </div>
+          <div id="hud-boss-badge" class="hud-boss-badge hidden">★ FINAL BOSS ★</div>
           <div id="hud-round-badge" class="hud-round-badge">ROUND 1</div>
           <div class="hud-utility-bar">
             <button type="button" id="util-sfx" class="util-btn active" title="Toggle Sound Effects">SFX</button>
@@ -296,6 +307,11 @@ export class ArcadeHud {
             </div>
           </div>
         </div>
+      </div>
+
+      <div id="hud-boss-callout" class="hud-boss-callout hidden" aria-hidden="true">
+        <span class="boss-callout-kicker">FINAL BOSS CHALLENGE</span>
+        <span id="hud-boss-callout-name" class="boss-callout-name">KUROGANE · MECHA RONIN</span>
       </div>
 
       <div class="hud-bottom">
@@ -364,7 +380,10 @@ export class ArcadeHud {
     ];
 
     this.timerEl = this.hudLayer.querySelector('#hud-timer')!;
+    this.bossBadgeEl = this.hudLayer.querySelector('#hud-boss-badge')!;
     this.roundBadgeEl = this.hudLayer.querySelector('#hud-round-badge')!;
+    this.bossCalloutEl = this.hudLayer.querySelector('#hud-boss-callout')!;
+    this.bossCalloutNameEl = this.hudLayer.querySelector('#hud-boss-callout-name')!;
 
     this.utilSfxBtn = this.hudLayer.querySelector('#util-sfx')!;
     this.utilBgmBtn = this.hudLayer.querySelector('#util-bgm')!;
@@ -425,14 +444,52 @@ export class ArcadeHud {
       this.p2FighterRoot.style.setProperty('--fighter-glow', `${d1.accentColor}88`);
     }
 
+    const isFinalBoss = config.isFinalBossStage;
+    if (this.lastIsFinalBoss !== isFinalBoss) {
+      this.lastIsFinalBoss = isFinalBoss;
+      this.bossBadgeEl.classList.toggle('hidden', !isFinalBoss);
+      this.roundBadgeEl.classList.toggle('boss-stage', isFinalBoss);
+      this.p2FighterRoot.classList.toggle('is-boss', isFinalBoss);
+      this.hudLayer.classList.toggle('boss-match', isFinalBoss);
+    }
+
     if (this.lastP1Tag !== 'P1') {
       this.lastP1Tag = 'P1';
       this.p1TagEl.textContent = 'P1';
     }
-    const p2Tag = config.mode === 'local2p' ? 'P2' : isTraining ? 'DUMMY' : 'CPU';
+    const p2Tag =
+      config.mode === 'local2p'
+        ? 'P2'
+        : isTraining
+          ? 'DUMMY'
+          : isFinalBoss
+            ? 'BOSS'
+            : 'CPU';
     if (this.lastP2Tag !== p2Tag) {
       this.lastP2Tag = p2Tag;
       this.p2TagEl.textContent = p2Tag;
+      this.p2TagEl.classList.toggle('boss-tag', isFinalBoss);
+    }
+
+    // Dramatic Round 1 Final Boss Intro Callout (shown alongside ROUND 1 banner)
+    const showBossCallout =
+      isFinalBoss &&
+      state.phase === 'roundIntro' &&
+      state.roundNumber === 1 &&
+      state.banner === 'round';
+    if (this.lastBossCalloutVisible !== showBossCallout) {
+      this.lastBossCalloutVisible = showBossCallout;
+      this.bossCalloutEl.classList.toggle('hidden', !showBossCallout);
+    }
+    if (showBossCallout) {
+      const calloutText =
+        f0Id === ARCADE_FINAL_BOSS_ID
+          ? 'SHADOW KUROGANE · MECHA RONIN'
+          : 'KUROGANE · MECHA RONIN';
+      if (this.lastBossCalloutText !== calloutText) {
+        this.lastBossCalloutText = calloutText;
+        this.bossCalloutNameEl.textContent = calloutText;
+      }
     }
 
     // Update timer & round badge (dirty-checked)
@@ -476,7 +533,9 @@ export class ArcadeHud {
       const roundText = isFinalRound ? 'FINAL ROUND' : `ROUND ${state.roundNumber}`;
       const badgeText =
         config.mode === 'arcade'
-          ? `STAGE ${config.arcadeStage}/${config.arcadeTotalStages} · ${roundText}`
+          ? isFinalBoss
+            ? `FINAL STAGE · ${roundText}`
+            : `STAGE ${config.arcadeStage}/${config.arcadeTotalStages} · ${roundText}`
           : roundText;
       if (this.lastRoundBadgeText !== badgeText) {
         this.lastRoundBadgeText = badgeText;
@@ -662,6 +721,8 @@ export class ArcadeHud {
       p1Fighter: config.p1Fighter,
       p2Fighter: config.p2Fighter,
       stageId: config.stageId,
+      isFinalBossStage: config.isFinalBossStage,
+      isNextStageFinalBoss: config.isNextStageFinalBoss,
       canAdvanceArcade: config.canAdvanceArcade,
       sfxEnabled: config.sfxEnabled,
       bgmEnabled: config.bgmEnabled,
@@ -669,6 +730,7 @@ export class ArcadeHud {
       gamepadConnectedCount: config.gamepadConnectedCount,
       showMoveList: config.showMoveList,
       moveListTab: config.moveListTab,
+      moveListFighter: config.moveListFighter,
       showMatchEndModal: config.showMatchEndModal,
       matchEndTitle: config.matchEndTitle,
       matchEndSubtitle: config.matchEndSubtitle,
@@ -704,10 +766,11 @@ export class ArcadeHud {
       ROSTER_ORDER.map((id) => {
         const def = getFighterDef(id);
         const isSel = selected === id;
+        const isBoss = id === ARCADE_FINAL_BOSS_ID;
         return `
           <button
             type="button"
-            class="fighter-card ${isSel ? 'selected' : ''}"
+            class="fighter-card ${isSel ? 'selected' : ''} ${isBoss ? 'boss-card' : ''}"
             data-select-player="${player}"
             data-select-fighter="${id}"
             style="--card-accent: ${def.accentColor}; --card-glow: ${def.accentColor}77;"
@@ -719,16 +782,18 @@ export class ArcadeHud {
                 alt="${def.name}"
                 draggable="false"
               />
-              <span class="fighter-archetype-badge">${def.archetype}</span>
+              <span class="fighter-archetype-badge ${isBoss ? 'boss-badge' : ''}">${isBoss ? '★ BOSS' : def.archetype}</span>
             </div>
-            <div class="fighter-card-meta">
-              <span class="fighter-card-name">${def.name}</span>
-              <span class="fighter-card-title">${def.title}</span>
-            </div>
-            <div class="fighter-stats">
-              ${renderStatBar('PWR', def.stats.power)}
-              ${renderStatBar('SPD', def.stats.speed)}
-              ${renderStatBar('RNG', def.stats.range)}
+            <div class="fighter-card-body">
+              <div class="fighter-card-meta">
+                <span class="fighter-card-name">${def.name}</span>
+                <span class="fighter-card-title">${isBoss ? `${def.title} · FINAL BOSS` : def.title}</span>
+              </div>
+              <div class="fighter-stats">
+                ${renderStatBar('PWR', def.stats.power)}
+                ${renderStatBar('SPD', def.stats.speed)}
+                ${renderStatBar('RNG', def.stats.range)}
+              </div>
             </div>
           </button>
         `;
@@ -961,12 +1026,35 @@ export class ArcadeHud {
   }
 
   private renderMoveListModal(config: UiConfigSnapshot): void {
-    const activeTab = config.moveListTab;
     const p1Def = getFighterDef(config.p1Fighter);
     const p2Def = getFighterDef(config.p2Fighter);
-    const activeDef = activeTab === 0 ? p1Def : p2Def;
+    const activeFighterId = config.moveListFighter ?? (config.moveListTab === 0 ? config.p1Fighter : config.p2Fighter);
+    const activeDef = getFighterDef(activeFighterId);
+    const isBoss = activeDef.id === ARCADE_FINAL_BOSS_ID;
     const p2Prefix =
-      config.mode === 'local2p' ? 'P2' : config.mode === 'training' ? 'DUMMY' : 'CPU';
+      config.mode === 'local2p'
+        ? 'P2'
+        : config.mode === 'training'
+          ? 'DUMMY'
+          : config.isFinalBossStage
+            ? 'BOSS'
+            : 'CPU';
+
+    const rosterPillsHtml = ROSTER_ORDER.map((id) => {
+      const def = getFighterDef(id);
+      const isSelected = id === activeDef.id;
+      const isBossId = id === ARCADE_FINAL_BOSS_ID;
+      return `
+        <button
+          type="button"
+          class="ml-roster-pill ${isSelected ? 'active' : ''} ${isBossId ? 'boss-pill' : ''}"
+          data-ml-fighter="${id}"
+          style="--card-accent: ${def.accentColor};"
+        >
+          <span>${def.name}${isBossId ? ' ★' : ''}</span>
+        </button>
+      `;
+    }).join('');
 
     const movesRowsHtml = activeDef.moveList
       .map((entry) => {
@@ -1006,19 +1094,23 @@ export class ArcadeHud {
         <div class="movelist-modal" style="--fighter-accent: ${activeDef.accentColor}; --fighter-glow: ${activeDef.accentColor}77;">
           <div class="movelist-header">
             <div class="movelist-tabs">
-              <button type="button" class="pill-btn ${activeTab === 0 ? 'active' : ''}" data-ml-tab="0">
+              <button type="button" class="pill-btn ${activeDef.id === config.p1Fighter && config.moveListTab === 0 ? 'active' : ''}" data-ml-tab="0">
                 <span>P1 · ${p1Def.name}</span>
               </button>
-              <button type="button" class="pill-btn diff ${activeTab === 1 ? 'active' : ''}" data-ml-tab="1">
+              <button type="button" class="pill-btn diff ${activeDef.id === config.p2Fighter && config.moveListTab === 1 ? 'active' : ''}" data-ml-tab="1">
                 <span>${p2Prefix} · ${p2Def.name}</span>
               </button>
             </div>
             <button type="button" class="util-btn movelist-close" data-ml-close>CLOSE ✕</button>
           </div>
 
+          <div class="movelist-roster-bar" role="tablist" aria-label="All Fighters Move Lists">
+            ${rosterPillsHtml}
+          </div>
+
           <div class="movelist-body">
             <div class="movelist-fighter-col">
-              <div class="movelist-fighter-banner">
+              <div class="movelist-fighter-banner ${isBoss ? 'boss-banner' : ''}">
                 <img
                   class="movelist-portrait"
                   src="${import.meta.env.BASE_URL}sprites/${activeDef.id}/portrait.png"
@@ -1028,7 +1120,7 @@ export class ArcadeHud {
                 <div class="movelist-fighter-info">
                   <div class="movelist-fighter-name-row">
                     <span class="movelist-fighter-name">${activeDef.name}</span>
-                    <span class="fighter-archetype-badge">${activeDef.archetype}</span>
+                    <span class="fighter-archetype-badge ${isBoss ? 'boss-badge' : ''}">${isBoss ? '★ BOSS' : activeDef.archetype}</span>
                   </div>
                   <div class="movelist-fighter-title">${activeDef.title}</div>
                 </div>
@@ -1064,14 +1156,22 @@ export class ArcadeHud {
       });
     });
 
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-ml-fighter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const fighterId = btn.dataset.mlFighter as FighterId;
+        this.cb.onSelectMoveListFighter(fighterId);
+      });
+    });
+
     this.overlayLayer
       .querySelector('[data-ml-close]')
       ?.addEventListener('click', () => this.cb.onCloseMoveList());
   }
 
   private renderMatchEndModal(config: UiConfigSnapshot): void {
+    const nextStageLabel = config.isNextStageFinalBoss ? 'FACE FINAL BOSS' : 'NEXT STAGE';
     const nextStageBtnHtml = config.canAdvanceArcade
-      ? `<button type="button" class="modal-btn primary" data-modal="next-arcade"><span>NEXT STAGE</span></button>`
+      ? `<button type="button" class="modal-btn primary ${config.isNextStageFinalBoss ? 'boss-cta' : ''}" data-modal="next-arcade"><span>${nextStageLabel}</span></button>`
       : '';
     const rematchPrimary = config.canAdvanceArcade ? '' : 'primary';
 

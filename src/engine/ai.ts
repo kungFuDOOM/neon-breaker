@@ -243,6 +243,8 @@ export function computeAiInput(
   const isRushdown = selfDef.archetype === 'RUSHDOWN';
   const isZoner = selfDef.archetype === 'ZONER';
   const isNinja = selfDef.archetype === 'NINJA';
+  const isMuayThai = selfDef.archetype === 'MUAY THAI';
+  const isBoss = selfDef.archetype === 'BOSS';
 
   if (self.state === 'ko' || self.state === 'victory') {
     return input;
@@ -266,6 +268,13 @@ export function computeAiInput(
   const dist = Math.abs(opp.x - self.x);
   const incomingProj = hasApproachingProjectile(state, playerIndex);
   const oppAttackingClose = opp.state === 'attack' && dist < 175;
+  let oppWhiffingRecovery = false;
+  if (opp.state === 'attack' && opp.currentMove && !opp.moveConnected) {
+    const oppMove = getFighterDef(opp.fighterId).moves[opp.currentMove];
+    if (opp.moveFrame >= oppMove.startup + oppMove.active) {
+      oppWhiffingRecovery = true;
+    }
+  }
 
   if (!opp.grounded) {
     ai.opponentAirFrames += 1;
@@ -313,7 +322,7 @@ export function computeAiInput(
   ) {
     if (
       self.superMeter >= MAX_SUPER_METER &&
-      dist < (isZoner ? 340 : 190) &&
+      dist < (isBoss ? 520 : isZoner ? 340 : isMuayThai ? 220 : 190) &&
       nextRand(ai) < tuning.superUseChance
     ) {
       input.super = true;
@@ -341,6 +350,27 @@ export function computeAiInput(
           input.special1 = true;
         }
         ai.projectileCooldown = 32;
+      } else if (isMuayThai) {
+        // Raja cancels normals into Tiger Knee Crush or Cyclone Elbow / EX variants!
+        if (useEx) {
+          input.exBtn = true;
+        }
+        if (dist < 130 && nextRand(ai) < 0.62) {
+          input.special2 = true;
+        } else {
+          input.special1 = true;
+        }
+      } else if (isBoss) {
+        // Kurogane cancels Odachi normals into Iaijutsu Dimension Slash or Crimson Crescent!
+        if (useEx) {
+          input.exBtn = true;
+        }
+        if (dist < 215 && nextRand(ai) < 0.68) {
+          input.special2 = true;
+        } else {
+          input.special1 = true;
+          ai.projectileCooldown = 44;
+        }
       } else if (dist < 130 && nextRand(ai) < (isPower ? 0.72 : 0.55)) {
         if (useEx) {
           input.exBtn = true;
@@ -360,10 +390,17 @@ export function computeAiInput(
   }
 
   // Punish opportunity after a successful Perfect Parry!
-  if (self.state === 'parry' && self.stateFrame >= 3 && dist < 135) {
-    if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance) {
+  const parryPunishRange = isBoss ? 190 : isMuayThai ? 155 : 135;
+  if (self.state === 'parry' && self.stateFrame >= 3 && dist < parryPunishRange) {
+    if (self.superMeter >= MAX_SUPER_METER && (isMuayThai || isBoss) && nextRand(ai) < tuning.superUseChance) {
+      input.super = true;
+    } else if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance) {
       input.exBtn = true;
-      input.special2 = true;
+      if (isMuayThai) {
+        input.special1 = true;
+      } else {
+        input.special2 = true;
+      }
     } else {
       input.heavy = true;
     }
@@ -450,6 +487,28 @@ export function computeAiInput(
           }
           return input;
         }
+        if (isMuayThai) {
+          // Raja anti-airs with flying Tiger Knee Crush / EX Tiger Knee or long Teep Roundhouse!
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.65) {
+            input.exBtn = true;
+            input.special1 = true;
+          } else if (nextRand(ai) < 0.6) {
+            input.special1 = true;
+          } else {
+            input.kick = true;
+          }
+          return input;
+        }
+        if (isBoss) {
+          // Kurogane cleaves jump-ins with massive overhead Odachi or invulnerable EX Void Iaijutsu!
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.6) {
+            input.exBtn = true;
+            input.special2 = true;
+          } else {
+            input.heavy = true;
+          }
+          return input;
+        }
         if (
           self.superMeter >= EX_METER_COST &&
           nextRand(ai) < tuning.exUseChance * 0.6
@@ -498,6 +557,33 @@ export function computeAiInput(
         input.special2 = true;
         return input;
       } else if (
+        isMuayThai &&
+        self.superMeter >= EX_METER_COST &&
+        dist < 200 &&
+        dist > 85 &&
+        oppAttackingClose &&
+        nextRand(ai) < tuning.exUseChance * 0.55
+      ) {
+        // Raja powers through mid-range pokes with armored EX Tiger Knee!
+        input.exBtn = true;
+        input.special1 = true;
+        return input;
+      } else if (
+        isBoss &&
+        self.superMeter >= EX_METER_COST &&
+        (oppAttackingClose || incomingProj) &&
+        nextRand(ai) < tuning.exUseChance * 0.48
+      ) {
+        // Kurogane counters pressure with armored EX Crimson Horizon or invulnerable EX Void Iaijutsu!
+        input.exBtn = true;
+        if (dist < 220 && nextRand(ai) < 0.58) {
+          input.special2 = true;
+        } else {
+          input.special1 = true;
+          ai.projectileCooldown = 48;
+        }
+        return input;
+      } else if (
         ai.dashCooldown <= 0 &&
         oppAttackingClose &&
         dist < 110 &&
@@ -521,14 +607,54 @@ export function computeAiInput(
       }
     }
 
+    // 2.5. Dedicated whiff-punish reactions for RAJA (Muay Thai) and KUROGANE (Boss).
+    if (oppWhiffingRecovery && ai.intentFrames <= 0) {
+      if (isMuayThai && dist < 245 && nextRand(ai) < 0.58 * tuning.aggression) {
+        if (self.superMeter >= MAX_SUPER_METER && nextRand(ai) < tuning.superUseChance * 0.72) {
+          input.super = true;
+          ai.decisionCooldown = 26;
+          return input;
+        }
+        if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.7) {
+          input.exBtn = true;
+          input.special1 = true;
+          return input;
+        }
+        if (dist > 145) {
+          input.special1 = true;
+        } else {
+          input.kick = true;
+        }
+        return input;
+      }
+      if (isBoss && dist < 275 && nextRand(ai) < 0.62 * tuning.aggression) {
+        if (self.superMeter >= MAX_SUPER_METER && nextRand(ai) < tuning.superUseChance * 0.75) {
+          input.super = true;
+          ai.decisionCooldown = 28;
+          return input;
+        }
+        if (dist > 185) {
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+            input.exBtn = true;
+          }
+          input.special2 = true;
+        } else if (nextRand(ai) < 0.58) {
+          input.heavy = true;
+        } else {
+          input.kick = true;
+        }
+        return input;
+      }
+    }
+
     // 3. Super punish / burst when meter is full and opponent is grounded in range.
-    const superRange = isZoner ? 440 : isNinja ? 360 : 220;
+    const superRange = isBoss ? 680 : isZoner ? 440 : isNinja ? 360 : isMuayThai ? 270 : 220;
     if (
       ai.intentFrames <= 0 &&
       self.superMeter >= MAX_SUPER_METER &&
       opp.grounded &&
       dist < superRange &&
-      nextRand(ai) < tuning.superUseChance * 0.48
+      nextRand(ai) < tuning.superUseChance * (isBoss ? 0.54 : 0.48)
     ) {
       input.super = true;
       ai.decisionCooldown = 28;
@@ -587,6 +713,47 @@ export function computeAiInput(
           } else {
             ai.intent = 'approach';
             ai.intentFrames = randRangeInt(ai, 14, 24);
+          }
+        } else if (isMuayThai) {
+          // RAJA Muay Thai: closes space fast with Tiger Knee Crush, forward dash, or stalking pressure!
+          if (roll < 0.34 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            return input;
+          } else if (ai.dashCooldown <= 0 && roll < 0.64) {
+            ai.dashCooldown = randRangeInt(ai, 26, 44);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else if (roll < 0.9) {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 14, 24);
+          } else {
+            ai.intent = 'jumpForward';
+            ai.intentFrames = 5;
+          }
+        } else if (isBoss) {
+          // KUROGANE Boss: imposes dominance at long range with Crimson Crescent waves & Iaijutsu Dimension Slash!
+          if (ai.projectileCooldown <= 0 && roll < 0.48 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 44, 72);
+            return input;
+          } else if (roll < 0.64 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            return input;
+          } else if (roll < 0.88) {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 16, 28);
+          } else {
+            ai.intent = 'retreat';
+            ai.intentFrames = randRangeInt(ai, 10, 16);
           }
         } else if (ai.projectileCooldown <= 0 && roll < 0.34 * tuning.aggression) {
           if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
@@ -664,6 +831,60 @@ export function computeAiInput(
             ai.intent = 'approach';
             ai.intentFrames = randRangeInt(ai, 10, 18);
           }
+        } else if (isMuayThai) {
+          // RAJA Muay Thai: mid-range spacing king with long Teep Roundhouse, Low Shin Sweep & Tiger Knee pressure!
+          if (roll < 0.28 * tuning.aggression) {
+            ai.queuedButton = nextRand(ai) < 0.62 ? 'kick' : 'sweep';
+            ai.queuedDelay = randRangeInt(ai, 1, 3);
+          } else if (roll < 0.52 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.6) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            return input;
+          } else if (dist < 175 && roll < 0.66 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            return input;
+          } else if (ai.dashCooldown <= 0 && roll < 0.78) {
+            ai.dashCooldown = randRangeInt(ai, 28, 44);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else if (roll < 0.9) {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 10, 18);
+          } else {
+            ai.intent = 'retreat';
+            ai.intentFrames = randRangeInt(ai, 8, 14);
+          }
+        } else if (isBoss) {
+          // KUROGANE Boss: controls mid-range with huge Odachi slashes, Crimson Crescent & Iaijutsu Dimension Slash!
+          if (roll < 0.3 * tuning.aggression) {
+            const pokeRoll = nextRand(ai);
+            ai.queuedButton = pokeRoll < 0.42 ? 'kick' : pokeRoll < 0.74 ? 'heavy' : 'sweep';
+            ai.queuedDelay = randRangeInt(ai, 1, 3);
+          } else if (roll < 0.5 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.58) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            return input;
+          } else if (ai.projectileCooldown <= 0 && dist > 165 && roll < 0.7 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 48, 76);
+            return input;
+          } else if (roll < 0.84) {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 12, 22);
+          } else {
+            ai.intent = 'retreat';
+            ai.intentFrames = randRangeInt(ai, 10, 18);
+          }
         } else if (isPower && roll < 0.24 * tuning.aggression) {
           if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.65) {
             input.exBtn = true;
@@ -711,7 +932,7 @@ export function computeAiInput(
           opp.state === 'blockStand' || opp.state === 'blockCrouch';
         const effectiveThrowChance =
           tuning.throwChance *
-          (isPower ? 1.45 : isNinja ? 1.25 : 1.0) *
+          (isPower ? 1.45 : isBoss ? 1.3 : isNinja || isMuayThai ? 1.25 : 1.0) *
           (oppBlocking ? 1.65 : 1.0);
 
         if (
@@ -741,6 +962,16 @@ export function computeAiInput(
         } else if (roll < (isNinja ? 0.78 : 0.68) * tuning.aggression) {
           input.down = true;
           input.kick = true;
+          return input;
+        } else if (
+          isMuayThai &&
+          roll < 0.82 * tuning.aggression
+        ) {
+          // Close-range Cyclone Elbow / EX Cyclone Barrage pressure!
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+            input.exBtn = true;
+          }
+          input.special2 = true;
           return input;
         } else if (
           isNinja &&

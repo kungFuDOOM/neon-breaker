@@ -1109,6 +1109,98 @@ export class ArcadeAudio {
     zip.stop(now + 0.09);
   }
 
+  /** RAJA Flame Burst: punchy Muay Thai fiery tiger knee burst. */
+  public playFlameBurst(): void {
+    if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    // Punchy low tiger impact thump
+    const sub = this.ctx.createOscillator();
+    const sGain = this.ctx.createGain();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(195, now);
+    sub.frequency.exponentialRampToValueAtTime(52, now + 0.16);
+    sGain.gain.setValueAtTime(0.62, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    sub.connect(sGain);
+    sGain.connect(this.sfxGain);
+    sub.start(now);
+    sub.stop(now + 0.19);
+
+    // Warm blazing flame whoosh
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1250, now);
+    bp.frequency.exponentialRampToValueAtTime(360, now + 0.17);
+    bp.Q.setValueAtTime(0.95, now);
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.02, now);
+    nGain.gain.linearRampToValueAtTime(0.54, now + 0.022);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.sfxGain);
+    noise.start(now);
+    noise.stop(now + 0.19);
+  }
+
+  /** KUROGANE Odachi Dimension Slash: razor metallic unsheathe cleave + sub resonance. */
+  public playBladeSlash(isSuper = false): void {
+    if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const scale = isSuper ? 1.2 : 1.0;
+
+    // Sharp metallic steel ring partials (clean fixed-pitch blade unsheathe)
+    const freqs = isSuper ? [1480, 2220, 3140] : [1320, 1980];
+    freqs.forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.86, now + (isSuper ? 0.22 : 0.14));
+      g.gain.setValueAtTime((idx === 0 ? 0.28 : 0.2) * scale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (isSuper ? 0.24 : 0.16));
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + (isSuper ? 0.25 : 0.17));
+    });
+
+    // Crisp razor air cleave burst
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(3200, now);
+    hp.frequency.exponentialRampToValueAtTime(920, now + (isSuper ? 0.18 : 0.12));
+    hp.Q.setValueAtTime(1.5, now);
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.56 * scale, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + (isSuper ? 0.19 : 0.13));
+    noise.connect(hp);
+    hp.connect(nGain);
+    nGain.connect(this.sfxGain);
+    noise.start(now);
+    noise.stop(now + (isSuper ? 0.2 : 0.14));
+
+    if (isSuper) {
+      const sub = this.ctx.createOscillator();
+      const sGain = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(124, now);
+      sub.frequency.exponentialRampToValueAtTime(36, now + 0.22);
+      sGain.gain.setValueAtTime(0.75, now);
+      sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      sub.connect(sGain);
+      sGain.connect(this.sfxGain);
+      sub.start(now);
+      sub.stop(now + 0.26);
+    }
+  }
+
   public playUiSelect(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
@@ -1199,7 +1291,13 @@ export class ArcadeAudio {
           this.playExBurst();
           playedExBurst = true;
         } else if (f.currentMove === 'special2') {
-          this.playRisingUppercut();
+          if (f.fighterId === 'kurogane') {
+            this.playBladeSlash(false);
+          } else {
+            this.playRisingUppercut();
+          }
+        } else if (f.currentMove === 'special1' && f.fighterId === 'raja') {
+          this.playKickWhoosh();
         } else if (
           f.currentMove === 'light' ||
           f.currentMove === 'heavy' ||
@@ -1239,6 +1337,8 @@ export class ArcadeAudio {
     let playedClash = false;
     let playedMineDetonate = false;
     let playedShadowBlink = false;
+    let playedFlameBurst = false;
+    let playedSlashTrail: 'normal' | 'super' | null = null;
 
     for (const ev of events) {
       if (ev.type === 'hitSpark') {
@@ -1274,6 +1374,12 @@ export class ArcadeAudio {
         playedMineDetonate = true;
       } else if (ev.type === 'shadowBlink') {
         playedShadowBlink = true;
+      } else if (ev.type === 'flameBurst') {
+        playedFlameBurst = true;
+      } else if (ev.type === 'slashTrail') {
+        if (ev.strength === 'super' || playedSlashTrail !== 'super') {
+          playedSlashTrail = ev.strength === 'super' ? 'super' : 'normal';
+        }
       }
     }
 
@@ -1297,6 +1403,12 @@ export class ArcadeAudio {
     }
     if (playedShadowBlink) {
       this.playShadowBlink();
+    }
+    if (playedFlameBurst) {
+      this.playFlameBurst();
+    }
+    if (playedSlashTrail) {
+      this.playBladeSlash(playedSlashTrail === 'super');
     }
     if (playedCounter) {
       this.playCounterHit();

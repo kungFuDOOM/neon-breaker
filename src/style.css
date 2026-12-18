@@ -213,6 +213,32 @@ body {
   right: 3px;
 }
 
+.hud-portrait-tag.boss-tag {
+  background: linear-gradient(135deg, #c8102e 0%, #f5b700 100%);
+  color: #120407;
+  font-weight: 900;
+  box-shadow: 0 0 8px rgba(255, 30, 66, 0.7);
+}
+
+.hud-fighter.p2.is-boss .hud-portrait-frame {
+  border-color: #f5b700;
+  box-shadow:
+    0 0 18px rgba(255, 30, 66, 0.72),
+    0 0 10px rgba(245, 183, 0, 0.55),
+    inset 0 0 12px rgba(0, 0, 0, 0.72);
+}
+
+.hud-fighter.p2.is-boss .hud-health-track {
+  border-color: #ffd447;
+  box-shadow:
+    0 3px 0 rgba(0, 0, 0, 0.8),
+    0 0 16px rgba(255, 30, 66, 0.45);
+}
+
+.hud-fighter.p2.is-boss .hud-health-fill {
+  background: linear-gradient(180deg, #ff7a8a 0%, #ff1e42 52%, #8e0820 100%);
+}
+
 .hud-bars-col {
   flex: 1;
   min-width: 0;
@@ -426,6 +452,42 @@ body {
   }
 }
 
+.hud-boss-badge {
+  font-family: var(--font-display);
+  font-size: clamp(9px, 1.05vw, 12px);
+  font-style: italic;
+  letter-spacing: 0.16em;
+  color: #fff6d1;
+  background: linear-gradient(90deg, #9c0c24 0%, #ff1e42 50%, #d49400 100%);
+  border: 1px solid #ffd447;
+  padding: 1px 10px;
+  transform: skewX(-12deg);
+  box-shadow:
+    0 0 14px rgba(255, 30, 66, 0.65),
+    0 0 8px rgba(245, 183, 0, 0.45);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+  text-transform: uppercase;
+  animation: bossBadgePulse 0.85s ease-in-out infinite alternate;
+}
+
+.hud-boss-badge.hidden {
+  display: none;
+}
+
+@keyframes bossBadgePulse {
+  from {
+    box-shadow:
+      0 0 10px rgba(255, 30, 66, 0.55),
+      0 0 6px rgba(245, 183, 0, 0.35);
+  }
+  to {
+    box-shadow:
+      0 0 20px rgba(255, 30, 66, 0.85),
+      0 0 14px rgba(255, 212, 71, 0.72);
+  }
+}
+
 .hud-round-badge {
   font-family: var(--font-display);
   font-size: clamp(9px, 1vw, 11px);
@@ -433,6 +495,64 @@ body {
   color: var(--gold);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
   text-transform: uppercase;
+}
+
+.hud-round-badge.boss-stage {
+  color: #ffe07d;
+  text-shadow:
+    0 1px 3px #000,
+    0 0 10px rgba(255, 30, 66, 0.8);
+}
+
+/* Dramatic Round 1 Final Boss Intro Callout */
+.hud-boss-callout {
+  align-self: center;
+  margin-top: auto;
+  margin-bottom: clamp(14px, 4.5%, 36px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: clamp(5px, 1vw, 9px) clamp(16px, 3vw, 30px);
+  background: linear-gradient(
+    90deg,
+    rgba(28, 4, 12, 0.94) 0%,
+    rgba(92, 10, 26, 0.96) 50%,
+    rgba(28, 4, 12, 0.94) 100%
+  );
+  border-top: 2px solid #ffd447;
+  border-bottom: 2px solid #ff1e42;
+  box-shadow:
+    0 0 26px rgba(255, 30, 66, 0.55),
+    0 0 14px rgba(255, 212, 71, 0.35);
+  transform: skewX(-10deg);
+  pointer-events: none;
+}
+
+.hud-boss-callout.hidden {
+  display: none;
+}
+
+.boss-callout-kicker {
+  font-family: var(--font-display);
+  font-size: clamp(9px, 1.1vw, 12px);
+  letter-spacing: 0.24em;
+  color: #ffd447;
+  text-shadow: 0 1px 3px #000;
+  transform: skewX(10deg);
+}
+
+.boss-callout-name {
+  font-family: var(--font-display);
+  font-size: clamp(15px, 2.3vw, 25px);
+  font-style: italic;
+  letter-spacing: 0.1em;
+  color: #ffffff;
+  text-shadow:
+    0 2px 0 #4d0412,
+    0 0 14px rgba(255, 30, 66, 0.85);
+  transform: skewX(10deg);
+  white-space: nowrap;
 }
 
 /* Compact Utility Buttons (inside HUD top-center below round badge or top corners) */
@@ -713,7 +833,7 @@ body {
 /* Title & Character Select Card */
 .select-panel {
   position: relative;
-  width: min(97%, 936px);
+  width: min(97%, 1020px);
   max-height: 100%;
   background: linear-gradient(160deg, rgba(13, 19, 44, 0.96) 0%, rgba(7, 10, 24, 0.98) 100%);
   border: 2px solid rgba(0, 229, 255, 0.48);
@@ -721,10 +841,10 @@ body {
     0 0 36px rgba(0, 229, 255, 0.2),
     0 0 70px rgba(255, 46, 76, 0.14),
     inset 0 0 24px rgba(0, 0, 0, 0.6);
-  padding: clamp(8px, 1.6vw, 16px) clamp(10px, 2vw, 20px);
+  padding: clamp(7px, 1.3vw, 14px) clamp(10px, 1.8vw, 18px);
   display: flex;
   flex-direction: column;
-  gap: clamp(6px, 1.1vw, 11px);
+  gap: clamp(5px, 0.9vw, 9px);
   overflow: hidden;
 }
 
@@ -932,9 +1052,10 @@ body {
   letter-spacing: 0.1em;
 }
 
+/* Balanced 4-col grid for 7 fighters: 4 top + KAGE, RAJA & 2-col KUROGANE BOSS */
 .fighter-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
 }
 
@@ -944,7 +1065,7 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  padding: 5px 4px;
+  padding: 4px 4px;
   background: rgba(14, 21, 46, 0.85);
   border: 2px solid rgba(130, 165, 230, 0.25);
   cursor: pointer;
@@ -967,6 +1088,48 @@ body {
     inset 0 0 12px rgba(255, 255, 255, 0.08);
 }
 
+/* KUROGANE Final Boss showcase card (spans 2 columns cleanly with crimson-gold glow) */
+.fighter-card.boss-card {
+  grid-column: span 2;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 8px;
+  padding: 5px 8px;
+  border-color: rgba(245, 183, 0, 0.68);
+  background: linear-gradient(
+    145deg,
+    rgba(52, 11, 24, 0.94) 0%,
+    rgba(19, 10, 28, 0.97) 65%,
+    rgba(40, 24, 10, 0.94) 100%
+  );
+  box-shadow:
+    0 0 12px rgba(255, 30, 66, 0.34),
+    inset 0 0 14px rgba(245, 183, 0, 0.14);
+}
+
+.fighter-card.boss-card:hover {
+  border-color: #ffd447;
+  box-shadow:
+    0 0 16px rgba(255, 30, 66, 0.52),
+    0 0 10px rgba(245, 183, 0, 0.4);
+}
+
+.fighter-card.boss-card.selected {
+  border-color: #ffd447;
+  background: linear-gradient(
+    145deg,
+    rgba(88, 14, 34, 0.98) 0%,
+    rgba(28, 12, 32, 0.98) 62%,
+    rgba(64, 40, 12, 0.96) 100%
+  );
+  box-shadow:
+    0 0 18px rgba(255, 30, 66, 0.72),
+    0 0 12px rgba(255, 212, 71, 0.52),
+    inset 0 0 14px rgba(255, 212, 71, 0.18);
+}
+
 .fighter-card-top {
   display: flex;
   flex-direction: column;
@@ -974,11 +1137,31 @@ body {
   justify-content: center;
   gap: 3px;
   width: 100%;
+  flex-shrink: 0;
+}
+
+.fighter-card.boss-card .fighter-card-top {
+  width: auto;
+}
+
+.fighter-card-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.fighter-card.boss-card .fighter-card-body {
+  flex: 1;
+  align-items: flex-start;
+  gap: 3px;
 }
 
 .fighter-card-portrait {
-  width: clamp(34px, 4.2vw, 44px);
-  height: clamp(34px, 4.2vw, 44px);
+  width: clamp(32px, 3.8vw, 42px);
+  height: clamp(32px, 3.8vw, 42px);
   flex-shrink: 0;
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: #080c1c;
@@ -986,17 +1169,32 @@ body {
   image-rendering: crisp-edges;
 }
 
+.fighter-card.boss-card .fighter-card-portrait {
+  width: clamp(40px, 4.6vw, 52px);
+  height: clamp(40px, 4.6vw, 52px);
+  border-color: rgba(255, 212, 71, 0.8);
+  box-shadow: 0 0 10px rgba(255, 30, 66, 0.45);
+}
+
 .fighter-archetype-badge {
   display: inline-block;
   padding: 1px 4px;
   font-family: var(--font-display);
-  font-size: clamp(7.5px, 0.8vw, 9px);
+  font-size: clamp(7px, 0.76vw, 8.5px);
   letter-spacing: 0.08em;
   color: #060914;
   background: var(--card-accent, var(--fighter-accent, var(--cyan)));
   border-radius: 2px;
   white-space: nowrap;
   line-height: 1.1;
+}
+
+.fighter-archetype-badge.boss-badge {
+  background: linear-gradient(90deg, #ff1e42 0%, #f5b700 100%);
+  color: #140307;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  box-shadow: 0 0 8px rgba(245, 183, 0, 0.55);
 }
 
 .fighter-card-meta {
@@ -1008,23 +1206,36 @@ body {
   min-width: 0;
 }
 
+.fighter-card.boss-card .fighter-card-meta {
+  align-items: flex-start;
+}
+
 .fighter-card-name {
   font-family: var(--font-display);
-  font-size: clamp(12px, 1.4vw, 15px);
+  font-size: clamp(11.5px, 1.3vw, 14.5px);
   font-style: italic;
   letter-spacing: 0.06em;
   line-height: 1;
 }
 
+.fighter-card.boss-card .fighter-card-name {
+  color: #fff6dc;
+  text-shadow: 0 0 10px rgba(255, 30, 66, 0.65);
+}
+
 .fighter-card-title {
-  font-size: clamp(7.5px, 0.8vw, 8.5px);
+  font-size: clamp(7px, 0.78vw, 8.5px);
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.09em;
   color: var(--card-accent, var(--cyan));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+
+.fighter-card.boss-card .fighter-card-title {
+  color: #ffd447;
 }
 
 /* Compact 3-bar Fighter Stats (PWR / SPD / RNG) */
@@ -1311,6 +1522,14 @@ body {
   box-shadow: 0 0 16px var(--crimson-glow);
 }
 
+.modal-btn.boss-cta {
+  background: linear-gradient(135deg, #b80d2a 0%, #ff1e42 52%, #e6a800 100%);
+  border-color: #fff2a6;
+  box-shadow:
+    0 0 20px rgba(255, 30, 66, 0.72),
+    0 0 12px rgba(255, 212, 71, 0.5);
+}
+
 /* ==========================================================================
    MOVE LIST & UNIVERSAL MECHANICS MODAL
    ========================================================================== */
@@ -1364,6 +1583,65 @@ body {
 .movelist-close:hover {
   border-color: var(--crimson);
   background: rgba(255, 46, 76, 0.24);
+}
+
+/* 7-Fighter Quick Roster Switcher inside Move List Modal */
+.movelist-roster-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.ml-roster-pill {
+  appearance: none;
+  border: 1px solid rgba(154, 184, 240, 0.3);
+  background: rgba(12, 18, 40, 0.86);
+  color: var(--text-dim);
+  font-family: var(--font-display);
+  font-size: clamp(10px, 1.15vw, 12px);
+  font-style: italic;
+  letter-spacing: 0.08em;
+  padding: 2px 9px;
+  transform: skewX(-10deg);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s, box-shadow 0.12s;
+}
+
+.ml-roster-pill span {
+  display: inline-block;
+  transform: skewX(10deg);
+}
+
+.ml-roster-pill:hover {
+  border-color: var(--card-accent, var(--cyan));
+  color: #ffffff;
+}
+
+.ml-roster-pill.active {
+  border-color: var(--card-accent, var(--cyan));
+  background: rgba(28, 38, 76, 0.96);
+  color: #ffffff;
+  box-shadow: 0 0 10px var(--card-accent, var(--cyan));
+}
+
+.ml-roster-pill.boss-pill {
+  border-color: rgba(245, 183, 0, 0.55);
+  color: #ffd97a;
+}
+
+.ml-roster-pill.boss-pill.active {
+  background: linear-gradient(135deg, #a60d26 0%, #d49400 100%);
+  border-color: #fff0a6;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(255, 30, 66, 0.65);
+}
+
+.movelist-fighter-banner.boss-banner {
+  border-color: rgba(245, 183, 0, 0.55);
+  border-left: 3px solid #ffd447;
+  background: linear-gradient(135deg, rgba(46, 10, 22, 0.92) 0%, rgba(14, 10, 24, 0.95) 100%);
 }
 
 .movelist-body {
@@ -2013,6 +2291,24 @@ body {
     font-size: 22px;
   }
 
+  .hud-boss-badge {
+    font-size: 8.5px;
+    padding: 1px 7px;
+  }
+
+  .hud-boss-callout {
+    padding: 4px 16px;
+    margin-bottom: 10px;
+  }
+
+  .boss-callout-kicker {
+    font-size: 8.5px;
+  }
+
+  .boss-callout-name {
+    font-size: 15px;
+  }
+
   .hud-utility-bar {
     gap: 4px;
     margin-top: 1px;
@@ -2038,13 +2334,13 @@ body {
   }
 
   .select-panel {
-    width: min(98%, 900px);
-    gap: 5px;
-    padding: 6px 10px;
+    width: min(98%, 920px);
+    gap: 4px;
+    padding: 5px 8px;
   }
 
   .game-logo {
-    font-size: 20px;
+    font-size: 19px;
   }
 
   .game-subtitle {
@@ -2063,52 +2359,71 @@ body {
 
   .side-selector {
     padding: 4px 6px;
-    gap: 4px;
+    gap: 3px;
   }
 
   .side-header {
-    font-size: 11px;
+    font-size: 10.5px;
   }
 
   .fighter-cards {
-    grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
-    gap: 4px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
   }
 
   .fighter-card {
-    padding: 3px 4px;
+    padding: 3px 3px;
     gap: 2px;
   }
 
+  .fighter-card.boss-card {
+    grid-column: span 2;
+    flex-direction: row;
+    align-items: center;
+    text-align: left;
+    padding: 3px 6px;
+    gap: 6px;
+  }
+
   .fighter-card-portrait {
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
+  }
+
+  .fighter-card.boss-card .fighter-card-portrait {
+    width: 32px;
+    height: 32px;
   }
 
   .fighter-archetype-badge {
-    font-size: 7.5px;
-    padding: 1px 4px;
+    font-size: 7px;
+    padding: 1px 3px;
   }
 
   .fighter-card-name {
-    font-size: 12px;
+    font-size: 11px;
   }
 
   .fighter-card-title {
     display: none;
   }
 
+  .fighter-card.boss-card .fighter-card-title {
+    display: block;
+    font-size: 7px;
+  }
+
   .stat-label {
-    font-size: 7.5px;
-    width: 18px;
+    font-size: 7px;
+    width: 17px;
   }
 
   .stat-pip {
-    height: 3px;
+    height: 2.5px;
   }
 
   .vs-emblem {
-    font-size: 20px;
+    font-size: 18px;
   }
 
   .stage-select-row {
@@ -2117,13 +2432,13 @@ body {
   }
 
   .stage-card {
-    padding: 3px 6px 3px 3px;
+    padding: 2px 6px 2px 3px;
     gap: 7px;
   }
 
   .stage-card-thumb {
-    width: 66px;
-    height: 34px;
+    width: 60px;
+    height: 30px;
   }
 
   .stage-card-name {
@@ -2139,14 +2454,23 @@ body {
   }
 
   .fight-cta {
-    font-size: 16px;
+    font-size: 15px;
     padding: 4px 22px;
   }
 
   .movelist-modal {
     max-height: 95%;
     padding: 6px 10px;
-    gap: 6px;
+    gap: 5px;
+  }
+
+  .movelist-roster-bar {
+    gap: 4px;
+  }
+
+  .ml-roster-pill {
+    font-size: 9.5px;
+    padding: 1px 7px;
   }
 
   .movelist-fighter-banner {
@@ -2351,6 +2675,26 @@ body {
     white-space: nowrap;
   }
 
+  .hud-boss-badge {
+    font-size: 7px;
+    letter-spacing: 0.1em;
+    padding: 0 5px;
+  }
+
+  .hud-boss-callout {
+    padding: 3px 12px;
+    margin-bottom: 6px;
+  }
+
+  .boss-callout-kicker {
+    font-size: 7.5px;
+    letter-spacing: 0.16em;
+  }
+
+  .boss-callout-name {
+    font-size: 12px;
+  }
+
   .hud-utility-bar {
     gap: 3px;
     margin-top: 1px;
@@ -2531,25 +2875,25 @@ body {
     max-height: 100dvh;
     border: none;
     box-shadow: none;
-    padding: 10px 12px max(10px, env(safe-area-inset-bottom, 0px));
+    padding: 8px 10px max(8px, env(safe-area-inset-bottom, 0px));
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
     overflow: hidden;
   }
 
   .title-header {
-    gap: 6px;
+    gap: 4px;
     align-items: center;
   }
 
   .game-logo {
-    font-size: clamp(22px, 6.2vw, 28px);
+    font-size: clamp(20px, 5.8vw, 26px);
   }
 
   .game-subtitle {
-    font-size: 9px;
-    letter-spacing: 0.16em;
+    font-size: 8.5px;
+    letter-spacing: 0.15em;
   }
 
   .title-audio-row {
@@ -2557,31 +2901,31 @@ body {
   }
 
   .title-audio-row .util-btn {
-    padding: 4px 6px;
-    font-size: 9.5px;
+    padding: 3px 6px;
+    font-size: 9px;
   }
 
   .config-row {
-    padding: 6px 8px;
-    gap: 6px;
+    padding: 5px 7px;
+    gap: 5px;
     flex-direction: column;
     align-items: stretch;
   }
 
   .config-group {
-    gap: 5px;
+    gap: 4px;
     flex-wrap: nowrap;
     overflow-x: auto;
   }
 
   .config-label {
-    font-size: 11px;
+    font-size: 10px;
     flex-shrink: 0;
   }
 
   .pill-btn {
-    font-size: 11px;
-    padding: 4px 8px;
+    font-size: 10.5px;
+    padding: 3px 7px;
     flex-shrink: 0;
   }
 
@@ -2592,63 +2936,82 @@ body {
     -webkit-overflow-scrolling: touch;
     touch-action: pan-y;
     overscroll-behavior-y: contain;
-    gap: 8px;
-    padding-right: 2px;
+    gap: 6px;
+    padding-right: 1px;
   }
 
   .roster-grid {
     grid-template-columns: 1fr;
-    gap: 6px;
+    gap: 4px;
   }
 
   .vs-emblem {
-    font-size: 16px;
+    font-size: 14px;
     padding: 0;
     line-height: 1;
   }
 
   .side-selector {
-    padding: 7px 8px;
-    gap: 6px;
+    padding: 5px 6px;
+    gap: 4px;
   }
 
   .side-header {
-    font-size: 12px;
+    font-size: 11px;
   }
 
   .side-picked-name {
-    font-size: 12px;
+    font-size: 11px;
   }
 
-  /* Responsive fighter card grid for 3, 5, or 7 fighters */
+  /* Compact 4-col top row / 3-col second row (with 2-col KUROGANE BOSS) inside 100dvh */
   .fighter-cards {
-    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
   }
 
   .fighter-card {
-    padding: 6px 5px;
-    gap: 4px;
+    padding: 4px 3px;
+    gap: 2px;
     align-items: center;
     text-align: center;
+  }
+
+  .fighter-card.boss-card {
+    grid-column: span 2;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: left;
+    padding: 4px 6px;
+    gap: 6px;
   }
 
   .fighter-card-top {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 2px;
     width: 100%;
   }
 
+  .fighter-card.boss-card .fighter-card-top {
+    width: auto;
+  }
+
   .fighter-card-portrait {
-    width: 48px;
-    height: 48px;
+    width: 34px;
+    height: 34px;
+  }
+
+  .fighter-card.boss-card .fighter-card-portrait {
+    width: 40px;
+    height: 40px;
   }
 
   .fighter-archetype-badge {
-    font-size: 8px;
-    padding: 1px 5px;
+    font-size: 7px;
+    padding: 1px 3px;
   }
 
   .fighter-card-meta {
@@ -2656,70 +3019,92 @@ body {
     width: 100%;
   }
 
+  .fighter-card.boss-card .fighter-card-meta {
+    align-items: flex-start;
+  }
+
   .fighter-card-name {
-    font-size: 14px;
+    font-size: 11.5px;
   }
 
   .fighter-card-title {
-    font-size: 8.5px;
+    display: none;
+  }
+
+  .fighter-card.boss-card .fighter-card-title {
+    display: block;
+    font-size: 7.5px;
   }
 
   .fighter-stats {
     width: 100%;
-    gap: 2px;
+    gap: 1.5px;
+  }
+
+  .stat-row {
+    gap: 3px;
+  }
+
+  .stat-label {
+    font-size: 7px;
+    width: 16px;
+  }
+
+  .stat-pip {
+    height: 3px;
   }
 
   .stage-select-row {
-    flex-direction: column;
-    align-items: stretch;
+    flex-direction: row;
+    align-items: center;
     gap: 6px;
-    padding: 7px 8px;
+    padding: 5px 6px;
   }
 
   .stage-cards {
     grid-template-columns: repeat(2, 1fr);
-    gap: 6px;
+    gap: 5px;
   }
 
   .stage-card {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-    padding: 4px;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 5px 3px 3px;
   }
 
   .stage-card-thumb {
-    width: 100%;
-    height: 52px;
+    width: 48px;
+    height: 28px;
   }
 
   .stage-card-name {
-    font-size: 11px;
+    font-size: 10px;
   }
 
   .stage-card-sub {
-    font-size: 8px;
+    display: none;
   }
 
   /* Pinned bottom CTA footer — ALWAYS visible without scrolling */
   .select-footer {
     flex-direction: column;
     align-items: stretch;
-    gap: 6px;
-    padding-top: 8px;
+    gap: 5px;
+    padding-top: 6px;
     border-top: 1px solid rgba(0, 229, 255, 0.24);
   }
 
   .select-tips {
-    font-size: 10px;
-    line-height: 1.3;
+    font-size: 9.5px;
+    line-height: 1.25;
     text-align: center;
   }
 
   .fight-cta {
     width: 100%;
-    font-size: 22px;
-    padding: 10px 20px;
+    font-size: 20px;
+    padding: 8px 18px;
     transform: skewX(-6deg);
   }
 
@@ -2741,6 +3126,19 @@ body {
     max-height: 94dvh;
     padding: 10px;
     gap: 8px;
+  }
+
+  .movelist-roster-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 4px;
+    padding-bottom: 2px;
+  }
+
+  .ml-roster-pill {
+    flex-shrink: 0;
+    font-size: 10px;
+    padding: 3px 8px;
   }
 
   .movelist-body {

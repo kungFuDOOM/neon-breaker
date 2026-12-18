@@ -1,4 +1,6 @@
-import { getFighterDef } from './fighters';
+import { ARCADE_FINAL_BOSS_ID, buildArcadeLadder, getFighterDef } from './fighters';
+
+export { ARCADE_FINAL_BOSS_ID, buildArcadeLadder };
 import {
   CombatCalloutText,
   createDefaultTrainingConfig,
@@ -1353,7 +1355,7 @@ function applyHitResolution(
     }
   }
 
-  if (!payload.isProjectile) {
+  if (!payload.isProjectile && Math.abs(defender.x - attacker.x) < 190) {
     const pinnedLeft =
       payload.attackerFacing === -1 && defender.x <= STAGE_LEFT_BOUND + CORNER_MARGIN;
     const pinnedRight =
@@ -1886,6 +1888,78 @@ function updateFighterPreMove(
     // Emit golden afterimage ghosts during EX specials.
     if (move.isEx && fighter.moveFrame % 3 === 0 && fighter.moveFrame < move.startup + move.active) {
       emitAfterimage(state, fighter, move.anim.sheet, move.anim.frameIndex, '#ffd700', 0.65);
+    }
+
+    // Signature kinetic VFX bursts for RAJA (flameBurst) and KUROGANE (slashTrail)
+    if (fighter.fighterId === 'raja') {
+      if (
+        (fighter.currentMove === 'special1' && fighter.moveFrame === 7) ||
+        (fighter.currentMove === 'exSpecial1' && fighter.moveFrame === 6) ||
+        (fighter.currentMove === 'super' &&
+          (fighter.moveFrame === 6 || fighter.moveFrame === 28))
+      ) {
+        emitVfx(
+          state,
+          'flameBurst',
+          fighter.x + fighter.facing * 52,
+          fighter.y - (fighter.moveFrame === 28 ? 112 : 76),
+          {
+            facing: fighter.facing,
+            strength: move.strength,
+            color: move.isEx ? '#ffd700' : def.accentColor,
+            owner: fighter.playerIndex,
+          },
+        );
+        if (fighter.currentMove === 'super' && fighter.moveFrame === 28) {
+          triggerScreenShake(state, 10, 10, fighter.facing, -1);
+        }
+      }
+    } else if (fighter.fighterId === 'kurogane') {
+      if (
+        (fighter.currentMove === 'special2' && fighter.moveFrame === 11) ||
+        (fighter.currentMove === 'exSpecial2' &&
+          (fighter.moveFrame === 7 || fighter.moveFrame === 13)) ||
+        (fighter.currentMove === 'super' &&
+          (fighter.moveFrame === 7 ||
+            fighter.moveFrame === 13 ||
+            fighter.moveFrame === 19 ||
+            fighter.moveFrame === 26))
+      ) {
+        const slashX =
+          fighter.currentMove === 'super'
+            ? STAGE_WIDTH / 2
+            : fighter.x + fighter.facing * 88;
+        emitVfx(state, 'slashTrail', slashX, fighter.y - 84, {
+          facing: fighter.facing,
+          strength: move.strength,
+          color: move.isEx ? '#ffd700' : def.accentColor,
+          owner: fighter.playerIndex,
+        });
+        if (fighter.currentMove === 'super') {
+          triggerScreenShake(
+            state,
+            fighter.moveFrame === 26 ? 15 : 8,
+            fighter.moveFrame === 26 ? 14 : 7,
+            fighter.facing,
+            fighter.moveFrame === 26 ? 1 : 0,
+          );
+        }
+      }
+      if (
+        (fighter.currentMove === 'special2' || fighter.currentMove === 'exSpecial2') &&
+        fighter.moveFrame >= 8 &&
+        fighter.moveFrame <= 20 &&
+        fighter.moveFrame % 2 === 0
+      ) {
+        emitAfterimage(
+          state,
+          fighter,
+          'specials',
+          1,
+          move.isEx ? '#ffd700' : def.accentColor,
+          0.62,
+        );
+      }
     }
 
     if (move.velocityImpulses) {

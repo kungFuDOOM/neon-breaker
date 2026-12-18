@@ -24,10 +24,17 @@ export const HITSTOP_BY_STRENGTH: Record<MoveStrength, number> = {
   super: 12,
 };
 
-export type FighterId = 'kael' | 'yumi' | 'gaius' | 'nyx' | 'kage';
+export type FighterId = 'kael' | 'yumi' | 'gaius' | 'nyx' | 'kage' | 'raja' | 'kurogane';
 export type StageId = 'neon_rooftop' | 'shibuya_skyrail';
 export type GameMode = 'arcade' | 'vsCpu' | 'local2p' | 'training';
-export type FighterArchetype = 'SHOTO' | 'RUSHDOWN' | 'POWER' | 'ZONER' | 'NINJA';
+export type FighterArchetype =
+  | 'SHOTO'
+  | 'RUSHDOWN'
+  | 'POWER'
+  | 'ZONER'
+  | 'NINJA'
+  | 'MUAY THAI'
+  | 'BOSS';
 export type PlayerIndex = 0 | 1;
 export type Facing = 1 | -1;
 
@@ -106,7 +113,9 @@ export type ProjectileVisualType =
   | 'exPlasmaRailbeam'
   | 'arcMine'
   | 'exArcMine'
-  | 'orbitalSingularity';
+  | 'orbitalSingularity'
+  | 'crimsonCrescent'
+  | 'exCrimsonHorizon';
 
 export type CombatCalloutText =
   | 'FIRST ATTACK!'

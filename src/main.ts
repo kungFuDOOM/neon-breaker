@@ -2,7 +2,7 @@ import './style.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from './engine/ai';
 import { ArcadeAudio } from './engine/audio';
 import { createGameState, rematch, stepGame } from './engine/combat';
-import { getFighterDef, ROSTER_ORDER } from './engine/fighters';
+import { ARCADE_FINAL_BOSS_ID, buildArcadeLadder, getFighterDef } from './engine/fighters';
 import { GameMode, InputManager } from './engine/input';
 import { ArcadeRenderer } from './engine/renderer';
 import {
@@ -20,7 +20,6 @@ const STEP_MS = 1000 / FPS;
 const MAX_FRAME_DELTA_MS = 50;
 const MAX_STEPS_PER_FRAME = 3;
 const MATCH_END_MODAL_DELAY_FRAMES = 72; // ~1.2s so victory pose & banner shine first
-const ARCADE_TOTAL_STAGES = 4;
 
 function requireEl<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -28,15 +27,6 @@ function requireEl<T extends HTMLElement>(id: string): T {
     throw new Error(`Required element #${id} not found`);
   }
   return el as T;
-}
-
-function buildArcadeLadder(playerFighter: FighterId, firstOpponent: FighterId): FighterId[] {
-  const others = ROSTER_ORDER.filter((id) => id !== firstOpponent && id !== playerFighter);
-  const ladder: FighterId[] = [firstOpponent, ...others];
-  if (ladder.length < ARCADE_TOTAL_STAGES) {
-    ladder.push(playerFighter);
-  }
-  return ladder.slice(0, ARCADE_TOTAL_STAGES);
 }
 
 class NeonBreakerApp {
@@ -53,8 +43,8 @@ class NeonBreakerApp {
   private stageId: StageId = 'neon_rooftop';
   private controlsCollapsed = false;
 
-  // Arcade ladder progression
-  private arcadeLadder: FighterId[] = ['yumi', 'gaius', 'nyx', 'kage'];
+  // Arcade ladder progression (always ends with KUROGANE as Final Boss)
+  private arcadeLadder: FighterId[] = buildArcadeLadder('kael');
   private arcadeStage = 1;
 
   // Training mode live toggles
@@ -64,6 +54,7 @@ class NeonBreakerApp {
   // Move List modal state
   private showMoveList = false;
   private moveListTab: 0 | 1 = 0;
+  private moveListFighter: FighterId = 'kael';
   private moveListReturnScreen: ScreenMode = 'title';
 
   private state: GameState;
@@ -159,6 +150,15 @@ class NeonBreakerApp {
         this.audio.unlock();
         this.audio.playUiSelect();
         this.moveListTab = player;
+        this.moveListFighter = player === 0 ? this.p1Fighter : this.p2Fighter;
+        this.syncUi();
+      },
+      onSelectMoveListFighter: (fighterId) => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.moveListFighter = fighterId;
+        if (fighterId === this.p1Fighter) this.moveListTab = 0;
+        else if (fighterId === this.p2Fighter) this.moveListTab = 1;
         this.syncUi();
       },
       onToggleHitboxes: () => {
@@ -243,12 +243,28 @@ class NeonBreakerApp {
     requestAnimationFrame(this.loop);
   }
 
+  private isArcadeFinalBoss(): boolean {
+    return (
+      this.mode === 'arcade' &&
+      this.arcadeStage >= this.arcadeLadder.length &&
+      this.p2Fighter === ARCADE_FINAL_BOSS_ID
+    );
+  }
+
+  private getEffectiveAiDifficulty(): AiDifficulty {
+    if (this.isArcadeFinalBoss()) {
+      // Final Boss stage intensity bump: Normal -> Master, Easy -> Arcade, Master -> Master
+      return this.difficulty === 'easy' ? 'normal' : 'hard';
+    }
+    return this.difficulty;
+  }
+
   private canAdvanceArcadeStage(): boolean {
     return (
       this.mode === 'arcade' &&
       this.state.phase === 'matchEnd' &&
       this.state.matchWinner === 0 &&
-      this.arcadeStage < ARCADE_TOTAL_STAGES
+      this.arcadeStage < this.arcadeLadder.length
     );
   }
 
@@ -259,7 +275,10 @@ class NeonBreakerApp {
       this.state.phase === 'matchEnd' &&
       this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES;
 
+    const totalStages = this.arcadeLadder.length;
+    const isFinalBossStage = this.isArcadeFinalBoss();
     const canAdvanceArcade = showMatchEnd && this.canAdvanceArcadeStage();
+    const isNextStageFinalBoss = canAdvanceArcade && this.arcadeStage + 1 === totalStages;
 
     let matchEndTitle = 'MATCH COMPLETE';
     let matchEndSubtitle = 'READY FOR ANOTHER ROUND?';
@@ -271,17 +290,22 @@ class NeonBreakerApp {
           ? 'PLAYER 1'
           : this.mode === 'local2p'
             ? 'PLAYER 2'
-            : 'CPU';
+            : isFinalBossStage
+              ? 'FINAL BOSS'
+              : 'CPU';
       if (
         this.mode === 'arcade' &&
         this.state.matchWinner === 0 &&
-        this.arcadeStage >= ARCADE_TOTAL_STAGES
+        this.arcadeStage >= totalStages
       ) {
         matchEndTitle = 'ARCADE CLEAR!';
-        matchEndSubtitle = `${def.name} CONQUERED ALL ${ARCADE_TOTAL_STAGES} STAGES (${this.state.roundWins[0]} - ${this.state.roundWins[1]})`;
+        matchEndSubtitle = `${def.name} DEFEATED KUROGANE · ALL ${totalStages} STAGES CLEARED (${this.state.roundWins[0]} - ${this.state.roundWins[1]})`;
+      } else if (isNextStageFinalBoss) {
+        matchEndTitle = `STAGE ${this.arcadeStage} CLEAR!`;
+        matchEndSubtitle = `WARNING: FINAL BOSS KUROGANE AWAITS (STAGE ${totalStages}/${totalStages})`;
       } else if (canAdvanceArcade) {
         matchEndTitle = `STAGE ${this.arcadeStage} CLEAR!`;
-        matchEndSubtitle = `${def.name} ADVANCES TO STAGE ${this.arcadeStage + 1}/${ARCADE_TOTAL_STAGES}`;
+        matchEndSubtitle = `${def.name} ADVANCES TO STAGE ${this.arcadeStage + 1}/${totalStages}`;
       } else {
         matchEndTitle = `${def.name} WINS!`;
         matchEndSubtitle = `${who} TAKES THE MATCH (${this.state.roundWins[0]} - ${this.state.roundWins[1]})`;
@@ -296,7 +320,9 @@ class NeonBreakerApp {
       p2Fighter: this.p2Fighter,
       stageId: this.stageId,
       arcadeStage: this.arcadeStage,
-      arcadeTotalStages: ARCADE_TOTAL_STAGES,
+      arcadeTotalStages: totalStages,
+      isFinalBossStage,
+      isNextStageFinalBoss,
       canAdvanceArcade,
       layout: this.input.getLayout(),
       sfxEnabled: this.audio.isSfxEnabled(),
@@ -308,6 +334,7 @@ class NeonBreakerApp {
       dummyGuardEnabled: this.dummyGuardEnabled,
       showMoveList: this.showMoveList,
       moveListTab: this.moveListTab,
+      moveListFighter: this.moveListFighter,
       showMatchEndModal: showMatchEnd,
       matchEndTitle,
       matchEndSubtitle,
@@ -337,7 +364,7 @@ class NeonBreakerApp {
     this.audio.startBgm();
 
     if (this.mode === 'arcade') {
-      this.arcadeLadder = buildArcadeLadder(this.p1Fighter, this.p2Fighter);
+      this.arcadeLadder = buildArcadeLadder(this.p1Fighter);
       this.arcadeStage = 1;
       this.p2Fighter = this.arcadeLadder[0];
     }
@@ -361,7 +388,10 @@ class NeonBreakerApp {
         showHitboxes: isTraining ? this.debugHitboxes : false,
       },
     });
-    this.aiState = createAiState(this.difficulty, (Date.now() ^ 0x9e3779b9) >>> 0);
+    this.aiState = createAiState(
+      this.getEffectiveAiDifficulty(),
+      (Date.now() ^ 0x9e3779b9) >>> 0,
+    );
     this.renderer.resetTransientVfx();
     this.hud.resetDrainBars();
     if (!isTraining) {
@@ -378,9 +408,14 @@ class NeonBreakerApp {
     this.audio.startBgm();
 
     this.arcadeStage += 1;
-    const nextOpponent = this.arcadeLadder[(this.arcadeStage - 1) % this.arcadeLadder.length];
+    const nextOpponent = this.arcadeLadder[Math.min(this.arcadeStage - 1, this.arcadeLadder.length - 1)];
     this.p2Fighter = nextOpponent;
-    this.stageId = this.stageId === 'neon_rooftop' ? 'shibuya_skyrail' : 'neon_rooftop';
+    // Dramatic rainy Neo-Tokyo midnight rooftop for Final Boss KUROGANE; alternate stages otherwise
+    this.stageId = this.isArcadeFinalBoss()
+      ? 'neon_rooftop'
+      : this.stageId === 'neon_rooftop'
+        ? 'shibuya_skyrail'
+        : 'neon_rooftop';
 
     this.screen = 'playing';
     this.showMoveList = false;
@@ -392,7 +427,10 @@ class NeonBreakerApp {
       mode: 'arcade',
       stageId: this.stageId,
     });
-    this.aiState = createAiState(this.difficulty, (Date.now() ^ (this.arcadeStage * 0x27d4eb2d)) >>> 0);
+    this.aiState = createAiState(
+      this.getEffectiveAiDifficulty(),
+      (Date.now() ^ (this.arcadeStage * 0x27d4eb2d)) >>> 0,
+    );
     this.renderer.resetTransientVfx();
     this.hud.resetDrainBars();
     this.audio.playAnnouncerRound();
@@ -423,7 +461,10 @@ class NeonBreakerApp {
         showHitboxes: isTraining ? this.debugHitboxes : false,
       },
     });
-    this.aiState = createAiState(this.difficulty, (Date.now() ^ 0x51a7c0de) >>> 0);
+    this.aiState = createAiState(
+      this.getEffectiveAiDifficulty(),
+      (Date.now() ^ 0x51a7c0de) >>> 0,
+    );
     this.renderer.resetTransientVfx();
     this.hud.resetDrainBars();
     if (!isTraining) {
@@ -462,6 +503,7 @@ class NeonBreakerApp {
       this.screen = 'paused';
     }
     this.moveListTab = player ?? 0;
+    this.moveListFighter = this.moveListTab === 0 ? this.p1Fighter : this.p2Fighter;
     this.showMoveList = true;
     this.input.clearAllInputs();
     this.syncUi();

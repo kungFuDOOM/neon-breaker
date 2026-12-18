@@ -9,12 +9,16 @@ import {
   stepGame,
 } from './combat';
 import {
+  ARCADE_FINAL_BOSS_ID,
+  buildArcadeLadder,
   FIGHTER_LIST,
   FIGHTERS,
   GAIUS_DEF,
   KAEL_DEF,
   KAGE_DEF,
+  KUROGANE_DEF,
   NYX_DEF,
+  RAJA_DEF,
   ROSTER_ORDER,
   YUMI_DEF,
 } from './fighters';
@@ -621,8 +625,24 @@ describe('Deterministic Fair CPU Opponent AI', () => {
 
 describe('Fighter 3: GAIUS "IRON ONI"', () => {
   it('registers Gaius in FIGHTERS and FIGHTER_LIST with POWER stats, 1120 HP, and wider boxes', () => {
-    expect(FIGHTER_LIST.map((f) => f.id)).toEqual(['kael', 'yumi', 'gaius', 'nyx', 'kage']);
-    expect(ROSTER_ORDER).toEqual(['kael', 'yumi', 'gaius', 'nyx', 'kage']);
+    expect(FIGHTER_LIST.map((f) => f.id)).toEqual([
+      'kael',
+      'yumi',
+      'gaius',
+      'nyx',
+      'kage',
+      'raja',
+      'kurogane',
+    ]);
+    expect(ROSTER_ORDER).toEqual([
+      'kael',
+      'yumi',
+      'gaius',
+      'nyx',
+      'kage',
+      'raja',
+      'kurogane',
+    ]);
     expect(FIGHTERS.gaius).toBe(GAIUS_DEF);
     expect(GAIUS_DEF.archetype).toBe('POWER');
     expect(GAIUS_DEF.maxHealth).toBe(1120);
@@ -1142,5 +1162,260 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
     const totalDamage =
       NYX_DEF.maxHealth - state.fighters[0].health + (KAGE_DEF.maxHealth - state.fighters[1].health);
     expect(totalDamage).toBeGreaterThan(0);
+  });
+});
+
+describe('Wave 2 Unit 1: Fighter 6 (RAJA) & Fighter 7 (KUROGANE)', () => {
+  it('registers RAJA and KUROGANE in the 7-fighter roster with exact archetypes, HP, and walk speeds', () => {
+    expect(FIGHTERS.raja).toBe(RAJA_DEF);
+    expect(FIGHTERS.kurogane).toBe(KUROGANE_DEF);
+    expect(ROSTER_ORDER).toHaveLength(7);
+
+    expect(RAJA_DEF.title).toBe('IRON TIGER');
+    expect(RAJA_DEF.archetype).toBe('MUAY THAI');
+    expect(RAJA_DEF.maxHealth).toBe(1040);
+    expect(RAJA_DEF.walkForwardSpeed).toBe(6.2);
+    expect(RAJA_DEF.walkBackwardSpeed).toBe(5.0);
+    expect(RAJA_DEF.moves.kick.hitbox!.width).toBeGreaterThan(KAEL_DEF.moves.kick.hitbox!.width);
+
+    expect(KUROGANE_DEF.title).toBe('MECHA RONIN');
+    expect(KUROGANE_DEF.archetype).toBe('BOSS');
+    expect(KUROGANE_DEF.maxHealth).toBe(1080);
+    expect(KUROGANE_DEF.walkForwardSpeed).toBe(5.2);
+    expect(KUROGANE_DEF.walkBackwardSpeed).toBe(4.2);
+    // Boss design: huge Odachi hitboxes & high damage balanced by longer whiff recovery
+    expect(KUROGANE_DEF.moves.heavy.hitHeight).toBe('overhead');
+    expect(KUROGANE_DEF.moves.heavy.damage).toBeGreaterThan(KAEL_DEF.moves.heavy.damage);
+    expect(KUROGANE_DEF.moves.heavy.recovery).toBeGreaterThan(KAEL_DEF.moves.heavy.recovery);
+    expect(KUROGANE_DEF.moves.special2.recovery).toBeGreaterThan(
+      KUROGANE_DEF.moves.special2.blockstun,
+    );
+  });
+
+  it('executes RAJA Tiger Knee Crush, armored EX Tiger Knee with Wall Bounce, Cyclone Elbow, and Nine-Limb Fury', () => {
+    // 1. Tiger Knee Crush (special1): fast lunging flying knee closes space & hits hard.
+    const kneeState = createGameState('raja', 'kael', { skipIntro: true });
+    kneeState.fighters[0].x = 320;
+    kneeState.fighters[1].x = 490;
+    stepGame(kneeState, [makeInput({ special1: true }), makeInput()]);
+    let sawFlameBurst = false;
+    for (let i = 0; i < 36; i++) {
+      stepGame(kneeState, [makeInput(), makeInput()]);
+      if (kneeState.vfxEvents.some((e) => e.type === 'flameBurst')) sawFlameBurst = true;
+    }
+    expect(sawFlameBurst).toBe(true);
+    expect(kneeState.fighters[0].x).toBeGreaterThan(390);
+    expect(kneeState.fighters[1].health).toBe(MAX_HEALTH - RAJA_DEF.moves.special1.damage);
+
+    // 2. EX Tiger Knee (exSpecial1): armored startup absorbs incoming jab and causes corner Wall Bounce!
+    const exKneeState = createGameState('raja', 'kael', { skipIntro: true });
+    exKneeState.fighters[1].x = STAGE_RIGHT_BOUND - 45;
+    exKneeState.fighters[0].x = STAGE_RIGHT_BOUND - 135;
+    exKneeState.fighters[0].superMeter = EX_METER_COST;
+
+    stepGame(exKneeState, [makeInput({ exBtn: true, special1: true }), makeInput({ light: true })]);
+    expect(exKneeState.fighters[0].currentMove).toBe('exSpecial1');
+    expect(exKneeState.fighters[0].superMeter).toBe(0);
+
+    let sawArmorHit = false;
+    let sawWallBounce = false;
+    for (let i = 0; i < 36; i++) {
+      stepGame(exKneeState, [makeInput(), makeInput()]);
+      if (exKneeState.vfxEvents.some((e) => e.type === 'armorHit')) sawArmorHit = true;
+      if (exKneeState.fighters[1].state === 'wallBounce') sawWallBounce = true;
+    }
+    expect(sawArmorHit).toBe(true);
+    expect(sawWallBounce).toBe(true);
+
+    // 3. Cyclone Elbow (special2): advancing multi-hit knee-into-roundhouse combo.
+    const cycloneState = createGameState('raja', 'kael', { skipIntro: true });
+    cycloneState.fighters[0].x = 380;
+    cycloneState.fighters[1].x = 465;
+    stepGame(cycloneState, [makeInput({ special2: true }), makeInput()]);
+    let peakCombo = 0;
+    for (let i = 0; i < 55; i++) {
+      stepGame(cycloneState, [makeInput(), makeInput()]);
+      peakCombo = Math.max(peakCombo, cycloneState.fighters[0].comboCount);
+    }
+    expect(peakCombo).toBeGreaterThanOrEqual(2);
+    expect(cycloneState.fighters[1].health).toBeLessThan(MAX_HEALTH - 95);
+
+    // 4. Emperor's Nine-Limb Fury (super): portrait cut-in, multi-hit rush, skyward flaming tiger knee!
+    const superState = createGameState('raja', 'kael', { skipIntro: true });
+    superState.fighters[0].x = 360;
+    superState.fighters[1].x = 470;
+    superState.fighters[0].superMeter = MAX_SUPER_METER;
+
+    stepGame(superState, [makeInput({ super: true }), makeInput()]);
+    expect(superState.superFlashMoveName).toBe("EMPEROR'S NINE-LIMB FURY");
+    let superPeakCombo = 0;
+    let minY = GROUND_Y;
+    for (let i = 0; i < 150; i++) {
+      stepGame(superState, [makeInput(), makeInput()]);
+      superPeakCombo = Math.max(superPeakCombo, superState.fighters[0].comboCount);
+      minY = Math.min(minY, superState.fighters[0].y);
+    }
+    expect(superPeakCombo).toBeGreaterThanOrEqual(4);
+    expect(minY).toBeLessThan(GROUND_Y - 60);
+    expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 220);
+  });
+
+  it('executes KUROGANE Crimson Crescent, armored EX Crimson Horizon, invulnerable EX Void Iaijutsu, and full-arena Eclipse Judgment', () => {
+    // 1. Crimson Crescent (special1): fires giant 'crimsonCrescent' wave across mid-to-long range.
+    const waveState = createGameState('kurogane', 'raja', { skipIntro: true });
+    waveState.fighters[0].x = 240;
+    waveState.fighters[1].x = 640;
+    stepGame(waveState, [makeInput({ special1: true }), makeInput()]);
+    runFrames(waveState, 16);
+    expect(waveState.projectiles.length).toBe(1);
+    expect(waveState.projectiles[0].visualType).toBe('crimsonCrescent');
+    runFrames(waveState, 50);
+    expect(waveState.fighters[1].health).toBe(
+      RAJA_DEF.maxHealth - KUROGANE_DEF.moves.special1.damage,
+    );
+
+    // 2. EX Crimson Horizon (exSpecial1): armored startup firing 3-hit 'exCrimsonHorizon' shockwave.
+    const exWaveState = createGameState('kurogane', 'raja', { skipIntro: true });
+    exWaveState.fighters[0].x = 380;
+    exWaveState.fighters[1].x = 465;
+    exWaveState.fighters[0].superMeter = EX_METER_COST;
+    stepGame(exWaveState, [makeInput({ exBtn: true, special1: true }), makeInput({ light: true })]);
+    let sawArmor = false;
+    let sawExProj = false;
+    for (let i = 0; i < 45; i++) {
+      stepGame(exWaveState, [makeInput(), makeInput()]);
+      if (exWaveState.vfxEvents.some((e) => e.type === 'armorHit')) sawArmor = true;
+      if (exWaveState.projectiles.some((p) => p.visualType === 'exCrimsonHorizon')) {
+        sawExProj = true;
+      }
+    }
+    expect(sawArmor).toBe(true);
+    expect(sawExProj).toBe(true);
+    expect(exWaveState.fighters[1].health).toBeLessThan(RAJA_DEF.maxHealth - 100);
+
+    // 3. EX Void Iaijutsu (exSpecial2): invulnerable startup + super-speed forward iai-dash cleave with wallBounce.
+    const iaiState = createGameState('kurogane', 'raja', { skipIntro: true });
+    iaiState.fighters[1].x = STAGE_RIGHT_BOUND - 45;
+    iaiState.fighters[0].x = STAGE_RIGHT_BOUND - 190;
+    iaiState.fighters[0].superMeter = EX_METER_COST;
+
+    stepGame(iaiState, [makeInput({ exBtn: true, special2: true }), makeInput()]);
+    expect(iaiState.fighters[0].currentMove).toBe('exSpecial2');
+    expect(getHurtbox(iaiState.fighters[0])).toBeNull(); // Invulnerable startup!
+
+    let sawWallBounce = false;
+    for (let i = 0; i < 40; i++) {
+      stepGame(iaiState, [makeInput(), makeInput()]);
+      if (iaiState.fighters[1].state === 'wallBounce') sawWallBounce = true;
+    }
+    expect(sawWallBounce).toBe(true);
+    expect(iaiState.fighters[1].health).toBeLessThan(RAJA_DEF.maxHealth - 130);
+
+    // 4. Eclipse Judgment (super): full-arena iai-cut hits even from across the entire stage!
+    const eclipseState = createGameState('kurogane', 'raja', { skipIntro: true });
+    eclipseState.fighters[0].x = 120;
+    eclipseState.fighters[1].x = 800; // 680px away — full arena!
+    eclipseState.fighters[0].superMeter = MAX_SUPER_METER;
+
+    stepGame(eclipseState, [makeInput({ super: true }), makeInput()]);
+    expect(eclipseState.superFlashMoveName).toBe('ECLIPSE JUDGMENT');
+    let eclipsePeakCombo = 0;
+    let sawSlashTrail = false;
+    for (let i = 0; i < 150; i++) {
+      stepGame(eclipseState, [makeInput(), makeInput()]);
+      eclipsePeakCombo = Math.max(eclipsePeakCombo, eclipseState.fighters[0].comboCount);
+      if (eclipseState.vfxEvents.some((e) => e.type === 'slashTrail')) sawSlashTrail = true;
+    }
+    expect(sawSlashTrail).toBe(true);
+    expect(eclipsePeakCombo).toBeGreaterThanOrEqual(4);
+    expect(eclipseState.fighters[1].health).toBeLessThan(RAJA_DEF.maxHealth - 250);
+  });
+
+  it('runs deterministic CPU AI match between RAJA (MUAY THAI) and KUROGANE (BOSS) within bounds', () => {
+    const state = createGameState('raja', 'kurogane', { skipIntro: true });
+    const aiRaja = createAiState('hard', 13579);
+    const aiKurogane = createAiState('hard', 24680);
+
+    for (let i = 0; i < 480; i++) {
+      const in1 = computeAiInput(state, 0, aiRaja);
+      const in2 = computeAiInput(state, 1, aiKurogane);
+      stepGame(state, [in1, in2]);
+      for (const f of state.fighters) {
+        expect(Number.isNaN(f.x)).toBe(false);
+        expect(Number.isNaN(f.y)).toBe(false);
+        expect(f.x).toBeGreaterThanOrEqual(STAGE_LEFT_BOUND);
+        expect(f.x).toBeLessThanOrEqual(STAGE_RIGHT_BOUND);
+      }
+    }
+
+    const totalDamage =
+      RAJA_DEF.maxHealth -
+      state.fighters[0].health +
+      (KUROGANE_DEF.maxHealth - state.fighters[1].health);
+    expect(totalDamage).toBeGreaterThan(0);
+  });
+});
+
+describe('Wave 2 Unit 2: Arcade Final Boss Ladder & 7-Fighter Move Lists', () => {
+  it('buildArcadeLadder() always places KUROGANE as the final boss with no duplicate non-boss stages for every selectable fighter', () => {
+    expect(ARCADE_FINAL_BOSS_ID).toBe('kurogane');
+
+    for (const playerId of ROSTER_ORDER) {
+      const ladder = buildArcadeLadder(playerId);
+      const nonBossStages = ladder.slice(0, -1);
+
+      // KUROGANE is ALWAYS the final match of Arcade Mode
+      expect(ladder[ladder.length - 1]).toBe('kurogane');
+
+      // No duplicate non-boss stages, and KUROGANE never appears early
+      expect(new Set(nonBossStages).size).toBe(nonBossStages.length);
+      expect(nonBossStages).not.toContain('kurogane');
+      expect(nonBossStages).not.toContain(playerId);
+
+      if (playerId === 'kurogane') {
+        // Shadow boss mirror final match after all 6 other fighters
+        expect(ladder).toEqual([
+          'kael',
+          'yumi',
+          'gaius',
+          'nyx',
+          'kage',
+          'raja',
+          'kurogane',
+        ]);
+      } else {
+        // Every non-player, non-boss fighter once, followed by KUROGANE
+        expect(ladder).toHaveLength(ROSTER_ORDER.length - 1);
+        expect(ladder).not.toContain(playerId);
+      }
+    }
+
+    // Explicit check for RAJA's ladder
+    expect(buildArcadeLadder('raja')).toEqual([
+      'kael',
+      'yumi',
+      'gaius',
+      'nyx',
+      'kage',
+      'kurogane',
+    ]);
+  });
+
+  it('includes complete Move List entries for RAJA ("IRON TIGER") and KUROGANE ("MECHA RONIN")', () => {
+    const rajaNames = RAJA_DEF.moveList.map((m) => m.name);
+    expect(RAJA_DEF.title).toBe('IRON TIGER');
+    expect(rajaNames).toContain('TIGER KNEE CRUSH');
+    expect(rajaNames).toContain('CYCLONE ELBOW');
+    expect(rajaNames).toContain('EX TIGER KNEE');
+    expect(rajaNames).toContain('EX CYCLONE BARRAGE');
+    expect(rajaNames).toContain("EMPEROR'S NINE-LIMB FURY");
+
+    const kuroganeNames = KUROGANE_DEF.moveList.map((m) => m.name);
+    expect(KUROGANE_DEF.title).toBe('MECHA RONIN');
+    expect(kuroganeNames).toContain('CRIMSON CRESCENT');
+    expect(kuroganeNames).toContain('IAIJUTSU DIMENSION SLASH');
+    expect(kuroganeNames).toContain('EX CRIMSON HORIZON');
+    expect(kuroganeNames).toContain('EX VOID IAIJUTSU');
+    expect(kuroganeNames).toContain('ECLIPSE JUDGMENT');
   });
 });

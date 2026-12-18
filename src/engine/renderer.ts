@@ -333,6 +333,22 @@ export class ArcadeRenderer {
         reactions: null,
         portrait: null,
       },
+      raja: {
+        idle: null,
+        walk: null,
+        attacks: null,
+        specials: null,
+        reactions: null,
+        portrait: null,
+      },
+      kurogane: {
+        idle: null,
+        walk: null,
+        attacks: null,
+        specials: null,
+        reactions: null,
+        portrait: null,
+      },
     };
 
     this.initStageAtmosphere();
@@ -545,6 +561,10 @@ export class ArcadeRenderer {
       maxAge = 24;
     } else if (ev.type === 'shadowBlink') {
       maxAge = 18;
+    } else if (ev.type === 'flameBurst') {
+      maxAge = 22;
+    } else if (ev.type === 'slashTrail') {
+      maxAge = 20;
     } else if (ev.type === 'moveCallout') {
       maxAge = 38;
     }
@@ -557,6 +577,8 @@ export class ArcadeRenderer {
       ev.type === 'superFlash' ||
       ev.type === 'wallBounce' ||
       ev.type === 'mineDetonate' ||
+      ev.type === 'flameBurst' ||
+      ev.type === 'slashTrail' ||
       ev.type === 'koBurst'
     ) {
       this.triggerNeonFlicker(
@@ -856,6 +878,22 @@ export class ArcadeRenderer {
       this.drawSuperFlashBackdrop(ctx, state);
     }
 
+    // 3.5. Kurogane Eclipse Judgment screen-darkening crimson eclipse backdrop
+    const eclipseKurogane =
+      state.superFlashFrames === 0
+        ? state.fighters.find(
+            (f) =>
+              f.fighterId === 'kurogane' &&
+              f.state === 'attack' &&
+              f.currentMove === 'super' &&
+              f.moveFrame >= 4 &&
+              f.moveFrame <= 40,
+          ) ?? null
+        : null;
+    if (eclipseKurogane) {
+      this.drawKuroganeEclipseBackdrop(ctx, eclipseKurogane);
+    }
+
     // 4. Floor reflections & contact shadows
     for (const f of state.fighters) {
       this.drawFighterShadowAndReflection(ctx, f, state, stageId);
@@ -890,6 +928,11 @@ export class ArcadeRenderer {
     // 8. Projectiles
     for (const proj of state.projectiles) {
       this.drawProjectile(ctx, proj);
+    }
+
+    // 8.5. Kurogane Eclipse Judgment full-arena crimson lightning dimension slashes
+    if (eclipseKurogane) {
+      this.drawKuroganeEclipseSlashes(ctx, eclipseKurogane);
     }
 
     // 9. Pixelated ground dust puffs
@@ -1312,6 +1355,48 @@ export class ArcadeRenderer {
             return { sheet: 'attacks', frameIndex: 2, offsetY: 0 };
           }
           return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
+        }
+
+        // Kinetic Muay Thai multi-hit animations for RAJA (Cyclone Elbow, EX Barrage & Nine-Limb Fury)
+        if (fighter.fighterId === 'raja') {
+          if (fighter.currentMove === 'special2' || fighter.currentMove === 'exSpecial2') {
+            if (fighter.moveFrame < move.startup) {
+              return { sheet: 'attacks', frameIndex: 0, offsetY: 0 };
+            }
+            if (fighter.moveFrame < 11) {
+              return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
+            }
+            if (fighter.moveFrame < (fighter.currentMove === 'exSpecial2' ? 21 : 17)) {
+              return { sheet: 'specials', frameIndex: 1, offsetY: 0 };
+            }
+            if (fighter.moveFrame < move.startup + move.active) {
+              return { sheet: 'attacks', frameIndex: 2, offsetY: 0 };
+            }
+            return { sheet: 'attacks', frameIndex: 2, offsetY: 0 };
+          }
+          if (fighter.currentMove === 'super') {
+            if (fighter.moveFrame < move.startup) {
+              return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
+            }
+            if (fighter.moveFrame < 11) return { sheet: 'attacks', frameIndex: 0, offsetY: 0 };
+            if (fighter.moveFrame < 16) return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
+            if (fighter.moveFrame < 21) return { sheet: 'attacks', frameIndex: 2, offsetY: 0 };
+            if (fighter.moveFrame < 28) return { sheet: 'specials', frameIndex: 1, offsetY: 0 };
+            if (fighter.moveFrame < 40) return { sheet: 'specials', frameIndex: 0, offsetY: 0 };
+            return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
+          }
+        }
+
+        // Kinetic Odachi animations for KUROGANE (Eclipse Judgment super)
+        if (fighter.fighterId === 'kurogane' && fighter.currentMove === 'super') {
+          if (fighter.moveFrame < move.startup) {
+            return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
+          }
+          if (fighter.moveFrame < 13) return { sheet: 'specials', frameIndex: 1, offsetY: 0 };
+          if (fighter.moveFrame < 19) return { sheet: 'specials', frameIndex: 0, offsetY: 0 };
+          if (fighter.moveFrame < 26) return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
+          if (fighter.moveFrame < 36) return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
+          return { sheet: 'specials', frameIndex: 1, offsetY: 0 };
         }
 
         if (move.anim.windupFrame && fighter.moveFrame < Math.max(2, move.startup - 2)) {
@@ -1764,6 +1849,30 @@ export class ArcadeRenderer {
           fighter.moveFrame,
         );
       }
+
+      // Raja golden flame aura & skyward flaming tiger knee burst (zero shadowBlur)
+      if (
+        fighter.fighterId === 'raja' &&
+        fighter.state === 'attack' &&
+        (fighter.currentMove === 'special1' ||
+          fighter.currentMove === 'exSpecial1' ||
+          fighter.currentMove === 'super')
+      ) {
+        this.drawRajaFlameAuraAndKneeBurst(ctx, fighter);
+      }
+
+      // Kurogane Iaijutsu sheath glint & blazing dimension slash trail (zero shadowBlur)
+      if (
+        fighter.fighterId === 'kurogane' &&
+        fighter.state === 'attack' &&
+        (fighter.currentMove === 'special2' || fighter.currentMove === 'exSpecial2')
+      ) {
+        this.drawKuroganeIaijutsuTrail(
+          ctx,
+          fighter.currentMove === 'exSpecial2',
+          fighter.moveFrame,
+        );
+      }
     } else {
       // Clean fallback silhouette if sprite hasn't loaded yet
       ctx.fillStyle = def.accentColor;
@@ -1862,6 +1971,353 @@ export class ArcadeRenderer {
     ctx.restore();
   }
 
+  private drawRajaFlameAuraAndKneeBurst(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+  ): void {
+    const moveId = fighter.currentMove;
+    const f = fighter.moveFrame;
+    const isSuper = moveId === 'super';
+    const isEx = moveId === 'exSpecial1';
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Golden-crimson Muay Thai flame aura licking upward during super
+    if (isSuper && f <= 44) {
+      const auraIntensity = f >= 26 && f <= 40 ? 1.25 : 0.9;
+      for (let i = 0; i < 7; i++) {
+        const phase = this.animTick * 0.32 + i * 1.1;
+        const ox = -38 + i * 13 + Math.sin(phase) * 5;
+        const baseH = (58 + (i % 3) * 26 + Math.sin(phase * 1.4) * 16) * auraIntensity;
+        ctx.fillStyle =
+          i % 3 === 0
+            ? 'rgba(255, 244, 175, 0.58)'
+            : i % 2 === 0
+              ? 'rgba(255, 165, 0, 0.52)'
+              : 'rgba(230, 46, 61, 0.46)';
+        ctx.beginPath();
+        ctx.moveTo(ox - 12, -8);
+        ctx.lineTo(ox, -16 - baseH);
+        ctx.lineTo(ox + 12, -8);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Golden Tiger Knee curved impact arc (Tiger Knee Crush / EX Tiger Knee)
+    if ((moveId === 'special1' || moveId === 'exSpecial1') && f >= 5 && f <= 19) {
+      const arcR = isEx ? 72 : 58;
+      // Outer crimson-amber fire arc
+      ctx.fillStyle = isEx ? 'rgba(255, 215, 0, 0.44)' : 'rgba(255, 149, 0, 0.42)';
+      ctx.beginPath();
+      ctx.arc(32, -78, arcR, -Math.PI * 0.52, Math.PI * 0.46);
+      ctx.arc(14, -76, arcR * 0.62, Math.PI * 0.4, -Math.PI * 0.46, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // Inner blazing white-gold knee strike edge
+      ctx.fillStyle = isEx ? '#fff9d6' : '#ffe680';
+      ctx.beginPath();
+      ctx.arc(38, -78, arcR * 0.86, -Math.PI * 0.44, Math.PI * 0.38);
+      ctx.arc(26, -78, arcR * 0.68, Math.PI * 0.34, -Math.PI * 0.4, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // Trailing golden flame speed streaks
+      for (let i = 0; i < (isEx ? 5 : 3); i++) {
+        const sy = -104 + i * 16;
+        const slen = (isEx ? 74 : 52) + ((f * 9 + i * 15) % 24);
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(255, 215, 0, 0.78)' : 'rgba(230, 46, 61, 0.68)';
+        ctx.lineWidth = isEx ? 4 : 3;
+        ctx.beginPath();
+        ctx.moveTo(28, sy);
+        ctx.lineTo(28 - slen, sy + 10);
+        ctx.stroke();
+      }
+    }
+
+    // Skyward Flaming Tiger Knee climactic burst during Nine-Limb Fury (frames 27..40)
+    if (isSuper && f >= 27 && f <= 40) {
+      const t = (f - 27) / 13;
+      const coneH = 148 + Math.sin(t * Math.PI) * 44;
+
+      // Blazing crimson-amber upward flame pillar cone
+      ctx.fillStyle = 'rgba(230, 46, 61, 0.38)';
+      ctx.beginPath();
+      ctx.moveTo(-24, -12);
+      ctx.lineTo(44, -coneH - 36);
+      ctx.lineTo(94, -18);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255, 168, 0, 0.56)';
+      ctx.beginPath();
+      ctx.moveTo(-6, -24);
+      ctx.lineTo(46, -coneH - 22);
+      ctx.lineTo(78, -28);
+      ctx.closePath();
+      ctx.fill();
+
+      // White-gold skyward tiger knee arc
+      ctx.fillStyle = '#fff8cf';
+      ctx.beginPath();
+      ctx.arc(42, -104, 68, -Math.PI * 0.78, Math.PI * 0.16);
+      ctx.arc(28, -94, 48, Math.PI * 0.1, -Math.PI * 0.72, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // Rising pixel flame embers
+      for (let i = 0; i < 8; i++) {
+        const ex = -16 + ((f * 13 + i * 21) % 104);
+        const ey = -34 - ((f * 11 + i * 27) % 140);
+        ctx.fillStyle = i % 2 === 0 ? '#fff4b8' : '#ff9500';
+        ctx.fillRect(Math.round(ex), Math.round(ey), 5, 5);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawKuroganeIaijutsuTrail(
+    ctx: CanvasRenderingContext2D,
+    isEx: boolean,
+    moveFrame: number,
+  ): void {
+    const startup = isEx ? 7 : 11;
+    const activeEnd = isEx ? 21 : 21;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    if (moveFrame < startup) {
+      // Dramatic iaijutsu hilt charge glint cross!
+      const prog = moveFrame / Math.max(1, startup);
+      const arm = 24 + Math.sin(prog * Math.PI) * 52;
+      ctx.strokeStyle = isEx ? '#ffd700' : '#ff1e42';
+      ctx.lineWidth = isEx ? 5 : 4;
+      ctx.beginPath();
+      ctx.moveTo(14 - arm, -74);
+      ctx.lineTo(14 + arm, -74);
+      ctx.moveTo(14, -74 - arm * 0.85);
+      ctx.lineTo(14, -74 + arm * 0.85);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(14 - arm * 0.72, -74);
+      ctx.lineTo(14 + arm * 0.72, -74);
+      ctx.moveTo(14, -74 - arm * 0.6);
+      ctx.lineTo(14, -74 + arm * 0.6);
+      ctx.stroke();
+    } else if (moveFrame <= activeEnd) {
+      // Blazing horizontal crimson/gold iai-dash dimension slash ribbons
+      const streakCount = isEx ? 6 : 4;
+      for (let i = 0; i < streakCount; i++) {
+        const sy = -114 + i * 16;
+        const slen = (isEx ? 180 : 136) + ((moveFrame * 11 + i * 17) % 34);
+        ctx.strokeStyle =
+          i % 3 === 0
+            ? 'rgba(255, 255, 255, 0.88)'
+            : isEx && i % 2 === 1
+              ? 'rgba(255, 215, 0, 0.82)'
+              : 'rgba(255, 30, 66, 0.78)';
+        ctx.lineWidth = i % 3 === 0 ? 3 : isEx ? 6 : 4.5;
+        ctx.beginPath();
+        ctx.moveTo(88, sy);
+        ctx.lineTo(88 - slen, sy + (i % 2 === 0 ? -4 : 4));
+        ctx.stroke();
+      }
+
+      // Sweeping crimson Odachi crescent edge
+      ctx.fillStyle = isEx ? 'rgba(255, 215, 0, 0.42)' : 'rgba(255, 30, 66, 0.42)';
+      ctx.beginPath();
+      ctx.arc(54, -80, isEx ? 84 : 72, -Math.PI * 0.46, Math.PI * 0.46);
+      ctx.arc(34, -80, isEx ? 56 : 48, Math.PI * 0.42, -Math.PI * 0.42, true);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#fff0f4';
+      ctx.beginPath();
+      ctx.arc(62, -80, isEx ? 76 : 64, -Math.PI * 0.4, Math.PI * 0.4);
+      ctx.arc(50, -80, isEx ? 62 : 52, Math.PI * 0.36, -Math.PI * 0.36, true);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawKuroganeEclipseBackdrop(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+  ): void {
+    const f = fighter.moveFrame;
+    const fadeIn = Math.min(1, (f - 4) / 4);
+    const fadeOut = f > 33 ? Math.max(0, 1 - (f - 33) / 7) : 1;
+    const intensity = clamp(fadeIn * fadeOut, 0, 1);
+    if (intensity <= 0.02) return;
+
+    ctx.save();
+    // Dramatic crimson-obsidian eclipse sky darkening (zero shadowBlur / zero ctx.filter)
+    ctx.fillStyle = `rgba(10, 2, 12, ${(intensity * 0.76).toFixed(3)})`;
+    ctx.fillRect(
+      -STAGE_DRAW_PAD,
+      -STAGE_DRAW_PAD,
+      STAGE_WIDTH + STAGE_DRAW_PAD * 2,
+      STAGE_HEIGHT + STAGE_DRAW_PAD * 2,
+    );
+
+    // Towering crimson eclipse sun disc in upper sky with blazing gold-crimson corona
+    const sunX = STAGE_WIDTH / 2;
+    const sunY = 172;
+    const sunR = 76 + (f >= 26 ? 12 : 0);
+
+    ctx.globalCompositeOperation = 'lighter';
+    const corona = ctx.createRadialGradient(sunX, sunY, sunR * 0.78, sunX, sunY, sunR * 2.2);
+    corona.addColorStop(0, `rgba(255, 224, 102, ${(intensity * 0.72).toFixed(3)})`);
+    corona.addColorStop(0.28, `rgba(255, 30, 66, ${(intensity * 0.56).toFixed(3)})`);
+    corona.addColorStop(1, 'rgba(180, 0, 32, 0)');
+    ctx.fillStyle = corona;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dark obsidian eclipse core
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = `rgba(6, 2, 10, ${(intensity * 0.94).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR * 0.86, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp crimson-gold eclipse corona ring
+    ctx.strokeStyle = `rgba(255, 42, 74, ${(intensity * 0.92).toFixed(3)})`;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR * 0.89, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(255, 226, 130, ${(intensity * 0.85).toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR * 0.94, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawKuroganeEclipseSlashes(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+  ): void {
+    const f = fighter.moveFrame;
+    if (f < 7 || f > 38) return;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    const leftX = -STAGE_DRAW_PAD;
+    const rightX = STAGE_WIDTH + STAGE_DRAW_PAD;
+
+    // 3 full-arena dimension iai-cut lines firing at frames 7, 13, 19 + climactic Eclipse burst at 26..36
+    const cuts = [
+      { start: 7, y1: GROUND_Y - 94, y2: GROUND_Y - 76, color: '#ff1e42', width: 22 },
+      { start: 13, y1: GROUND_Y - 156, y2: GROUND_Y - 26, color: '#ff3b6b', width: 20 },
+      { start: 19, y1: GROUND_Y - 32, y2: GROUND_Y - 164, color: '#f5b700', width: 20 },
+      { start: 26, y1: GROUND_Y - 88, y2: GROUND_Y - 88, color: '#ff1e42', width: 44 },
+    ];
+
+    for (let c = 0; c < cuts.length; c++) {
+      const cut = cuts[c];
+      if (f < cut.start) continue;
+      const age = f - cut.start;
+      const life = c === 3 ? 12 : 16;
+      if (age > life) continue;
+      const alpha = Math.max(0, 1 - age / life);
+
+      // Wide crimson outer slash glow (layered stroke, zero shadowBlur)
+      ctx.strokeStyle = cut.color;
+      ctx.globalAlpha = alpha * 0.45;
+      ctx.lineWidth = cut.width * (0.65 + (1 - alpha) * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(leftX, cut.y1);
+      ctx.lineTo(rightX, cut.y2);
+      ctx.stroke();
+
+      // Blazing mid-crimson blade beam
+      ctx.strokeStyle = c === 2 ? '#ffd700' : '#ff4d6d';
+      ctx.globalAlpha = alpha * 0.82;
+      ctx.lineWidth = cut.width * 0.42;
+      ctx.beginPath();
+      ctx.moveTo(leftX, cut.y1);
+      ctx.lineTo(rightX, cut.y2);
+      ctx.stroke();
+
+      // Razor white-hot core cut
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = Math.max(2, cut.width * 0.16);
+      ctx.beginPath();
+      ctx.moveTo(leftX, cut.y1);
+      ctx.lineTo(rightX, cut.y2);
+      ctx.stroke();
+
+      // Jagged crimson & gold lightning crackling along the full-arena cut
+      const segs = 14;
+      ctx.strokeStyle = c % 2 === 0 ? '#ff4d6d' : '#ffd700';
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.lineWidth = c === 3 ? 3.5 : 2.5;
+      ctx.beginPath();
+      for (let s = 0; s <= segs; s++) {
+        const u = s / segs;
+        const lx = leftX + (rightX - leftX) * u;
+        const baseY = cut.y1 + (cut.y2 - cut.y1) * u;
+        const jag =
+          s === 0 || s === segs
+            ? 0
+            : Math.sin(s * 3.7 + f * 1.9 + c * 2.1) * (c === 3 ? 34 : 18);
+        if (s === 0) ctx.moveTo(lx, baseY + jag);
+        else ctx.lineTo(lx, baseY + jag);
+      }
+      ctx.stroke();
+    }
+
+    // Climactic vertical crimson lightning pillars across the arena on Judgment burst (frames 26..35)
+    if (f >= 26 && f <= 35) {
+      const boltAlpha = Math.max(0, 1 - (f - 26) / 9);
+      const boltXs = [160, 340, 520, 700, 840];
+      for (let b = 0; b < boltXs.length; b++) {
+        const bx0 = boltXs[b];
+        ctx.strokeStyle = b % 2 === 0 ? '#ff1e42' : '#ffd700';
+        ctx.globalAlpha = boltAlpha * 0.72;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(bx0, 12);
+        for (let k = 1; k <= 7; k++) {
+          const jx = bx0 + Math.sin(f * 2.3 + b * 1.7 + k * 2.9) * 18;
+          const jy = 12 + (k / 7) * (GROUND_Y - 12);
+          ctx.lineTo(jx, jy);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = boltAlpha * 0.95;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx0, 12);
+        for (let k = 1; k <= 7; k++) {
+          const jx = bx0 + Math.sin(f * 2.3 + b * 1.7 + k * 2.9) * 18;
+          const jy = 12 + (k / 7) * (GROUND_Y - 12);
+          ctx.lineTo(jx, jy);
+        }
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
   private drawProjectile(ctx: CanvasRenderingContext2D, proj: ProjectileState): void {
     ctx.save();
     ctx.translate(Math.round(proj.x), Math.round(proj.y));
@@ -1869,7 +2325,92 @@ export class ArcadeRenderer {
 
     const pulse = 1 + Math.sin(proj.age * 0.55) * 0.1;
 
-    if (proj.visualType === 'plasmaRailbeam' || proj.visualType === 'exPlasmaRailbeam') {
+    if (
+      proj.visualType === 'crimsonCrescent' ||
+      proj.visualType === 'exCrimsonHorizon'
+    ) {
+      const isEx = proj.visualType === 'exCrimsonHorizon';
+      const scaleR = isEx ? 1.28 : 1.0;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Trailing crimson/gold plasma blade echoes
+      for (let t = 1; t <= (isEx ? 4 : 3); t++) {
+        ctx.save();
+        ctx.translate(-t * (isEx ? 18 : 15), 0);
+        ctx.globalAlpha = (isEx ? 0.42 : 0.36) - t * 0.07;
+        ctx.strokeStyle = isEx
+          ? t % 2 === 0
+            ? '#ffd700'
+            : '#ff1e42'
+          : t % 2 === 0
+            ? '#ff4d6d'
+            : '#b50b2a';
+        ctx.lineWidth = (isEx ? 12 : 9) - t * 1.5;
+        ctx.beginPath();
+        ctx.arc(-14, 0, 56 * scaleR, -Math.PI * 0.47, Math.PI * 0.47);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Outer crimson-obsidian plasma aura (layered fills, zero shadowBlur)
+      ctx.fillStyle = isEx ? 'rgba(255, 215, 0, 0.32)' : 'rgba(255, 30, 66, 0.28)';
+      ctx.beginPath();
+      ctx.arc(-10, 0, 66 * scaleR * pulse, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.arc(-32, 0, 44 * scaleR * pulse, Math.PI * 0.46, -Math.PI * 0.46, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // Main blazing scarlet Odachi crescent wave
+      ctx.fillStyle = isEx ? 'rgba(255, 30, 66, 0.72)' : 'rgba(255, 30, 66, 0.64)';
+      ctx.beginPath();
+      ctx.arc(-8, 0, 58 * scaleR * pulse, -Math.PI * 0.48, Math.PI * 0.48);
+      ctx.arc(-26, 0, 40 * scaleR * pulse, Math.PI * 0.44, -Math.PI * 0.44, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // Secondary golden horizon shockwave arc for EX Crimson Horizon
+      if (isEx) {
+        ctx.strokeStyle = '#ffd700';
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.arc(-4, 0, 62 * scaleR * pulse, -Math.PI * 0.49, Math.PI * 0.49);
+        ctx.stroke();
+
+        // Twin horizontal crimson-gold plasma horizon beams flanking the shockwave
+        ctx.fillStyle = 'rgba(255, 215, 0, 0.62)';
+        ctx.fillRect(-74, -22, 92, 4);
+        ctx.fillRect(-74, 18, 92, 4);
+      }
+
+      // Razor white-rose leading blade edge
+      ctx.fillStyle = isEx ? '#fff8e0' : '#ffe5ec';
+      ctx.beginPath();
+      ctx.arc(-2, 0, 52 * scaleR * pulse, -Math.PI * 0.44, Math.PI * 0.44);
+      ctx.arc(-14, 0, 42 * scaleR * pulse, Math.PI * 0.4, -Math.PI * 0.4, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crackling crimson & gold plasma sparks trailing off the blade wave
+      const sparkCount = isEx ? 12 : 7;
+      for (let i = 0; i < sparkCount; i++) {
+        const sx = -12 - ((proj.age * 10 + i * 17) % (isEx ? 72 : 52));
+        const sy = Math.sin(proj.age * 0.75 + i * 2.2) * (isEx ? 56 : 44);
+        ctx.fillStyle = isEx
+          ? i % 3 === 0
+            ? '#ffd700'
+            : i % 2 === 0
+              ? '#ffffff'
+              : '#ff1e42'
+          : i % 2 === 0
+            ? '#ff8aa0'
+            : '#ff1e42';
+        ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 6 : 4, isEx ? 4 : 3);
+      }
+
+      ctx.restore();
+    } else if (proj.visualType === 'plasmaRailbeam' || proj.visualType === 'exPlasmaRailbeam') {
       const isEx = proj.visualType === 'exPlasmaRailbeam';
       const beamLen = (isEx ? 156 : 118) * pulse;
       const halfH = (isEx ? 22 : 13) * pulse;
@@ -2693,6 +3234,79 @@ export class ArcadeRenderer {
         ctx.lineTo(arm * 0.72, 0);
         ctx.moveTo(0, -arm * 0.82);
         ctx.lineTo(0, arm * 0.82);
+        ctx.stroke();
+      } else if (sp.type === 'flameBurst') {
+        // RAJA golden-amber Muay Thai fiery tiger burst (zero shadowBlur)
+        const rOuter = 22 + t * 84;
+        const rInner = 14 + t * 50;
+        ctx.globalAlpha = alpha;
+
+        // Outer crimson-amber ring
+        ctx.strokeStyle = '#e62e3d';
+        ctx.lineWidth = 5 * (1 - t * 0.5);
+        ctx.beginPath();
+        ctx.arc(0, 0, rOuter, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Inner golden flame starburst
+        ctx.fillStyle = t < 0.35 ? '#fff8cc' : sp.color || '#ff9500';
+        const spikes = 8;
+        const rot = (sp.seed % 360) * (Math.PI / 180) + t * 0.4;
+        ctx.beginPath();
+        for (let i = 0; i < spikes * 2; i++) {
+          const r = i % 2 === 0 ? rInner * 1.25 : rInner * 0.42;
+          const a = rot + (i * Math.PI) / spikes;
+          const px = Math.cos(a) * r;
+          const py = Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // Rising golden pixel flame embers
+        for (let i = 0; i < 8; i++) {
+          const a = rot + (i * Math.PI) / 4;
+          const d = 18 + t * 76;
+          ctx.fillStyle = i % 2 === 0 ? '#ffd700' : '#ff4d1a';
+          ctx.fillRect(
+            Math.round(Math.cos(a) * d) - 2,
+            Math.round(Math.sin(a) * d - t * 22) - 2,
+            5,
+            5,
+          );
+        }
+      } else if (sp.type === 'slashTrail') {
+        // KUROGANE crimson-gold dimensional Odachi slash streak (zero shadowBlur)
+        const len = (sp.strength === 'super' ? 180 : 110) * (0.65 + t * 0.55);
+        const tilt = sp.facing * (sp.strength === 'super' ? 0.14 : 0.28);
+        ctx.globalAlpha = alpha;
+
+        // Wide crimson outer slash ribbon
+        ctx.strokeStyle = sp.color || '#ff1e42';
+        ctx.lineWidth = (sp.strength === 'super' ? 14 : 9) * (1 - t * 0.55);
+        ctx.beginPath();
+        ctx.moveTo(-Math.cos(tilt) * len, -Math.sin(tilt) * len);
+        ctx.lineTo(Math.cos(tilt) * len, Math.sin(tilt) * len);
+        ctx.stroke();
+
+        // Razor white-gold inner dimension cut
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = (sp.strength === 'super' ? 5 : 3.5) * (1 - t * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(-Math.cos(tilt) * len * 0.92, -Math.sin(tilt) * len * 0.92);
+        ctx.lineTo(Math.cos(tilt) * len * 0.92, Math.sin(tilt) * len * 0.92);
+        ctx.stroke();
+
+        // Cross-spark diamond flash at center
+        const arm = 28 * (1 - t * 0.5);
+        ctx.strokeStyle = '#ffd700';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-arm, 0);
+        ctx.lineTo(arm, 0);
+        ctx.moveTo(0, -arm);
+        ctx.lineTo(0, arm);
         ctx.stroke();
       } else if (sp.type === 'koBurst') {
         const rad = 28 + t * 155;
