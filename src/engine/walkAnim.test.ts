@@ -18,22 +18,22 @@ function sequence(direction: 'forward' | 'backward', speed: number, frames: numb
   return out;
 }
 
-describe('12-frame walk animation playback', () => {
-  it('plays all 12 frames in forward order (0..11, 0) when walking forward', () => {
-    expect(sequence('forward', 6.2, 40).slice(0, 13)).toEqual([
-      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0,
+describe('8-frame walk animation playback', () => {
+  it('plays all 8 frames in forward order (0..7, 0) when walking forward', () => {
+    expect(sequence('forward', 6.2, 40).slice(0, 9)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 0,
     ]);
   });
 
-  it('plays all 12 frames in reverse order (11..0, 11) when walking backward', () => {
-    expect(sequence('backward', 5.0, 45).slice(0, 13)).toEqual([
-      11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11,
+  it('plays all 8 frames in reverse order (7..0, 7) when walking backward', () => {
+    expect(sequence('backward', 5.0, 45).slice(0, 9)).toEqual([
+      7, 6, 5, 4, 3, 2, 1, 0, 7,
     ]);
   });
 
-  it('starts on frame 0 forward and frame 11 backward, staying in 0..11', () => {
+  it('starts on frame 0 forward and frame 7 backward, staying in 0..7', () => {
     expect(walkFrameIndex('forward', 0, 6.2)).toBe(0);
-    expect(walkFrameIndex('backward', 0, 5.0)).toBe(11);
+    expect(walkFrameIndex('backward', 0, 5.0)).toBe(7);
     for (const d of ['forward', 'backward'] as const) {
       for (let f = -2; f < 120; f++) {
         const i = walkFrameIndex(d, f, 7.4);
@@ -55,7 +55,7 @@ describe('12-frame walk animation playback', () => {
     expect(transitions(6.0)).toBeGreaterThan(transitions(4.6)); // Kael > Gaius
   });
 
-  it('calibrates full 12-frame stride distance to match world movement', () => {
+  it('calibrates full 8-frame stride distance to match world movement', () => {
     const fullCycleWorldPx = WALK_FORWARD_PX_PER_FRAME * WALK_CYCLE_FRAMES;
     expect(fullCycleWorldPx).toBeGreaterThanOrEqual(160);
     expect(fullCycleWorldPx).toBeLessThanOrEqual(210);
@@ -66,9 +66,9 @@ describe('12-frame walk animation playback', () => {
 });
 
 describe('forward and backward dash frame selection', () => {
-  it('advances forward dash strictly in forward stride order across all 12 frames', () => {
-    const dashSeq = Array.from({ length: 12 }, (_, f) => dashForwardFrameIndex(f));
-    expect(dashSeq).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1]);
+  it('advances forward dash strictly in forward stride order across all 8 frames', () => {
+    const dashSeq = Array.from({ length: 8 }, (_, f) => dashForwardFrameIndex(f));
+    expect(dashSeq).toEqual([2, 3, 4, 5, 6, 7, 0, 1]);
     for (let i = 1; i < dashSeq.length; i++) {
       expect(dashSeq[i]).toBe((dashSeq[i - 1] + 1) % WALK_CYCLE_FRAMES);
     }
@@ -81,7 +81,7 @@ describe('forward and backward dash frame selection', () => {
 });
 
 describe('frame count fallback for stale cached walk strips', () => {
-  for (const frameCount of [12, 4]) {
+  for (const frameCount of [8, 12, 4]) {
     it(`keeps walk, dash and step indices inside 0..${frameCount - 1} when the sheet has ${frameCount} frames`, () => {
       for (const d of ['forward', 'backward'] as const) {
         for (let f = -3; f < 240; f++) {
@@ -120,9 +120,9 @@ describe('frame count fallback for stale cached walk strips', () => {
     expect(seq('backward')).toEqual([3, 2, 1, 0, 3]);
   });
 
-  it('defaults to the 12-frame cycle and keeps the original backdash frame', () => {
+  it('defaults to the 8-frame cycle and keeps the backdash frame', () => {
     expect(dashBackwardFrameIndex()).toBe(DASH_BACKWARD_FRAME_INDEX);
-    expect(dashBackwardFrameIndex(12)).toBe(8);
-    expect(walkFrameIndex('backward', 0, 5.0)).toBe(11);
+    expect(dashBackwardFrameIndex(8)).toBe(6);
+    expect(walkFrameIndex('backward', 0, 5.0)).toBe(7);
   });
 });

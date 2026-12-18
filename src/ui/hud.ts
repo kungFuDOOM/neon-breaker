@@ -1,4 +1,4 @@
-const SPRITE_ASSET_VERSION = '20261218-12f';
+const SPRITE_ASSET_VERSION = '20261218-8f-drawn';
 import { AiDifficulty } from '../engine/ai';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import { GameMode, SinglePlayerLayout } from '../engine/input';

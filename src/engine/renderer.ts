@@ -34,7 +34,7 @@ import {
 const SPRITE_FRAME_SIZE = 128;
 // Bumped whenever sprite or stage art changes so browsers refetch instead of
 // reusing a stale cached sheet (GitHub Pages caches these for 10 minutes).
-const SPRITE_ASSET_VERSION = '20261218-12f';
+const SPRITE_ASSET_VERSION = '20261218-8f-drawn';
 const SPRITE_SCALE = 3; // Crisp 3x integer scale -> 384x384 draw box
 const SPRITE_DRAW_SIZE = SPRITE_FRAME_SIZE * SPRITE_SCALE; // 384
 const ANCHOR_X = 64 * SPRITE_SCALE; // 192

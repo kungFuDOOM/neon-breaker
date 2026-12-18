@@ -1,4 +1,4 @@
-const SPRITE_ASSET_VERSION = '20261218-12f';
+const SPRITE_ASSET_VERSION = '20261218-8f-drawn';
 import './style.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from './engine/ai';
 import { ArcadeAudio } from './engine/audio';
