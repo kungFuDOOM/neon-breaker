@@ -10,6 +10,11 @@ export const MAX_SUPER_METER = 100;
 export const EX_METER_COST = 50;
 export const EX_FOLLOWUP_METER_COST = 25;
 export const BURST_DASH_METER_COST = 25;
+/**
+ * Global super load-up freeze: a full ~1 second (60 frames at 60 FPS) dramatic charge-up in
+ * three beats (blackout & vortex -> power surge & cut-in -> max-power climax) before release.
+ */
+export const SUPER_FLASH_FRAMES = 60;
 export const ROUND_TIME_SECONDS = 99;
 export const ROUNDS_TO_WIN = 2;
 
@@ -30,7 +35,17 @@ export const HITSTOP_BY_STRENGTH: Record<MoveStrength, number> = {
   super: 12,
 };
 
-export type FighterId = 'kael' | 'yumi' | 'gaius' | 'nyx' | 'kage' | 'raja' | 'kurogane';
+export type FighterId =
+  | 'kael'
+  | 'yumi'
+  | 'gaius'
+  | 'nyx'
+  | 'kage'
+  | 'raja'
+  | 'vex'
+  | 'soren'
+  | 'mira'
+  | 'kurogane';
 export type StageId =
   | 'neon_rooftop'
   | 'shibuya_skyrail'
@@ -38,6 +53,9 @@ export type StageId =
   | 'astral_observatory'
   | 'midnight_bamboo_shrine'
   | 'bangkok_neon_ring'
+  | 'monorail'
+  | 'glacier_lab'
+  | 'sky_garden'
   | 'crimson_citadel';
 /** Recorded looping stage BGM tracks in public/audio/music/. */
 export type StageMusicTrack = 'neo-tokyo' | 'shibuya';
@@ -49,6 +67,9 @@ export type FighterArchetype =
   | 'ZONER'
   | 'NINJA'
   | 'MUAY THAI'
+  | 'TRICKSTER'
+  | 'WARDEN'
+  | 'VALKYRIE'
   | 'BOSS';
 export type PlayerIndex = 0 | 1;
 export type Facing = 1 | -1;
@@ -147,7 +168,16 @@ export type ProjectileVisualType =
   | 'exArcMine'
   | 'orbitalSingularity'
   | 'crimsonCrescent'
-  | 'exCrimsonHorizon';
+  | 'exCrimsonHorizon'
+  | 'voltArc'
+  | 'exVoltArc'
+  | 'voltOverdrive'
+  | 'frostLance'
+  | 'exFrostLance'
+  | 'glacierSpire'
+  | 'solarChakram'
+  | 'exSolarChakram'
+  | 'solarNova';
 
 export type CombatCalloutText =
   | 'FIRST ATTACK!'

@@ -21,6 +21,7 @@ import {
   MAX_SUPER_METER,
   StageId,
 } from './engine/types';
+import { ArcadeMapScene } from './ui/arcadeMapScene';
 import { ArcadeHud, ScreenMode, UiConfigSnapshot } from './ui/hud';
 
 const STEP_MS = 1000 / FPS;
@@ -109,6 +110,8 @@ class NeonBreakerApp {
   private state: GameState;
   private aiState: AiState;
   private matchEndFrames = 0;
+  /** Active Arcade map travel cutscene (between a ladder win and the next fight). */
+  private travel: ArcadeMapScene | null = null;
 
   private accumulatorMs = 0;
   private lastTimestamp = 0;
@@ -172,6 +175,7 @@ class NeonBreakerApp {
         this.syncUi();
       },
       onBackToTitle: () => {
+        this.cancelTravel();
         this.audio.unlock();
         this.audio.playUiSelect();
         this.screen = 'title';
@@ -179,6 +183,7 @@ class NeonBreakerApp {
         this.syncUi();
       },
       onSelectMode: (m) => {
+        this.cancelTravel();
         this.audio.unlock();
         this.audio.playUiSelect();
         this.mode = m;
@@ -338,6 +343,16 @@ class NeonBreakerApp {
 
     window.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (this.travel) {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          this.travel.skip();
+        } else if (e.code === 'Escape') {
+          e.preventDefault();
+          this.returnToSelect();
+        }
+        return;
+      }
       if (this.showMoveList) return;
       if (this.screen === 'title' && this.preloadReady && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
@@ -382,11 +397,46 @@ class NeonBreakerApp {
       window.visualViewport.addEventListener('resize', onViewportChange);
     }
 
+    this.installArcadeMapDebug();
     this.syncUi();
     this.updateViewportAspect();
     this.scheduleViewportAspectSync();
     void this.beginPreload();
     requestAnimationFrame(this.loop);
+  }
+
+  /**
+   * Test hook: `?debug=arcade-map[&fighter=<id>][&stage=<1..7>][&freeze=<0..1>]` shows the real
+   * Arcade map cutscene for the leg into fight `stage` of `fighter`'s ladder. With `freeze` it
+   * stays on that progress; without it the cutscene loops. Inert when the parameter is absent.
+   */
+  private installArcadeMapDebug(): void {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get('debug') !== 'arcade-map') return;
+    const fighterParam = q.get('fighter') as FighterId | null;
+    const fighter =
+      fighterParam && (ROSTER_ORDER as readonly string[]).includes(fighterParam)
+        ? fighterParam
+        : 'kael';
+    this.mode = 'arcade';
+    this.input.setMode('arcade');
+    this.p1Fighter = fighter;
+    this.arcadeLadder = buildArcadeLadder(fighter);
+    const fightParam = Number.parseInt(q.get('stage') ?? '2', 10);
+    const fight = Math.min(
+      this.arcadeLadder.length,
+      Math.max(1, Number.isFinite(fightParam) ? fightParam : 2),
+    );
+    this.arcadeStage = fight - 1;
+    this.p2Fighter = this.arcadeLadder[Math.max(0, fight - 2)];
+    this.screen = 'playing';
+    const freezeRaw = q.get('freeze');
+    const freezeNum = freezeRaw === null ? Number.NaN : Number.parseFloat(freezeRaw);
+    const freeze = Number.isFinite(freezeNum) ? Math.min(1, Math.max(0, freezeNum)) : undefined;
+    const mount = (): void => {
+      this.mountTravel(fight, mount, freeze);
+    };
+    mount();
   }
 
   private getV3Renderer(): V3RendererMethods {
@@ -640,6 +690,7 @@ class NeonBreakerApp {
   private buildUiSnapshot(): UiConfigSnapshot {
     const showMatchEnd =
       this.screen === 'playing' &&
+      !this.travel &&
       !this.showMoveList &&
       this.state.phase === 'matchEnd' &&
       this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES;
@@ -755,6 +806,7 @@ class NeonBreakerApp {
   }
 
   private startMatch(): void {
+    this.cancelTravel();
     this.audio.unlock();
     this.audio.playUiConfirm();
     this.audio.resetClutch();
@@ -798,10 +850,48 @@ class NeonBreakerApp {
     this.scheduleViewportAspectSync();
   }
 
+  /** Win-screen NEXT STAGE: plays the map travel cutscene, which then starts the next fight. */
   private advanceArcadeStage(): void {
-    if (!this.canAdvanceArcadeStage()) return;
+    if (this.travel || !this.canAdvanceArcadeStage()) return;
     this.audio.unlock();
     this.audio.playUiConfirm();
+    this.input.clearAllInputs();
+    this.mountTravel(this.arcadeStage + 1, () => this.launchNextArcadeFight());
+    this.syncUi();
+  }
+
+  private mountTravel(fight: number, onDone: () => void, freeze?: number): void {
+    this.cancelTravel();
+    const scene = new ArcadeMapScene({
+      playerId: this.p1Fighter,
+      ladder: this.arcadeLadder,
+      fight,
+      freeze,
+      onDepart: () => {
+        this.audio.playDash(false);
+        this.audio.playKickWhoosh(true);
+      },
+      onArrive: () => {
+        this.audio.playLandThud();
+        this.audio.playExBurst();
+      },
+      onDone: () => {
+        if (this.travel !== scene) return;
+        this.travel = null;
+        onDone();
+      },
+    });
+    this.travel = scene;
+  }
+
+  private cancelTravel(): void {
+    const t = this.travel;
+    this.travel = null;
+    t?.dispose();
+  }
+
+  private launchNextArcadeFight(): void {
+    if (this.mode !== 'arcade' || !this.canAdvanceArcadeStage()) return;
     this.audio.resetClutch();
     this.audio.startBgm();
 
@@ -833,6 +923,7 @@ class NeonBreakerApp {
   }
 
   private rematchCurrent(): void {
+    this.cancelTravel();
     this.audio.unlock();
     this.audio.playUiConfirm();
     this.audio.resetClutch();
@@ -869,6 +960,7 @@ class NeonBreakerApp {
   }
 
   private returnToSelect(): void {
+    this.cancelTravel();
     this.audio.unlock();
     this.audio.playUiSelect();
     this.audio.resetClutch();
@@ -944,6 +1036,11 @@ class NeonBreakerApp {
   }
 
   private handleGamepadMenuAction(action: GamepadMenuAction): boolean {
+    if (this.travel) {
+      if (action === 'confirm' || action === 'start') this.travel.skip();
+      else if (action === 'back') this.returnToSelect();
+      return true;
+    }
     const isMatchEndModal =
       this.screen === 'playing' &&
       this.state.phase === 'matchEnd' &&
@@ -1115,6 +1212,7 @@ class NeonBreakerApp {
   }
 
   private handlePauseToggle(): void {
+    if (this.travel) return;
     if (this.showMoveList) {
       this.closeMoveList();
       return;
@@ -1139,6 +1237,7 @@ class NeonBreakerApp {
   }
 
   private stepSimulation(): void {
+    if (this.travel) return;
     if (this.screen === 'title' || this.screen === 'select') {
       this.previewFrame += 1;
       if (this.previewAttackFrames[0] > 0) this.previewAttackFrames[0] -= 1;
@@ -1201,7 +1300,13 @@ class NeonBreakerApp {
     }
 
     // Render crisp Canvas + update live HUD bars or live preview canvases
-    this.renderer.render(this.state);
+    const matchEndModalVisible =
+      this.screen === 'playing' &&
+      this.state.phase === 'matchEnd' &&
+      this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES;
+    this.renderer.render(this.state, {
+      suppressMatchEndBanner: matchEndModalVisible,
+    });
     if (this.screen === 'playing') {
       this.hud.updateFightHud(this.state, this.buildUiSnapshot());
     } else if (this.screen === 'title' || this.screen === 'select') {

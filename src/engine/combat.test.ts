@@ -20,9 +20,12 @@ import {
   KAEL_DEF,
   KAGE_DEF,
   KUROGANE_DEF,
+  MIRA_DEF,
   NYX_DEF,
   RAJA_DEF,
   ROSTER_ORDER,
+  SOREN_DEF,
+  VEX_DEF,
   YUMI_DEF,
 } from './fighters';
 import {
@@ -638,6 +641,9 @@ describe('Fighter 3: GAIUS "IRON ONI"', () => {
       'nyx',
       'kage',
       'raja',
+      'vex',
+      'soren',
+      'mira',
       'kurogane',
     ]);
     expect(ROSTER_ORDER).toEqual([
@@ -647,6 +653,9 @@ describe('Fighter 3: GAIUS "IRON ONI"', () => {
       'nyx',
       'kage',
       'raja',
+      'vex',
+      'soren',
+      'mira',
       'kurogane',
     ]);
     expect(FIGHTERS.gaius).toBe(GAIUS_DEF);
@@ -1074,7 +1083,8 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
 
     stepGame(superState, [makeInput({ super: true }), makeInput()]);
     expect(superState.superFlashMoveName).toBe('ORBITAL SINGULARITY');
-    runFrames(superState, 120);
+    // Full ~1s load-up freeze, then the whole singularity beam plays out.
+    runFrames(superState, NYX_DEF.moves.super.superFlashFrames + 92);
     expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 200);
   });
 
@@ -1172,10 +1182,10 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
 });
 
 describe('Wave 2 Unit 1: Fighter 6 (RAJA) & Fighter 7 (KUROGANE)', () => {
-  it('registers RAJA and KUROGANE in the 7-fighter roster with exact archetypes, HP, and walk speeds', () => {
+  it('registers RAJA and KUROGANE in the 10-fighter roster with exact archetypes, HP, and walk speeds', () => {
     expect(FIGHTERS.raja).toBe(RAJA_DEF);
     expect(FIGHTERS.kurogane).toBe(KUROGANE_DEF);
-    expect(ROSTER_ORDER).toHaveLength(7);
+    expect(ROSTER_ORDER).toHaveLength(10);
 
     expect(RAJA_DEF.title).toBe('IRON TIGER');
     expect(RAJA_DEF.archetype).toBe('MUAY THAI');
@@ -1379,7 +1389,7 @@ describe('Wave 2 Unit 2: Arcade Final Boss Ladder & 7-Fighter Move Lists', () =>
       expect(nonBossStages).not.toContain(playerId);
 
       if (playerId === 'kurogane') {
-        // Shadow boss mirror final match after all 6 other fighters
+        // Shadow boss mirror final match after all 9 other fighters
         expect(ladder).toEqual([
           'kael',
           'yumi',
@@ -1387,6 +1397,9 @@ describe('Wave 2 Unit 2: Arcade Final Boss Ladder & 7-Fighter Move Lists', () =>
           'nyx',
           'kage',
           'raja',
+          'vex',
+          'soren',
+          'mira',
           'kurogane',
         ]);
       } else {
@@ -1403,6 +1416,9 @@ describe('Wave 2 Unit 2: Arcade Final Boss Ladder & 7-Fighter Move Lists', () =>
       'gaius',
       'nyx',
       'kage',
+      'vex',
+      'soren',
+      'mira',
       'kurogane',
     ]);
   });
@@ -2481,3 +2497,228 @@ describe('Clean 4-button touch shortcuts (X+A Throw, Back/Down+B SP2, Y+B EX Fol
     expect(broke.fighters[0].currentMove).not.toBe('exFollowup');
   });
 });
+
+describe('Expansion Fighters: VEX, SOREN, and MIRA (10-Fighter Roster)', () => {
+  it('registers VEX ("VOLT VIPER"), SOREN ("FROST WARDEN"), and MIRA ("SOLAR VALKYRIE") with home stages and complete move lists', () => {
+    expect(FIGHTERS.vex).toBe(VEX_DEF);
+    expect(FIGHTERS.soren).toBe(SOREN_DEF);
+    expect(FIGHTERS.mira).toBe(MIRA_DEF);
+
+    expect(VEX_DEF.title).toBe('VOLT VIPER');
+    expect(VEX_DEF.archetype).toBe('TRICKSTER');
+    expect(VEX_DEF.homeStageId).toBe('monorail');
+    expect(VEX_DEF.walkForwardSpeed).toBeGreaterThan(KAEL_DEF.walkForwardSpeed);
+
+    expect(SOREN_DEF.title).toBe('FROST WARDEN');
+    expect(SOREN_DEF.archetype).toBe('WARDEN');
+    expect(SOREN_DEF.homeStageId).toBe('glacier_lab');
+    expect(SOREN_DEF.maxHealth).toBeGreaterThan(KAEL_DEF.maxHealth);
+
+    expect(MIRA_DEF.title).toBe('SOLAR VALKYRIE');
+    expect(MIRA_DEF.archetype).toBe('VALKYRIE');
+    expect(MIRA_DEF.homeStageId).toBe('sky_garden');
+
+    for (const def of [VEX_DEF, SOREN_DEF, MIRA_DEF]) {
+      expect(def.moveList.length).toBeGreaterThanOrEqual(8);
+      expect(buildArcadeLadder(def.id)).toHaveLength(9);
+      expect(buildArcadeLadder(def.id)[8]).toBe('kurogane');
+    }
+  });
+
+  it('executes VEX Volt Arc projectile, EX Volt Arc, and HYPER VOLTAGE Level 3 Super', () => {
+    const projState = createGameState('vex', 'kael', { skipIntro: true });
+    projState.fighters[0].x = 260;
+    projState.fighters[1].x = 600;
+    stepGame(projState, [makeInput({ special1: true }), makeInput()]);
+    runFrames(projState, 16);
+    expect(projState.projectiles.some((p) => p.visualType === 'voltArc')).toBe(true);
+    runFrames(projState, 40);
+    expect(projState.fighters[1].health).toBeLessThan(MAX_HEALTH);
+
+    const superState = createGameState('vex', 'kael', { skipIntro: true });
+    superState.fighters[0].x = 380;
+    superState.fighters[1].x = 465;
+    superState.fighters[0].superMeter = MAX_SUPER_METER;
+    stepGame(superState, [makeInput({ super: true }), makeInput()]);
+    expect(superState.superFlashMoveName).toBe('HYPER VOLTAGE');
+    runFrames(superState, 150);
+    expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 180);
+  });
+
+  it('executes SOREN Frost Lance projectile, EX Frost Lance, and ABSOLUTE ZERO Level 3 Super', () => {
+    const projState = createGameState('soren', 'kael', { skipIntro: true });
+    projState.fighters[0].x = 260;
+    projState.fighters[1].x = 620;
+    stepGame(projState, [makeInput({ special1: true }), makeInput()]);
+    runFrames(projState, 16);
+    expect(projState.projectiles.some((p) => p.visualType === 'frostLance')).toBe(true);
+    runFrames(projState, 45);
+    expect(projState.fighters[1].health).toBeLessThan(MAX_HEALTH);
+
+    const superState = createGameState('soren', 'kael', { skipIntro: true });
+    superState.fighters[0].x = 360;
+    superState.fighters[1].x = 480;
+    superState.fighters[0].superMeter = MAX_SUPER_METER;
+    stepGame(superState, [makeInput({ super: true }), makeInput()]);
+    expect(superState.superFlashMoveName).toBe('ABSOLUTE ZERO');
+    runFrames(superState, 150);
+    expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 180);
+  });
+
+  it('executes MIRA Solar Chakram projectile, EX Solar Chakram, and SOLAR ECLIPSE Level 3 Super', () => {
+    const projState = createGameState('mira', 'kael', { skipIntro: true });
+    projState.fighters[0].x = 260;
+    projState.fighters[1].x = 600;
+    stepGame(projState, [makeInput({ special1: true }), makeInput()]);
+    runFrames(projState, 16);
+    expect(projState.projectiles.some((p) => p.visualType === 'solarChakram')).toBe(true);
+    runFrames(projState, 45);
+    expect(projState.fighters[1].health).toBeLessThan(MAX_HEALTH);
+
+    const superState = createGameState('mira', 'kael', { skipIntro: true });
+    superState.fighters[0].x = 380;
+    superState.fighters[1].x = 470;
+    superState.fighters[0].superMeter = MAX_SUPER_METER;
+    stepGame(superState, [makeInput({ super: true }), makeInput()]);
+    expect(superState.superFlashMoveName).toBe('SOLAR ECLIPSE');
+    runFrames(superState, 150);
+    expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 180);
+  });
+
+  it('runs deterministic CPU AI matches across VEX, SOREN, and MIRA cleanly within stage bounds', () => {
+    const pairs: Array<['vex' | 'soren' | 'mira', 'vex' | 'soren' | 'mira']> = [
+      ['vex', 'soren'],
+      ['soren', 'mira'],
+      ['mira', 'vex'],
+    ];
+    for (const [p1, p2] of pairs) {
+      const state = createGameState(p1, p2, { skipIntro: true });
+      const ai1 = createAiState('hard', 7771);
+      const ai2 = createAiState('hard', 8882);
+      for (let i = 0; i < 360; i++) {
+        stepGame(state, [computeAiInput(state, 0, ai1), computeAiInput(state, 1, ai2)]);
+        for (const f of state.fighters) {
+          expect(Number.isNaN(f.x)).toBe(false);
+          expect(Number.isNaN(f.y)).toBe(false);
+          expect(f.x).toBeGreaterThanOrEqual(STAGE_LEFT_BOUND);
+          expect(f.x).toBeLessThanOrEqual(STAGE_RIGHT_BOUND);
+        }
+      }
+      const dealt =
+        FIGHTERS[p1].maxHealth -
+        state.fighters[0].health +
+        (FIGHTERS[p2].maxHealth - state.fighters[1].health);
+      expect(dealt).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('Winner standing victory state guarantees', () => {
+  it('forces the winner cleanly out of knockdown/hitstun/airborne into standing victory on KO and match end', () => {
+    const state = createGameState('nyx', 'kage', { skipIntro: true });
+    state.roundWins = [1, 0]; // Next win ends the match
+    const [winner, loser] = state.fighters;
+
+    // Simulate a trade/lingering knockdown state on the winning fighter as loser hits 0 HP
+    winner.health = 420;
+    winner.state = 'knockdown';
+    winner.knockdownFrames = 32;
+    winner.hitstunFrames = 14;
+    winner.y = GROUND_Y - 40;
+    winner.vy = -5;
+    winner.grounded = false;
+    loser.health = 0;
+
+    // Step through KO trigger + full koSlowMo into matchEnd
+    runFrames(state, 105);
+
+    expect(state.phase).toBe('matchEnd');
+    expect(state.matchWinner).toBe(0);
+    expect(winner.state).toBe('victory');
+    expect(winner.grounded).toBe(true);
+    expect(winner.y).toBe(GROUND_Y);
+    expect(winner.vy).toBe(0);
+    expect(winner.knockdownFrames).toBe(0);
+    expect(winner.hitstunFrames).toBe(0);
+    expect(winner.wallBounceFrames).toBe(0);
+    expect(winner.thrownFrames).toBe(0);
+    expect(state.projectiles).toHaveLength(0);
+  });
+
+  it('prevents an in-flight enemy projectile during koSlowMo from knocking down or killing the round winner', () => {
+    const state = createGameState('kael', 'vex', { skipIntro: true });
+    const [winner, loser] = state.fighters;
+    winner.x = 340;
+    loser.x = 460;
+    winner.health = 60;
+    loser.health = 0;
+
+    // Step 1 frame to trigger koSlowMo with P1 as winner
+    stepGame(state, [makeInput(), makeInput()]);
+    expect(state.phase).toBe('koSlowMo');
+    expect(state.roundWinner).toBe(0);
+
+    // Inject an enemy knockdown projectile right on top of the winner during koSlowMo
+    state.projectiles.push({
+      id: 999,
+      owner: 1,
+      x: winner.x,
+      y: winner.y - 60,
+      vx: -8,
+      vy: 0,
+      facing: -1,
+      width: 48,
+      height: 48,
+      damage: 120,
+      chipDamage: 20,
+      hitstun: 24,
+      blockstun: 14,
+      knockbackX: 8,
+      knockbackY: -6,
+      knockdown: true,
+      hitHeight: 'mid',
+      hitstop: 8,
+      strength: 'special',
+      meterGainOnHit: 0,
+      meterGainOnBlock: 0,
+      hitsRemaining: 1,
+      hitInterval: 4,
+      hitCooldown: 0,
+      age: 0,
+      lifetime: 60,
+      color: '#00f5d4',
+      active: true,
+      visualType: 'arcWhip',
+    });
+
+    runFrames(state, 100);
+    expect(state.phase).toBe('roundEnd');
+    expect(winner.health).toBe(60);
+    expect(winner.state).toBe('victory');
+    expect(winner.grounded).toBe(true);
+    expect(winner.y).toBe(GROUND_Y);
+    expect(winner.knockdownFrames).toBe(0);
+  });
+
+  it('forces a knocked-down fighter who wins via Time Over into a clean standing victory state', () => {
+    const state = createGameState('kage', 'soren', { skipIntro: true });
+    const [winner, loser] = state.fighters;
+    winner.health = 650;
+    loser.health = 300;
+    winner.state = 'knockdown';
+    winner.knockdownFrames = 28;
+    winner.grounded = true;
+    state.roundTimerFrames = 1;
+
+    stepGame(state, [makeInput(), makeInput()]);
+
+    expect(state.phase).toBe('roundEnd');
+    expect(state.roundWinner).toBe(0);
+    expect(winner.state).toBe('victory');
+    expect(winner.grounded).toBe(true);
+    expect(winner.y).toBe(GROUND_Y);
+    expect(winner.knockdownFrames).toBe(0);
+    expect(winner.hitstunFrames).toBe(0);
+  });
+});
+

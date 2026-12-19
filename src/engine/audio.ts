@@ -187,13 +187,23 @@ const SFX_PITCH_VARIED: ReadonlySet<SfxClipKey> = new Set<SfxClipKey>([
   'land_thud',
 ]);
 
-const BLADE_FIGHTERS: ReadonlySet<FighterId> = new Set<FighterId>(['yumi', 'kage', 'kurogane']);
+const BLADE_FIGHTERS: ReadonlySet<FighterId> = new Set<FighterId>([
+  'yumi',
+  'kage',
+  'soren',
+  'mira',
+  'kurogane',
+]);
 
 const BLADE_PROJECTILES: ReadonlySet<ProjectileVisualType> = new Set<ProjectileVisualType>([
   'phaseSlash',
   'exPhaseSlash',
   'crimsonCrescent',
   'exCrimsonHorizon',
+  'frostLance',
+  'exFrostLance',
+  'solarChakram',
+  'exSolarChakram',
 ]);
 
 const HEAVY_WHIFF_MOVES: ReadonlySet<MoveId> = new Set<MoveId>([
