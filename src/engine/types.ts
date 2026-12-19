@@ -429,6 +429,8 @@ export interface StageDefinition {
   id: StageId;
   name: string;
   shortName: string;
+  /** Even shorter label for the compact stage select tiles. */
+  tileName?: string;
   subtitle: string;
   homeFighterId: FighterId;
   /** Backdrop path relative to the public/ root (e.g. 'sprites/stage_neon_rooftop.jpg'). */

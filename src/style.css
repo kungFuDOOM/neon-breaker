@@ -4794,3 +4794,180 @@ body {
   position: relative;
   z-index: 4;
 }
+
+/* ==========================================================================
+   STAGE SELECT: all 7 home stage tiles visible at once (landscape + desktop)
+   ========================================================================== */
+.cs-slot-bar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: clamp(8px, 1.4vw, 16px);
+  min-width: 0;
+}
+
+@media (orientation: landscape), (min-width: 901px) {
+  .cs-bottom-bar {
+    align-items: stretch;
+  }
+
+  .cs-stage-group {
+    flex: 1 1 auto;
+    min-width: 0;
+    align-items: center;
+  }
+
+  .cs-stage-pills {
+    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: clamp(4px, 0.6vw, 8px);
+    overflow: visible;
+    padding: 2px;
+  }
+
+  .cs-stage-pill {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 2px;
+    padding: 3px 3px 3px;
+    min-width: 0;
+    width: auto;
+    white-space: nowrap;
+  }
+
+  .cs-stage-thumb {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 24 / 9;
+    object-fit: cover;
+  }
+
+  .cs-stage-pill-meta {
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    gap: 1px;
+  }
+
+  .cs-stage-pill-name {
+    font-size: clamp(9px, 0.95vw, 12px);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
+  }
+
+  .cs-stage-home-badge {
+    font-size: clamp(7.5px, 0.75vw, 9.5px);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
+  }
+
+  .cs-stage-pill:disabled {
+    cursor: default;
+    opacity: 0.8;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .cs-stage-pill {
+    padding: 2px;
+    gap: 1px;
+  }
+
+  .cs-stage-thumb {
+    aspect-ratio: 3 / 1;
+  }
+
+  .cs-stage-pill-name {
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+  }
+
+  .cs-stage-home-badge {
+    font-size: 7.5px;
+    letter-spacing: 0.04em;
+  }
+
+  .cs-slot-bar-right .config-badge {
+    font-size: 9px;
+    padding: 2px 7px;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 900px) {
+  .cs-slot-bar {
+    flex-wrap: wrap;
+  }
+
+  .cs-slot-bar-right {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}
+
+/* Compact tile labels + portrait keeps the mode badge in the bottom bar */
+.cs-bottom-extra {
+  display: none;
+}
+
+@media (max-width: 900px) and (orientation: landscape) {
+  .cs-stage-pill {
+    padding: 2px;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 900px) {
+  .cs-slot-bar-right .cs-diff-group,
+  .cs-slot-bar-right .cs-mode-note-group {
+    display: none;
+  }
+
+  .cs-bottom-extra {
+    display: flex;
+    justify-content: center;
+  }
+
+  .cs-bottom-extra .cs-bottom-group {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* Arcade: keep locked stage tiles the same size as other modes */
+.cs-stage-pill:disabled {
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+@media (max-width: 900px) and (orientation: landscape) {
+  .cs-fight-cta {
+    padding-left: 14px;
+    padding-right: 14px;
+    letter-spacing: 0.08em;
+  }
+}
+
+@media (max-width: 860px) and (orientation: landscape) {
+  .cs-home-prefix {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) and (orientation: landscape) {
+  .cs-stage-pill-name {
+    font-size: 9px;
+    letter-spacing: 0;
+  }
+}
+
+@media (max-width: 740px) and (orientation: landscape) {
+  .cs-stage-pill-name {
+    font-size: 7.5px;
+  }
+}

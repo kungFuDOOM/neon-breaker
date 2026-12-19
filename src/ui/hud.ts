@@ -1306,8 +1306,8 @@ export class ArcadeHud {
             draggable="false"
           />
           <span class="cs-stage-pill-meta">
-            <span class="cs-stage-pill-name">${stage.shortName}</span>
-            <span class="cs-stage-home-badge">HOME: ${homeFighterName}</span>
+            <span class="cs-stage-pill-name">${stage.tileName ?? stage.shortName}</span>
+            <span class="cs-stage-home-badge"><span class="cs-home-prefix">HOME: </span>${homeFighterName}</span>
           </span>
         </button>
       `;
@@ -1454,9 +1454,12 @@ export class ArcadeHud {
           <section class="cs-lower">
             <div class="cs-slot-bar">
               ${slotControlsHtml}
-              <button type="button" class="cs-random-btn" data-cs-action="random" title="Random Fighter">
-                <span>⚡ RANDOM</span>
-              </button>
+              <div class="cs-slot-bar-right">
+                ${diffPillsHtml}
+                <button type="button" class="cs-random-btn" data-cs-action="random" title="Random Fighter">
+                  <span>⚡ RANDOM</span>
+                </button>
+              </div>
             </div>
 
             <div class="cs-roster-strip" role="listbox" aria-label="Fighter Roster">
@@ -1464,13 +1467,12 @@ export class ArcadeHud {
             </div>
 
             <footer class="cs-bottom-bar">
-              <div class="cs-bottom-options">
-                <div class="cs-bottom-group cs-stage-group">
-                  <span class="cs-mini-label">STAGE</span>
-                  <div class="cs-stage-pills">${stagePillsHtml}</div>
-                </div>
-                ${diffPillsHtml}
+              <div class="cs-bottom-group cs-stage-group">
+                <span class="cs-mini-label">STAGE</span>
+                <div class="cs-stage-pills">${stagePillsHtml}</div>
               </div>
+
+              <div class="cs-bottom-extra">${diffPillsHtml}</div>
 
               <button type="button" id="btn-start-fight" class="fight-cta cs-fight-cta">
                 <span>${ctaText}</span>
