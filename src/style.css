@@ -5296,3 +5296,201 @@ body {
     min-height: 60px;
   }
 }
+
+/* Portrait Character Select: the stage group basis is a width on desktop; in the
+   portrait column layout it became a 320px height and squeezed the preview area,
+   so the preview panels spilled over the roster. */
+@media (orientation: portrait) and (max-width: 900px) {
+  .cs-stage-group {
+    flex: 0 0 auto;
+  }
+
+  .cs-upper {
+    flex: 0 0 auto;
+  }
+
+  .cs-stage-showcase,
+  .cs-showcase {
+    flex: 0 0 auto;
+    height: clamp(112px, 18dvh, 178px);
+    min-height: 0;
+  }
+
+  .cs-lower {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .cs-bottom-bar {
+    margin-top: auto;
+  }
+
+  .cs-slot-bar {
+    flex-wrap: nowrap;
+  }
+
+  .cs-slot-tabs {
+    flex-wrap: nowrap;
+    flex: 0 1 auto;
+  }
+
+  .cs-info-panel.is-focused {
+    padding: 6px 10px;
+    gap: 5px;
+  }
+
+  .cs-slot-tab {
+    padding-left: 9px;
+    padding-right: 9px;
+    letter-spacing: 0.08em;
+  }
+
+  .cs-random-btn {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  /* Arcade ladder tag shares the single slot row with RANDOM on portrait */
+  .cs-slot-tabs {
+    min-width: 0;
+  }
+
+  .cs-slot-bar-right {
+    flex: 0 0 auto;
+  }
+
+  .cs-arcade-ladder-tag {
+    min-width: 0;
+    overflow: hidden;
+    gap: 5px;
+    padding: 4px 8px;
+    font-size: 10px;
+    letter-spacing: 0.06em;
+  }
+
+  .cs-arcade-ladder-tag .cs-ladder-boss,
+  .cs-arcade-ladder-tag .cs-ladder-arrow {
+    display: none;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 900px) and (max-height: 830px) {
+  .cs-lower {
+    gap: 5px;
+  }
+
+  .cs-roster-tile {
+    padding: 3px 4px 3px;
+    gap: 2px;
+  }
+
+  .cs-tile-portrait-wrap {
+    width: clamp(44px, 12vw, 54px);
+    height: clamp(44px, 12vw, 54px);
+  }
+
+  .cs-roster-tile.boss-tile .cs-tile-portrait-wrap {
+    width: clamp(46px, 12.5vw, 56px);
+    height: clamp(46px, 12.5vw, 56px);
+  }
+
+  .cs-bottom-bar {
+    gap: 5px;
+    padding: 5px 8px;
+  }
+
+  .cs-stage-pills {
+    gap: 4px;
+  }
+
+  .cs-stage-pill {
+    padding: 1px 6px 1px 1px;
+  }
+
+  .cs-stage-thumb {
+    width: 38px;
+    height: 21px;
+  }
+
+  .cs-fight-cta {
+    padding: 7px 18px;
+    font-size: 20px;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 900px) and (max-height: 750px) {
+  .cs-shell {
+    gap: 5px;
+  }
+
+  .cs-info-panel.is-focused {
+    padding: 4px 8px;
+    gap: 3px;
+  }
+
+  .cs-info-name {
+    font-size: 19px;
+  }
+
+  .cs-stats-grid {
+    gap: 3px 12px;
+  }
+
+  .cs-stat-track {
+    height: 5px;
+  }
+
+  .cs-sig-move {
+    padding: 2px 5px;
+  }
+
+  .cs-slot-tab {
+    padding: 4px 10px;
+  }
+
+  .cs-roster-tile {
+    padding: 2px 3px;
+    gap: 1px;
+  }
+
+  .cs-tile-name {
+    font-size: 11px;
+  }
+
+  .cs-bottom-bar {
+    gap: 4px;
+    padding: 4px 8px;
+  }
+
+  .cs-stage-pill {
+    padding: 0 6px 0 1px;
+  }
+
+  .cs-stage-thumb {
+    height: 20px;
+  }
+
+  .cs-stage-pill-meta {
+    line-height: 1;
+  }
+
+  .cs-fight-cta {
+    padding: 5px 18px;
+    font-size: 19px;
+  }
+
+  .cs-stage-showcase,
+  .cs-showcase {
+    height: clamp(96px, 17dvh, 124px);
+  }
+
+  .cs-tile-portrait-wrap {
+    width: 42px;
+    height: 42px;
+  }
+
+  .cs-roster-tile.boss-tile .cs-tile-portrait-wrap {
+    width: 44px;
+    height: 44px;
+  }
+}
