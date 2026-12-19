@@ -590,10 +590,10 @@ body {
   background: rgba(8, 12, 28, 0.86);
   color: var(--text-main);
   font-family: var(--font-ui);
-  font-size: clamp(9px, 0.95vw, 11px);
+  font-size: clamp(12px, 1.2vw, 14px);
   font-weight: 700;
-  letter-spacing: 0.08em;
-  padding: 3px 8px;
+  letter-spacing: 0.06em;
+  padding: 5px 10px;
   border-radius: 4px;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
@@ -877,10 +877,10 @@ body {
   background: rgba(14, 21, 46, 0.92);
   color: var(--text-dim);
   font-family: var(--font-display);
-  font-size: clamp(11px, 1.2vw, 13px);
-  letter-spacing: 0.1em;
+  font-size: clamp(13px, 1.4vw, 16px);
+  letter-spacing: 0.08em;
   font-style: italic;
-  padding: 4px 12px;
+  padding: 6px 14px;
   transform: skewX(-10deg);
   cursor: pointer;
   transition: border-color 0.14s, background 0.14s, color 0.14s, box-shadow 0.14s;
@@ -913,9 +913,9 @@ body {
 
 .config-badge {
   font-family: var(--font-display);
-  font-size: clamp(10px, 1.05vw, 12px);
-  letter-spacing: 0.12em;
-  padding: 4px 10px;
+  font-size: clamp(12px, 1.25vw, 15px);
+  letter-spacing: 0.08em;
+  padding: 5px 12px;
   border-radius: 3px;
   border: 1px solid rgba(0, 229, 255, 0.42);
   background: rgba(8, 28, 48, 0.88);
@@ -1067,7 +1067,7 @@ body {
 
 .splash-version-pill {
   font-family: var(--font-mono);
-  font-size: clamp(10px, 1vw, 12px);
+  font-size: clamp(12px, 1.15vw, 14px);
   font-weight: 700;
   letter-spacing: 0.16em;
   color: var(--cyan);
@@ -1152,7 +1152,7 @@ body {
   z-index: 2;
   margin-top: -8px;
   font-family: var(--font-display);
-  font-size: clamp(10px, 1.15vw, 13px);
+  font-size: clamp(12px, 1.35vw, 16px);
   font-style: italic;
   letter-spacing: 0.14em;
   padding: 2px 12px;
@@ -1187,7 +1187,7 @@ body {
 
 .splash-kicker {
   font-family: var(--font-display);
-  font-size: clamp(11px, 1.3vw, 15px);
+  font-size: clamp(13px, 1.5vw, 18px);
   letter-spacing: 0.34em;
   color: var(--gold);
   text-shadow:
@@ -1235,9 +1235,12 @@ body {
 }
 
 .splash-features {
-  font-size: clamp(10px, 1.1vw, 13px);
+  font-size: clamp(13px, 1.3vw, 16px);
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.08em;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: break-word;
   color: #dbe8ff;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
   background: rgba(8, 13, 30, 0.78);
@@ -1282,7 +1285,7 @@ body {
 
 .splash-loader-label {
   font-family: var(--font-mono);
-  font-size: clamp(10px, 1.05vw, 12px);
+  font-size: clamp(12px, 1.2vw, 15px);
   font-weight: 700;
   letter-spacing: 0.14em;
   color: var(--cyan);
@@ -1294,7 +1297,7 @@ body {
 
 .splash-loader-pct {
   font-family: var(--font-mono);
-  font-size: clamp(10px, 1.05vw, 12px);
+  font-size: clamp(12px, 1.2vw, 15px);
   font-weight: 700;
   color: var(--gold);
 }
@@ -1366,7 +1369,7 @@ body {
 
 .splash-mode-title {
   font-family: var(--font-display);
-  font-size: clamp(19px, 2.2vw, 27px);
+  font-size: clamp(22px, 2.45vw, 30px);
   font-style: italic;
   letter-spacing: 0.1em;
   line-height: 1;
@@ -1375,11 +1378,12 @@ body {
 }
 
 .splash-mode-sub {
-  font-size: clamp(9px, 0.92vw, 11px);
+  font-size: clamp(13px, 1.25vw, 16px);
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   color: #9ecbff;
-  line-height: 1.2;
+  line-height: 1.3;
+  overflow-wrap: break-word;
 }
 
 .splash-mode-btn:hover {
@@ -1421,7 +1425,8 @@ body {
 
 .splash-press-hint {
   text-align: center;
-  font-size: clamp(10px, 1.05vw, 12px);
+  font-size: clamp(13px, 1.25vw, 16px);
+  line-height: 1.35;
   font-weight: 700;
   letter-spacing: 0.14em;
   color: var(--text-dim);
@@ -1488,10 +1493,10 @@ body {
   background: rgba(14, 22, 50, 0.92);
   color: #eaf2ff;
   font-family: var(--font-display);
-  font-size: clamp(11px, 1.15vw, 13px);
+  font-size: clamp(13px, 1.35vw, 16px);
   font-style: italic;
-  letter-spacing: 0.1em;
-  padding: 4px 12px;
+  letter-spacing: 0.08em;
+  padding: 5px 14px;
   transform: skewX(-10deg);
   cursor: pointer;
   transition: border-color 0.14s, background 0.14s, color 0.14s;
@@ -1511,7 +1516,7 @@ body {
 
 .cs-mode-chip {
   font-family: var(--font-display);
-  font-size: clamp(11px, 1.15vw, 13px);
+  font-size: clamp(13px, 1.35vw, 16px);
   font-style: italic;
   letter-spacing: 0.12em;
   padding: 3px 10px;
@@ -1580,7 +1585,9 @@ body {
   box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.55);
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   transition: border-color 0.16s, box-shadow 0.16s;
 }
 
@@ -1633,7 +1640,7 @@ body {
 
 .cs-info-role {
   font-family: var(--font-display);
-  font-size: clamp(10px, 1.05vw, 12px);
+  font-size: clamp(13px, 1.3vw, 16px);
   font-style: italic;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -1649,7 +1656,7 @@ body {
 
 .cs-archetype-pill {
   font-family: var(--font-display);
-  font-size: clamp(9.5px, 0.95vw, 11px);
+  font-size: clamp(12px, 1.2vw, 15px);
   letter-spacing: 0.1em;
   padding: 2px 8px;
   border-radius: 3px;
@@ -1686,7 +1693,8 @@ body {
 }
 
 .cs-info-title {
-  font-size: clamp(10px, 1.05vw, 12px);
+  font-size: clamp(13px, 1.25vw, 16px);
+  line-height: 1.3;
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -1715,14 +1723,14 @@ body {
 
 .cs-stat-label {
   font-family: var(--font-display);
-  font-size: clamp(10.5px, 1vw, 12px);
+  font-size: clamp(13px, 1.25vw, 16px);
   letter-spacing: 0.1em;
   color: #c3d2f0;
 }
 
 .cs-stat-val {
   font-family: var(--font-mono);
-  font-size: clamp(10.5px, 1vw, 12px);
+  font-size: clamp(13px, 1.25vw, 16px);
   font-weight: 700;
   color: #ffffff;
 }
@@ -1770,7 +1778,7 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 7px;
+  padding: 5px 8px;
   background: rgba(6, 10, 24, 0.86);
   border: 1px solid rgba(130, 165, 230, 0.24);
   min-width: 0;
@@ -1783,7 +1791,7 @@ body {
 
 .cs-sig-tag {
   font-family: var(--font-display);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.08em;
   padding: 1px 6px;
   border-radius: 2px;
@@ -1803,13 +1811,15 @@ body {
 
 .cs-sig-name {
   font-family: var(--font-display);
-  font-size: clamp(12px, 1.15vw, 14px);
+  font-size: clamp(14px, 1.35vw, 17px);
   font-style: italic;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   color: #f4f7ff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.2;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 
 .cs-sig-move.super .cs-sig-name {
@@ -1818,16 +1828,15 @@ body {
 
 .cs-arcade-note {
   font-family: var(--font-display);
-  font-size: clamp(10px, 0.95vw, 11.5px);
-  letter-spacing: 0.1em;
+  font-size: clamp(13px, 1.2vw, 15px);
+  letter-spacing: 0.06em;
+  line-height: 1.35;
   color: #ffe285;
   background: linear-gradient(90deg, rgba(130, 14, 34, 0.88) 0%, rgba(72, 42, 8, 0.88) 100%);
   border: 1px solid rgba(255, 212, 71, 0.55);
-  padding: 4px 8px;
+  padding: 6px 8px;
   text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: break-word;
 }
 
 /* Center Live Animated Fighter Showcase */
@@ -1887,7 +1896,7 @@ body {
   position: relative;
   z-index: 2;
   font-family: var(--font-display);
-  font-size: clamp(12px, 1.35vw, 16px);
+  font-size: clamp(14px, 1.5vw, 18px);
   font-style: italic;
   letter-spacing: 0.12em;
   padding: 2px 12px;
@@ -1956,7 +1965,7 @@ body {
 .cs-stage-sub {
   position: relative;
   z-index: 2;
-  font-size: clamp(9.5px, 0.95vw, 11px);
+  font-size: clamp(12px, 1.2vw, 15px);
   font-weight: 800;
   letter-spacing: 0.14em;
   color: var(--fighter-accent, var(--cyan));
@@ -2036,7 +2045,7 @@ body {
   background: rgba(12, 19, 44, 0.9);
   color: var(--text-dim);
   font-family: var(--font-display);
-  font-size: clamp(12px, 1.25vw, 15px);
+  font-size: clamp(14px, 1.45vw, 18px);
   font-style: italic;
   letter-spacing: 0.12em;
   padding: 5px 16px;
@@ -2074,9 +2083,10 @@ body {
   border: 1px solid rgba(255, 212, 71, 0.45);
   transform: skewX(-10deg);
   font-family: var(--font-display);
-  font-size: clamp(11px, 1.15vw, 13px);
-  letter-spacing: 0.1em;
-  white-space: nowrap;
+  font-size: clamp(13px, 1.3vw, 16px);
+  letter-spacing: 0.06em;
+  line-height: 1.25;
+  white-space: normal;
 }
 
 .cs-ladder-stage {
@@ -2098,10 +2108,10 @@ body {
   background: linear-gradient(135deg, rgba(44, 32, 10, 0.92) 0%, rgba(20, 16, 36, 0.95) 100%);
   color: var(--gold);
   font-family: var(--font-display);
-  font-size: clamp(11.5px, 1.15vw, 14px);
+  font-size: clamp(13px, 1.35vw, 16px);
   font-style: italic;
-  letter-spacing: 0.12em;
-  padding: 5px 14px;
+  letter-spacing: 0.08em;
+  padding: 6px 14px;
   transform: skewX(-12deg);
   cursor: pointer;
   transition: transform 0.12s, box-shadow 0.14s, border-color 0.14s;
@@ -2222,7 +2232,7 @@ body {
 
 .cs-tile-badge {
   font-family: var(--font-display);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.08em;
   padding: 1px 5px;
   border-radius: 2px;
@@ -2248,7 +2258,7 @@ body {
   right: 4px;
   z-index: 3;
   font-family: var(--font-display);
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   padding: 1px 5px;
   border-radius: 2px;
@@ -2288,7 +2298,7 @@ body {
 
 .cs-tile-name {
   font-family: var(--font-display);
-  font-size: clamp(13px, 1.3vw, 16px);
+  font-size: clamp(15px, 1.5vw, 19px);
   font-style: italic;
   letter-spacing: 0.08em;
   line-height: 1;
@@ -2329,7 +2339,7 @@ body {
 
 .cs-mini-label {
   font-family: var(--font-display);
-  font-size: clamp(11px, 1.1vw, 13px);
+  font-size: clamp(13px, 1.3vw, 16px);
   font-style: italic;
   letter-spacing: 0.14em;
   color: var(--gold);
@@ -2413,14 +2423,15 @@ body {
 
 .cs-stage-pill-name {
   font-family: var(--font-display);
-  font-size: clamp(10.5px, 1.05vw, 12.5px);
+  font-size: clamp(13px, 1.25vw, 16px);
+  line-height: 1.2;
   font-style: italic;
   letter-spacing: 0.07em;
 }
 
 .cs-stage-home-badge {
   font-family: var(--font-ui, monospace);
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--gold);
@@ -2434,8 +2445,8 @@ body {
 }
 
 .cs-compact-pill {
-  padding: 4px 11px;
-  font-size: clamp(11px, 1.1vw, 13px);
+  padding: 5px 12px;
+  font-size: clamp(13px, 1.3vw, 16px);
 }
 
 .cs-fight-cta {
@@ -2470,7 +2481,7 @@ body {
 
 .modal-title {
   font-family: var(--font-display);
-  font-size: clamp(24px, 3.4vw, 34px);
+  font-size: clamp(28px, 3.6vw, 40px);
   font-style: italic;
   letter-spacing: 0.12em;
   color: #ffffff;
@@ -2480,9 +2491,11 @@ body {
 }
 
 .modal-sub {
-  font-size: 13px;
+  font-size: 16px;
+  line-height: 1.4;
   color: var(--text-dim);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
+  overflow-wrap: break-word;
 }
 
 .modal-actions {
@@ -2497,10 +2510,10 @@ body {
   background: rgba(16, 26, 56, 0.94);
   color: #ffffff;
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 20px;
   font-style: italic;
-  letter-spacing: 0.12em;
-  padding: 9px 18px;
+  letter-spacing: 0.08em;
+  padding: 12px 20px;
   transform: skewX(-10deg);
   cursor: pointer;
   transition: all 0.14s;
@@ -2537,17 +2550,17 @@ body {
 
 .movelist-modal {
   position: relative;
-  width: min(95%, 880px);
-  max-height: min(92%, 560px);
+  width: min(96%, 1040px);
+  max-height: min(94%, 720px);
   background: linear-gradient(160deg, rgba(13, 19, 44, 0.98) 0%, rgba(7, 10, 24, 0.99) 100%);
   border: 2px solid var(--cyan);
   box-shadow:
     0 0 38px rgba(0, 229, 255, 0.25),
     0 18px 46px rgba(0, 0, 0, 0.88);
-  padding: clamp(8px, 1.4vw, 14px) clamp(10px, 1.8vw, 18px);
+  padding: clamp(10px, 1.6vw, 16px) clamp(12px, 1.8vw, 20px);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   overflow: hidden;
 }
 
@@ -2600,10 +2613,10 @@ body {
   background: rgba(12, 18, 40, 0.9);
   color: var(--text-dim);
   font-family: var(--font-display);
-  font-size: clamp(10px, 1.1vw, 12px);
+  font-size: clamp(13px, 1.35vw, 16px);
   font-style: italic;
-  letter-spacing: 0.08em;
-  padding: 2px 9px;
+  letter-spacing: 0.06em;
+  padding: 5px 11px;
   transform: skewX(-10deg);
   cursor: pointer;
   transition: border-color 0.12s, background 0.12s, color 0.12s, box-shadow 0.12s;
@@ -2696,7 +2709,7 @@ body {
 
 .movelist-fighter-name {
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 24px;
   font-style: italic;
   letter-spacing: 0.08em;
   color: #ffffff;
@@ -2707,8 +2720,8 @@ body {
   display: inline-block;
   padding: 1px 5px;
   font-family: var(--font-display);
-  font-size: 9px;
-  letter-spacing: 0.08em;
+  font-size: 12px;
+  letter-spacing: 0.06em;
   color: #060914;
   background: var(--fighter-accent, var(--cyan));
   border-radius: 2px;
@@ -2725,7 +2738,8 @@ body {
 }
 
 .movelist-fighter-title {
-  font-size: 10px;
+  font-size: 14px;
+  line-height: 1.3;
   font-weight: 700;
   letter-spacing: 0.14em;
   color: var(--fighter-accent, var(--cyan));
@@ -2733,7 +2747,7 @@ body {
 }
 
 .movelist-fighter-stats {
-  width: 96px;
+  width: 118px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -2748,11 +2762,11 @@ body {
 
 .stat-label {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   color: var(--text-dim);
-  width: 21px;
+  width: 32px;
   flex-shrink: 0;
 }
 
@@ -2780,33 +2794,34 @@ body {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   padding-right: 4px;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
 }
 
 .move-row {
-  padding: 5px 8px;
+  padding: 8px 10px;
   background: rgba(8, 13, 30, 0.88);
   border: 1px solid rgba(130, 165, 230, 0.2);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .move-row-main {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .move-tag {
   font-family: var(--font-display);
-  font-size: 9px;
-  letter-spacing: 0.08em;
-  padding: 1px 5px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  line-height: 1.2;
   border-radius: 2px;
   color: #050711;
   font-weight: 700;
@@ -2848,15 +2863,19 @@ body {
 
 .move-name {
   font-family: var(--font-display);
-  font-size: 13px;
+  font-size: 17px;
   font-style: italic;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
   color: #ffffff;
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .move-cost {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--gold);
   background: rgba(255, 212, 71, 0.14);
@@ -2868,24 +2887,29 @@ body {
 .move-input {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 14px;
   font-weight: 700;
+  line-height: 1.35;
   color: #eaf8ff;
   background: #172145;
   border: 1px solid rgba(0, 229, 255, 0.45);
-  padding: 1px 6px;
+  padding: 3px 8px;
   border-radius: 3px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .move-desc {
-  font-size: 11px;
+  font-size: 15px;
   color: var(--text-dim);
-  line-height: 1.25;
+  line-height: 1.4;
+  overflow-wrap: break-word;
 }
 
 .movelist-section-title {
   font-family: var(--font-display);
-  font-size: 14px;
+  font-size: 18px;
+  line-height: 1.25;
   font-style: italic;
   letter-spacing: 0.14em;
   color: var(--gold);
@@ -2900,7 +2924,7 @@ body {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 7px;
   padding-right: 2px;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
@@ -2908,12 +2932,13 @@ body {
 
 .system-group-title {
   font-family: var(--font-display);
-  font-size: 11px;
+  font-size: 15px;
+  line-height: 1.25;
   font-style: italic;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.08em;
   color: var(--gold);
-  margin-top: 6px;
-  padding-bottom: 2px;
+  margin-top: 8px;
+  padding-bottom: 3px;
   border-bottom: 1px solid rgba(255, 212, 71, 0.25);
 }
 
@@ -2922,54 +2947,63 @@ body {
 }
 
 .system-item {
-  padding: 5px 8px;
+  padding: 8px 10px;
   background: rgba(7, 12, 28, 0.88);
   border: 1px solid rgba(0, 229, 255, 0.22);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .system-item-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .system-item-title {
   font-family: var(--font-display);
-  font-size: 12px;
+  font-size: 16px;
+  line-height: 1.2;
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: break-word;
   font-style: italic;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: var(--cyan);
 }
 
 .system-item-input {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 13px;
   font-weight: 700;
+  line-height: 1.35;
   color: var(--gold);
   background: rgba(255, 212, 71, 0.12);
   border: 1px solid rgba(255, 212, 71, 0.38);
-  padding: 1px 5px;
+  padding: 3px 7px;
   border-radius: 3px;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .system-item-desc {
-  font-size: 10.5px;
+  font-size: 15px;
   color: var(--text-dim);
-  line-height: 1.25;
+  line-height: 1.4;
+  overflow-wrap: break-word;
 }
 
 .movelist-pad-ref {
-  font-size: 10px;
+  font-size: 14px;
   color: #b7c8e8;
   background: rgba(12, 28, 42, 0.85);
   border: 1px solid rgba(56, 245, 165, 0.32);
-  padding: 5px 8px;
-  line-height: 1.3;
+  padding: 8px 10px;
+  line-height: 1.45;
+  overflow-wrap: break-word;
   flex-shrink: 0;
 }
 
@@ -3026,9 +3060,9 @@ body {
   border-radius: 50%;
   border: 2px dashed rgba(0, 229, 255, 0.36);
   background: rgba(6, 12, 28, 0.28);
-  color: rgba(180, 225, 255, 0.52);
+  color: rgba(180, 225, 255, 0.72);
   font-family: var(--font-display);
-  font-size: 12px;
+  font-size: 15px;
   letter-spacing: 0.14em;
   display: flex;
   align-items: center;
@@ -3141,9 +3175,9 @@ body {
 }
 
 .touch-btn-sub {
-  font-size: 7.5px;
+  font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   opacity: 0.84;
   pointer-events: none;
 }
@@ -3172,15 +3206,17 @@ body {
 .controls-bar {
   width: 100%;
   flex-shrink: 0;
-  min-height: 30px;
+  min-height: 42px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 4px 14px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 16px;
   background: #070a16;
   border-top: 1px solid rgba(0, 229, 255, 0.24);
-  font-size: 11px;
+  font-size: 15px;
+  line-height: 1.35;
   color: var(--text-dim);
   z-index: 5;
 }
@@ -3199,8 +3235,10 @@ body {
 .controls-legend-items {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px 12px;
   flex-wrap: wrap;
+  flex: 1 1 240px;
+  min-width: 0;
 }
 
 .controls-chip {
@@ -3212,9 +3250,9 @@ body {
 
 .kbd {
   display: inline-block;
-  padding: 1px 5px;
+  padding: 2px 7px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 14px;
   font-weight: 700;
   color: #ffffff;
   background: #172145;
@@ -3763,12 +3801,13 @@ body {
 
   .system-group-title {
   font-family: var(--font-display);
-  font-size: 11px;
+  font-size: 14px;
+  line-height: 1.25;
   font-style: italic;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.08em;
   color: var(--gold);
-  margin-top: 6px;
-  padding-bottom: 2px;
+  margin-top: 8px;
+  padding-bottom: 3px;
   border-bottom: 1px solid rgba(255, 212, 71, 0.25);
 }
 
@@ -4245,7 +4284,13 @@ body {
   }
 
   .cs-stage-sub {
-    font-size: 9.5px;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+    white-space: normal;
+    text-align: center;
+    max-width: 100%;
+    line-height: 1.2;
+    padding: 0 4px;
   }
 
   .cs-vs-divider,
@@ -4645,11 +4690,11 @@ body {
 }
 
 .touch-xbox-diamond .touch-btn-label {
-  font-size: 20px;
+  font-size: 22px;
 }
 
 .touch-xbox-diamond .touch-btn-sub {
-  font-size: 8px;
+  font-size: 11px;
 }
 
 .touch-btn-y {
@@ -4722,7 +4767,7 @@ body {
 }
 
 .touch-xbox-diamond .touch-super-btn .touch-btn-label {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 900;
   letter-spacing: 0.04em;
   text-shadow: 0 0 6px rgba(255, 255, 255, 0.85);
@@ -4742,22 +4787,23 @@ body {
   }
 
   .touch-xbox-diamond {
-    --face-size: 52px;
-    --super-size: 46px;
-    width: 146px;
-    height: 146px;
+    --face-size: 58px;
+    --super-size: 50px;
+    width: 164px;
+    height: 164px;
   }
 
   .touch-xbox-diamond .touch-btn-label {
-    font-size: 16px;
+    font-size: 18px;
   }
 
   .touch-xbox-diamond .touch-btn-sub {
-    font-size: 7px;
+    font-size: 11px;
   }
 
   .touch-xbox-diamond .touch-super-btn .touch-btn-label {
-    font-size: 10px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
   }
 }
 
@@ -4852,19 +4898,23 @@ body {
   }
 
   .cs-stage-pill-name {
-    font-size: clamp(9px, 0.95vw, 12px);
+    font-size: clamp(12px, 1.05vw, 15px);
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow: visible;
+    text-overflow: unset;
+    white-space: normal;
+    overflow-wrap: break-word;
     text-align: center;
   }
 
   .cs-stage-home-badge {
-    font-size: clamp(7.5px, 0.75vw, 9.5px);
+    font-size: clamp(11px, 0.9vw, 13px);
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow: visible;
+    text-overflow: unset;
+    white-space: normal;
     text-align: center;
+    line-height: 1.2;
   }
 
   .cs-stage-pill:disabled {
@@ -4961,13 +5011,549 @@ body {
 
 @media (max-width: 900px) and (orientation: landscape) {
   .cs-stage-pill-name {
-    font-size: 9px;
-    letter-spacing: 0;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    overflow-wrap: break-word;
+  }
+
+  .cs-stage-home-badge {
+    font-size: 11px;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+  }
+
+  .cs-stage-pill {
+    white-space: normal;
+    height: auto;
   }
 }
 
-@media (max-width: 740px) and (orientation: landscape) {
+/* ==========================================================================
+   READABLE TYPE — phone landscape, phone portrait, and short viewports
+   Larger combo / menu / control text. Long strings wrap or scroll.
+   ========================================================================== */
+
+@media (max-height: 500px) {
+  .util-btn {
+    font-size: 13px;
+    padding: 4px 8px;
+    letter-spacing: 0.04em;
+  }
+
+  .splash-version-pill,
+  .splash-fighter-tag,
+  .splash-loader-label,
+  .splash-loader-pct,
+  .splash-press-hint {
+    font-size: 12px;
+  }
+
+  .splash-kicker {
+    font-size: 13px;
+    letter-spacing: 0.16em;
+  }
+
+  .splash-features {
+    font-size: 13px;
+    letter-spacing: 0.04em;
+    line-height: 1.35;
+  }
+
+  .splash-mode-title {
+    font-size: 20px;
+    letter-spacing: 0.06em;
+  }
+
+  .splash-mode-sub {
+    font-size: 13px;
+    letter-spacing: 0.03em;
+    line-height: 1.3;
+  }
+
+  .cs-back-btn,
+  .cs-mode-chip,
+  .cs-mini-label,
+  .cs-slot-tab,
+  .cs-arcade-ladder-tag,
+  .cs-random-btn,
+  .cs-compact-pill,
+  .config-badge {
+    font-size: 13px;
+  }
+
+  .cs-header-title {
+    font-size: 18px;
+  }
+
+  .cs-info-role,
+  .cs-info-title,
+  .cs-stat-label,
+  .cs-stat-val,
+  .cs-stage-sub,
+  .cs-stage-slot-badge {
+    font-size: 13px;
+  }
+
+  .cs-archetype-pill,
+  .cs-sig-tag,
+  .cs-arcade-note,
+  .cs-tile-badge,
+  .cs-tile-boss-crown {
+    font-size: 12px;
+  }
+
+  .cs-info-name,
+  .cs-vs-text {
+    font-size: 22px;
+  }
+
+  .cs-sig-name,
+  .cs-tile-name {
+    font-size: 14px;
+    letter-spacing: 0.03em;
+  }
+
   .cs-stage-pill-name {
-    font-size: 7.5px;
+    font-size: 12px;
+  }
+
+  .cs-stage-home-badge {
+    font-size: 11px;
+  }
+
+  .fight-cta,
+  .cs-fight-cta {
+    font-size: 18px;
+  }
+
+  .modal-title {
+    font-size: 28px;
+  }
+
+  .modal-sub {
+    font-size: 15px;
+  }
+
+  .modal-btn {
+    font-size: 18px;
+    padding: 10px 16px;
+  }
+
+  .ml-roster-pill,
+  .pill-btn {
+    font-size: 13px;
+    padding: 4px 10px;
+  }
+
+  .movelist-fighter-name {
+    font-size: 20px;
+  }
+
+  .movelist-fighter-title,
+  .fighter-archetype-badge,
+  .movelist-section-title,
+  .system-group-title {
+    font-size: 14px;
+  }
+
+  .move-tag,
+  .stat-label {
+    font-size: 12px;
+  }
+
+  .move-name,
+  .system-item-title {
+    font-size: 16px;
+  }
+
+  .move-input,
+  .move-cost,
+  .system-item-input,
+  .movelist-pad-ref {
+    font-size: 13px;
+  }
+
+  .move-desc,
+  .system-item-desc {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+
+  .move-row,
+  .system-item {
+    padding: 6px 8px;
+  }
+
+  .touch-stick-hint {
+    font-size: 14px;
+  }
+
+  .touch-btn-label {
+    font-size: 18px;
+  }
+
+  .touch-btn-sub {
+    font-size: 11px;
+  }
+
+  .splash-screen,
+  .cs-shell {
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .splash-topbar,
+  .splash-bottom-deck,
+  .cs-header,
+  .cs-lower {
+    flex-shrink: 0;
+  }
+
+  .splash-hero {
+    min-height: 88px;
+  }
+
+  .title-audio-row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .touch-xbox-diamond .touch-btn-label {
+    font-size: 18px;
+  }
+
+  .touch-xbox-diamond .touch-btn-sub {
+    font-size: 11px;
+  }
+
+  .touch-xbox-diamond .touch-super-btn .touch-btn-label {
+    font-size: 12px;
+  }
+
+  .cs-stage-pill-name {
+    font-size: 11px;
+    letter-spacing: 0;
+    white-space: nowrap;
+    overflow: visible;
+    text-overflow: unset;
+  }
+
+  .cs-stage-home-badge {
+    font-size: 11px;
+    letter-spacing: 0;
+    white-space: nowrap;
+    overflow: visible;
+  }
+
+  .cs-home-prefix {
+    display: none;
+  }
+
+  .cs-fight-cta {
+    width: auto;
+    max-width: none;
+    flex-shrink: 0;
+    padding-left: 16px;
+    padding-right: 16px;
+    letter-spacing: 0.04em;
+  }
+
+  .cs-stage-pill {
+    min-width: 0;
+  }
+
+  .cs-slot-bar-right .config-badge {
+    font-size: 12px;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 900px) {
+  .hud-top {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+
+  .hud-utility-bar,
+  .hud-training-bar {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 176px;
+    row-gap: 3px;
+  }
+
+  .hud-utility-bar .util-btn,
+  .hud-training-bar .util-btn.training-pill,
+  .splash-topbar .util-btn,
+  .cs-header .util-btn {
+    font-size: 12px;
+    padding: 4px 7px;
+    letter-spacing: 0.04em;
+  }
+
+  .splash-version-pill,
+  .splash-fighter-tag,
+  .splash-press-hint {
+    font-size: 13px;
+  }
+
+  .splash-kicker {
+    font-size: 14px;
+  }
+
+  .splash-features {
+    font-size: 14px;
+    letter-spacing: 0.04em;
+    line-height: 1.35;
+  }
+
+  .splash-mode-title {
+    font-size: 24px;
+  }
+
+  .splash-mode-sub {
+    font-size: 14px;
+    line-height: 1.3;
+  }
+
+  .cs-back-btn,
+  .cs-mode-chip,
+  .cs-slot-tab,
+  .cs-random-btn,
+  .cs-mini-label,
+  .cs-compact-pill,
+  .config-badge,
+  .cs-arcade-ladder-tag {
+    font-size: 14px;
+  }
+
+  .cs-info-role,
+  .cs-info-title,
+  .cs-stat-label,
+  .cs-stat-val {
+    font-size: 14px;
+  }
+
+  .cs-info-name {
+    font-size: 26px;
+  }
+
+  .cs-archetype-pill,
+  .cs-sig-tag {
+    font-size: 13px;
+  }
+
+  .cs-sig-name,
+  .cs-tile-name,
+  .cs-stage-sub,
+  .cs-arcade-note {
+    font-size: 15px;
+  }
+
+  .cs-stage-pill-name {
+    font-size: 14px;
+    overflow: visible;
+    text-overflow: unset;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  .cs-stage-home-badge {
+    font-size: 12px;
+    white-space: normal;
+    overflow: visible;
+  }
+
+  .cs-stage-pill {
+    white-space: normal;
+    height: auto;
+  }
+
+  .fight-cta,
+  .cs-fight-cta {
+    font-size: 24px;
+  }
+
+  .modal-title {
+    font-size: 30px;
+  }
+
+  .modal-sub {
+    font-size: 16px;
+  }
+
+  .modal-btn {
+    font-size: 20px;
+    padding: 12px 16px;
+  }
+
+  .ml-roster-pill,
+  .pill-btn {
+    font-size: 14px;
+    padding: 6px 11px;
+  }
+
+  .movelist-fighter-name {
+    font-size: 24px;
+  }
+
+  .movelist-section-title,
+  .system-group-title {
+    font-size: 16px;
+  }
+
+  .move-name,
+  .system-item-title {
+    font-size: 18px;
+  }
+
+  .move-desc,
+  .system-item-desc,
+  .movelist-pad-ref,
+  .move-input,
+  .system-item-input {
+    font-size: 15px;
+  }
+
+  .move-tag,
+  .fighter-archetype-badge,
+  .movelist-fighter-title {
+    font-size: 13px;
+  }
+
+  .touch-xbox-diamond .touch-btn-label {
+    font-size: 22px;
+  }
+
+  .touch-xbox-diamond .touch-btn-sub {
+    font-size: 12px;
+  }
+
+  .touch-xbox-diamond .touch-super-btn .touch-btn-label {
+    font-size: 13px;
+  }
+
+  .touch-stick-hint {
+    font-size: 16px;
+  }
+
+  .splash-topbar,
+  .title-audio-row,
+  .cs-header .title-audio-row {
+    flex-wrap: wrap;
+  }
+
+  .splash-screen,
+  .cs-shell,
+  .overlay-backdrop {
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .cs-upper {
+    flex: 0 0 auto;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .cs-stage-showcase,
+  .cs-showcase {
+    flex: 0 0 auto;
+    height: 210px;
+    min-height: 180px;
+  }
+
+  .cs-info-panel.is-focused {
+    max-height: none;
+    overflow: visible;
+    flex: 0 0 auto;
+  }
+
+  .cs-lower,
+  .splash-topbar,
+  .splash-bottom-deck,
+  .cs-header {
+    flex: 0 0 auto;
+  }
+
+  .cs-header {
+    align-items: start;
+  }
+
+  .cs-slot-bar {
+    align-items: flex-start;
+    margin-bottom: 8px;
+  }
+
+  .cs-arcade-ladder-tag {
+    transform: none;
+    max-width: 100%;
+    white-space: normal;
+    line-height: 1.3;
+  }
+
+  .cs-fighter-stage {
+    overflow: hidden;
+  }
+
+  .cs-stage-sub {
+    white-space: normal;
+    text-align: center;
+    max-width: 100%;
+    overflow: visible;
+    text-overflow: unset;
+  }
+
+  .movelist-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+
+  .movelist-fighter-col,
+  .movelist-system-col {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+    flex: 0 0 auto;
+  }
+
+  .movelist-scroll,
+  .system-list {
+    flex: 0 0 auto;
+    height: auto;
+    max-height: none;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .hud-utility-bar,
+  .hud-training-bar {
+    max-width: none;
+  }
+}
+
+@media (max-width: 980px), (max-height: 560px) {
+  .splash-screen,
+  .splash-screen *,
+  .cs-shell,
+  .cs-shell *,
+  .movelist-modal,
+  .movelist-modal *,
+  .modal-card,
+  .modal-card *,
+  .overlay-backdrop,
+  .overlay-backdrop * {
+    touch-action: pan-x pan-y;
   }
 }
