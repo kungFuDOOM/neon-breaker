@@ -11,6 +11,8 @@
  * scripts/render-trailer.mjs drives this page with Playwright and muxes the MP4.
  */
 import '../style.css';
+import '@fontsource/anton/400.css';
+import '@fontsource/press-start-2p/400.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from '../engine/ai';
 import { ArcadeAudio, SFX_CLIP_KEYS } from '../engine/audio';
 import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
@@ -39,20 +41,19 @@ const BPM = 124;
 const BEAT = 60 / BPM;
 /** Where the beat drops in neo-tokyo.mp3 (seconds), and where it lands in the trailer. */
 const MUSIC_DROP = 127.03;
-const T_DROP = 22.0;
-/** Breakdown section of neo-tokyo.mp3 the filtered intro starts from. */
-const MUSIC_INTRO_AT = 110.1;
+/** The trailer opens 4 beats before the drop (cold open hit + 2-beat break), straight into the music. */
+const T_DROP = 4 * BEAT;
+const MUSIC_INTRO_AT = MUSIC_DROP - T_DROP;
 const bt = (n: number): number => T_DROP + n * BEAT;
-const T_MUSIC_IN = T_DROP - (MUSIC_DROP - MUSIC_INTRO_AT);
-const T_KO = bt(60);
-const T_LOGO = bt(64);
-const T_END = bt(79);
+const T_KO = bt(40);
+const T_LOGO = bt(42);
+const T_END = bt(52);
 const TOTAL_FRAMES = Math.round(T_END * OUT_FPS);
 const AUDIO_RATE = 48000;
 
 const BASE = import.meta.env.BASE_URL;
-const FONT = '"Inter Display", "Inter", "Arial Black", sans-serif';
-const MONO = '"JetBrains Mono", "Consolas", monospace';
+const FONT = '"Anton", Impact, "Arial Narrow", sans-serif';
+const MONO = '"Press Start 2P", "Consolas", monospace';
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -301,23 +302,21 @@ function riser(from: number, to: number, gain = 0.22): void {
 const MUSIC_LEVEL = 0.62;
 function scheduleMusic(): void {
   if (!musicBuffer) return;
-  // Part 1: filtered breakdown that opens up into the build, then the drop, until the final K.O.
+  musicFilter.frequency.value = 20000;
+  // Part 1: in hot, 4 beats before the drop, all the way to the final K.O.
   const a = actx.createBufferSource();
   a.buffer = musicBuffer;
   a.connect(musicGain);
-  a.start(T_MUSIC_IN, MUSIC_INTRO_AT);
+  a.start(0, MUSIC_INTRO_AT);
   a.stop(T_KO + 0.08);
-  musicGain.gain.setValueAtTime(0, 0);
-  musicGain.gain.setValueAtTime(0.0001, T_MUSIC_IN);
-  musicGain.gain.exponentialRampToValueAtTime(MUSIC_LEVEL * 0.9, T_MUSIC_IN + 1.2);
-  musicGain.gain.setValueAtTime(MUSIC_LEVEL * 0.9, bt(-2));
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL, 0);
+  // Duck the 2-beat break so FIGHT! owns it, then slam back on the drop.
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL, bt(-2));
+  musicGain.gain.linearRampToValueAtTime(MUSIC_LEVEL * 0.55, bt(-1.8));
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL * 0.55, T_DROP - 0.02);
   musicGain.gain.linearRampToValueAtTime(MUSIC_LEVEL, T_DROP);
   musicGain.gain.setValueAtTime(MUSIC_LEVEL, T_KO - 0.01);
-  musicGain.gain.linearRampToValueAtTime(0, T_KO + 0.06);
-  musicFilter.frequency.setValueAtTime(380, 0);
-  musicFilter.frequency.setValueAtTime(380, T_MUSIC_IN);
-  musicFilter.frequency.exponentialRampToValueAtTime(1400, bt(-19));
-  musicFilter.frequency.exponentialRampToValueAtTime(19000, bt(-17));
+  musicGain.gain.linearRampToValueAtTime(0, T_KO + 0.05);
 
   // Part 2: the drop again under the logo, fading out with the end card.
   const b = actx.createBufferSource();
@@ -326,28 +325,33 @@ function scheduleMusic(): void {
   b.start(T_LOGO, MUSIC_DROP);
   b.stop(T_END + 1);
   musicGain.gain.setValueAtTime(MUSIC_LEVEL, T_LOGO);
-  musicGain.gain.setValueAtTime(MUSIC_LEVEL, bt(72));
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL, bt(48.5));
   musicGain.gain.linearRampToValueAtTime(0, T_END);
 
   // Designed hits
-  subBoom(0.35, 0.8, 70, 28, 2.4);
-  stinger('ko_impact', 0.35, { rate: 0.55, gain: 0.7 });
-  stinger('whiff_heavy', 2.55, { rate: 0.6, gain: 0.8 });
-  subBoom(2.62, 0.55, 60, 30, 1.6);
-  riser(bt(-4), bt(-2), 0.18);
+  stinger('ko_impact', 0, { gain: 0.9 });
+  subBoom(0, 0.9, 110, 28, 1.6);
   stinger('super_flash', bt(-2), { gain: 0.9 });
   subBoom(bt(-2), 0.7);
   announce('fight', bt(-1.45), 1.15);
   stinger('ko_impact', T_DROP, { gain: 0.9 });
   subBoom(T_DROP, 0.9, 110, 30, 1.4);
+  for (const n of WORD_BEATS) {
+    stinger('hit_heavy', bt(n), { gain: 0.8, rate: 0.85 });
+    subBoom(bt(n), 0.55, 90, 32, 0.7);
+  }
+  stinger('super_flash', bt(32), { gain: 0.8, rate: 0.8 });
+  subBoom(bt(32), 0.8, 70, 26, 1.4);
   stinger('ko_impact', T_KO, { gain: 1.0, rate: 0.8 });
   subBoom(T_KO, 1.0, 80, 24, 2.6);
-  riser(T_LOGO - 1.2, T_LOGO, 0.16);
+  riser(T_LOGO - 0.9, T_LOGO, 0.16);
   stinger('ko_impact', T_LOGO, { gain: 1.0 });
   stinger('ex_flash', T_LOGO, { gain: 0.9 });
   subBoom(T_LOGO, 1.0, 120, 26, 2.2);
-  stinger('parry_clang', bt(68), { gain: 0.55 });
 }
+
+/** Beats (from the drop) that get a full-screen word slam. */
+const WORD_BEATS = [6, 11, 14, 17];
 
 // ---------------------------------------------------------------------------
 // Matches: seeded CPU vs CPU (with optional forced super confirms)
@@ -441,7 +445,7 @@ function searchMoment(cfg: MatchCfg, want: Want, seedBase: number, minFrame = 40
         const age = f - pendingSuper.frame;
         if (pendingSuper.owner === want.owner && pendingSuper.frame >= minFrame) {
           if (want.kind === 'superKo' && victim.health <= 0 && age < 260) {
-            return { seed, frame: pendingSuper.frame };
+            return { seed, frame: f };
           }
           if (want.kind === 'superHit' && age === 150) {
             if (pendingSuper.hp - victim.health >= want.minDamage) return { seed, frame: pendingSuper.frame };
@@ -473,8 +477,10 @@ function searchMoment(cfg: MatchCfg, want: Want, seedBase: number, minFrame = 40
 // FX canvas drawing kit
 // ---------------------------------------------------------------------------
 
-function setFont(size: number, weight = 900, family = FONT): void {
-  fx.font = `${weight} ${size}px ${family}`;
+function setFont(size: number, _weight = 400, family = FONT): void {
+  // Anton and Press Start 2P ship a single 400 weight: never let the browser fake-bold them.
+  const px = family === MONO ? Math.round(size * 0.62) : size;
+  fx.font = `400 ${px}px ${family}`;
 }
 function spaced(px: number): void {
   (fx as unknown as { letterSpacing: string }).letterSpacing = `${px}px`;
@@ -576,36 +582,6 @@ function speedLines(seed: number, tl: number, color: string, alpha: number, dir:
   fx.restore();
 }
 
-/** Skewed slab with a feature name, sliding in from the left. */
-function featureSlab(text: string, sub: string, color: string, tl: number, dur: number): void {
-  const inT = easeOutExpo(clamp01(tl / 0.22));
-  const outT = clamp01((tl - (dur - 0.18)) / 0.18);
-  const x = lerp(-900, 0, inT) - outT * 1100;
-  const y = 742;
-  fx.save();
-  fx.translate(x, y);
-  fx.transform(1, 0, -0.32, 1, 0, 0);
-  const g = fx.createLinearGradient(0, 0, 980, 0);
-  g.addColorStop(0, hexA(color, 0.95));
-  g.addColorStop(0.75, hexA(color, 0.7));
-  g.addColorStop(1, hexA(color, 0));
-  fx.fillStyle = g;
-  fx.fillRect(0, 0, 980, 128);
-  fx.fillStyle = 'rgba(4,6,14,0.88)';
-  fx.fillRect(0, 128, 760, 46);
-  fx.fillStyle = '#ffffff';
-  fx.fillRect(0, 0, 980, 4);
-  fx.restore();
-  headline(text, x + 90, y + 66, 92, { align: 'left', fill: '#ffffff', stroke: 'rgba(0,0,0,0.55)', skew: -0.2 });
-  fx.save();
-  setFont(26, 700, MONO);
-  spaced(6);
-  fx.fillStyle = hexA(color, 1);
-  fx.textBaseline = 'middle';
-  fx.fillText(sub, x + 70, y + 152);
-  fx.restore();
-}
-
 /** Bottom-right super name plate for super showcase shots. */
 function superPlate(fighter: FighterId, tl: number, dur: number): void {
   const def = getFighterDef(fighter);
@@ -667,6 +643,8 @@ interface GameShot extends ShotBase {
   overlay?: (tl: number, dur: number, shot: GameShot, live: LiveGame) => void;
   cutFlash?: boolean;
   tint?: string;
+  /** Hide the in-game round banner (K.O. / WINS) so the trailer's own slam owns the moment. */
+  hideBanner?: boolean;
 }
 
 interface CardShot extends ShotBase {
@@ -683,6 +661,9 @@ interface LiveGame {
   camY: number;
   zoomNow: number;
   superOwnerSeen: PlayerIndex | null;
+  /** Impact punch-in (decays every frame) and the hitstop seen last tick. */
+  punch: number;
+  prevHitstop: number;
 }
 
 // ---- Card renderers -------------------------------------------------------
@@ -845,36 +826,6 @@ function warningTape(tl: number, y: number): void {
   fx.restore();
 }
 
-function bootCard(tl: number): void {
-  fx.fillStyle = '#000';
-  fx.fillRect(0, 0, W, H);
-  const line1 = '> SYSTEM READY // INSERT COIN';
-  const typed = Math.floor(clamp01((tl - 0.35) / 1.1) * line1.length);
-  fx.save();
-  setFont(34, 700, MONO);
-  spaced(6);
-  fx.textAlign = 'left';
-  fx.textBaseline = 'middle';
-  fx.fillStyle = '#5ff2ff';
-  fx.shadowColor = '#00e5ff';
-  fx.shadowBlur = 18;
-  const x0 = W / 2 - 360;
-  fx.fillText(line1.slice(0, typed), x0, H / 2);
-  const caret = Math.floor(tl * 4) % 2 === 0;
-  if (caret) {
-    const w = fx.measureText(line1.slice(0, typed)).width;
-    fx.fillRect(x0 + w + 8, H / 2 - 18, 18, 36);
-  }
-  fx.restore();
-  // power-on line
-  const p = clamp01(tl / 0.25);
-  if (p < 1) {
-    fx.fillStyle = `rgba(200,255,255,${1 - p})`;
-    fx.fillRect(W / 2 - (W / 2) * p, H / 2 - 2, W * p, 4);
-  }
-  scanlines(0.25);
-}
-
 function fightCard(tl: number): void {
   fx.fillStyle = '#000';
   fx.fillRect(0, 0, W, H);
@@ -1017,35 +968,74 @@ function logoCard(tl: number, dur: number): void {
   flash('#000000', fadeOut);
 }
 
-function tagline(text: string, sub?: string) {
+/** Full-screen one-word slam on a single beat. */
+function wordCard(text: string, color: string, sub: string) {
   return (tl: number, dur: number): void => {
-    const a = clamp01(tl / 0.35) * (1 - clamp01((tl - (dur - 0.3)) / 0.3));
-    const spread = 18 + tl * 6;
+    const k = clamp01(tl / dur);
+    fx.fillStyle = '#05060c';
+    fx.fillRect(0, 0, W, H);
+    // diagonal accent bands sweeping across
     fx.save();
-    fx.globalAlpha = a;
-    setFont(70, 900);
-    spaced(spread);
-    fx.textAlign = 'center';
-    fx.textBaseline = 'middle';
-    fx.shadowColor = 'rgba(0,0,0,0.9)';
-    fx.shadowBlur = 24;
+    fx.translate(W / 2, H / 2);
+    fx.transform(1, 0, -0.45, 1, 0, 0);
+    const sweep = lerp(-260, 260, easeOutExpo(k));
+    fx.fillStyle = hexA(color, 0.9);
+    fx.fillRect(-W + sweep, -H / 2 + 300, W * 2, 300);
     fx.fillStyle = '#ffffff';
-    fx.fillText(text, W / 2 + spread / 2, H / 2);
-    if (sub) {
-      setFont(26, 700, MONO);
-      spaced(10);
-      fx.fillStyle = 'rgba(95,242,255,0.9)';
-      fx.fillText(sub, W / 2 + 5, H / 2 + 74);
-    }
+    fx.fillRect(-W - sweep * 1.4, -H / 2 + 286, W * 2, 6);
+    fx.fillRect(-W - sweep * 1.4, -H / 2 + 610, W * 2, 3);
     fx.restore();
+    speedLines(text.length * 13, tl, color, 0.7, 1, 34);
+    const shake = (1 - clamp01(tl / 0.2)) * 22;
+    const sx = (hash(Math.floor(tl * 60) * 3) - 0.5) * shake;
+    const sy = (hash(Math.floor(tl * 60) * 7 + 1) - 0.5) * shake;
+    const sc = lerp(1.9, 1, easeOutExpo(clamp01(tl / 0.09))) + tl * 0.18;
+    headline(text, W / 2 + sx + 10, H / 2 + sy + 14, 300, { fill: '#000000', scale: sc, spacing: 6 });
+    headline(text, W / 2 + sx, H / 2 + sy, 300, {
+      fill: '#ffffff',
+      scale: sc,
+      split: lerp(34, 8, clamp01(tl / 0.2)),
+      spacing: 6,
+    });
+    fx.save();
+    setFont(30, 400, MONO);
+    spaced(6);
+    fx.textAlign = 'center';
+    fx.fillStyle = '#ffffff';
+    fx.globalAlpha = clamp01((tl - 0.06) / 0.08);
+    fx.fillText(sub, W / 2, H / 2 + 230);
+    fx.restore();
+    scanlines(0.12);
+    flash('#ffffff', 0.9 - clamp01(tl / 0.07));
   };
+}
+
+/** Small fighter name stamp for the combo barrage. */
+function nameStamp(a: FighterId, b: FighterId, tl: number): void {
+  const da = getFighterDef(a);
+  const db = getFighterDef(b);
+  const inT = easeOutExpo(clamp01(tl / 0.15));
+  const x = lerp(-500, 64, inT);
+  fx.save();
+  fx.translate(x, H - 150);
+  fx.transform(1, 0, -0.3, 1, 0, 0);
+  fx.fillStyle = 'rgba(3,5,12,0.82)';
+  fx.fillRect(0, 0, 560, 74);
+  fx.fillStyle = da.accentColor;
+  fx.fillRect(0, 0, 10, 74);
+  fx.restore();
+  headline(da.name, x + 44, H - 112, 56, { align: 'left', fill: da.accentColor, skew: -0.12 });
+  fx.save();
+  setFont(56);
+  const wa = fx.measureText(da.name).width;
+  fx.restore();
+  headline('VS', x + 64 + wa, H - 112, 34, { align: 'left', fill: 'rgba(255,255,255,0.7)', skew: -0.12 });
+  headline(db.name, x + 120 + wa, H - 112, 56, { align: 'left', fill: db.accentColor, skew: -0.12 });
 }
 
 // ---- The edit --------------------------------------------------------------
 
-const SUPER_ZOOM = (tl: number): number => 1.12 + tl * 0.06;
-
-function superShot(start: number, end: number, p1: FighterId, p2: FighterId, stage: StageId, seed: number): GameShot {
+function superShot(start: number, end: number, p1: FighterId, p2: FighterId, stage: StageId, seed: number, lead = 0.05): GameShot {
   return {
     kind: 'game',
     start,
@@ -1053,163 +1043,117 @@ function superShot(start: number, end: number, p1: FighterId, p2: FighterId, sta
     match: { p1, p2, stage, meter: [MAX_SUPER_METER, 0], forceSuper: 0, diff: ['hard', 'easy'] },
     seed,
     want: { kind: 'superHit', owner: 0, minDamage: 120 },
-    eventAt: start + 0.12,
+    eventAt: start + lead,
     hud: false,
     sfx: true,
-    announcer: ['super'],
-    cam: { zoom: SUPER_ZOOM, focus: 'mid' },
+    announcer: [],
+    cam: { zoom: (tl) => 1.16 + tl * 0.08, focus: 'mid' },
     cutFlash: true,
     overlay: (tl, dur) => {
       superPlate(p1, tl, dur);
-      vignette(0.45);
+      vignette(0.5);
+      scanlines(0.06);
+    },
+  };
+}
+
+function comboShot(n0: number, n1: number, p1: FighterId, p2: FighterId, stage: StageId, seed: number, hud: boolean, min = 3): GameShot {
+  return {
+    kind: 'game',
+    start: bt(n0),
+    end: bt(n1),
+    match: { p1, p2, stage, meter: [70, 70] },
+    seed,
+    want: { kind: 'combo', min },
+    eventAt: bt(n0) + 0.1,
+    hud,
+    sfx: true,
+    announcer: ['counter'],
+    cutFlash: true,
+    cam: { zoom: (tl) => (hud ? 1.0 : 1.2 + tl * 0.06), focus: 'mid' },
+    overlay: (tl) => {
+      if (!hud) nameStamp(p1, p2, tl);
+      vignette(0.4);
+      scanlines(0.06);
     },
   };
 }
 
 function buildShots(): Shot[] {
   const shots: Shot[] = [];
-  // ---- Cold open ----
-  shots.push({ kind: 'card', start: 0, end: 2.6, draw: (tl) => bootCard(tl) });
-  shots.push({
-    kind: 'game',
-    start: 2.6,
-    end: T_MUSIC_IN,
-    match: { p1: 'kael', p2: 'yumi', stage: 'neon_rooftop', idle: true },
-    seed: 1,
-    warmup: 120,
-    hud: false,
-    letterbox: 1,
-    cam: { zoom: (tl) => 1.04 + tl * 0.05, focus: 'mid', anchorY: 0.55 },
-    overlay: (tl, dur) => {
-      tagline('THE CITY NEVER SLEEPS')(tl, dur);
-      flash('#000000', 1 - clamp01(tl / 0.6));
-    },
-  });
-  // ---- Filtered build: taglines over slow-motion fights ----
-  shots.push({
-    kind: 'game',
-    start: bt(-35),
-    end: bt(-28),
-    match: { p1: 'yumi', p2: 'nyx', stage: 'astral_observatory' },
-    seed: 101,
-    want: { kind: 'combo', min: 3 },
-    eventAt: bt(-33),
-    speed: () => 0.4,
-    hud: false,
-    sfx: true,
-    letterbox: 1,
-    cam: { zoom: (tl) => 1.18 + tl * 0.03, focus: 'mid' },
-    overlay: tagline('SEVEN FIGHTERS'),
-  });
-  shots.push({
-    kind: 'game',
-    start: bt(-28),
-    end: bt(-22),
-    match: { p1: 'gaius', p2: 'raja', stage: 'bangkok_neon_ring' },
-    seed: 202,
-    want: { kind: 'combo', min: 3 },
-    eventAt: bt(-26.5),
-    speed: () => 0.4,
-    hud: false,
-    sfx: true,
-    letterbox: 1,
-    cam: { zoom: (tl) => 1.22 - tl * 0.03, focus: 'mid' },
-    overlay: tagline('SEVEN ARENAS'),
-  });
-  shots.push({
-    kind: 'game',
-    start: bt(-22),
-    end: bt(-18),
-    match: { p1: 'kage', p2: 'kurogane', stage: 'crimson_citadel', idle: true },
-    seed: 303,
-    warmup: 90,
-    hud: false,
-    letterbox: 1,
-    tint: 'rgba(255,0,30,0.16)',
-    cam: { zoom: (tl) => 1.7 + tl * 0.12, focus: 1, anchorY: 0.5 },
-    overlay: tagline('ONE FINAL BOSS'),
-  });
-  // ---- Roster ----
-  const roster = ROSTER_ORDER.filter((id) => id !== 'kurogane');
-  roster.forEach((id, i) => {
-    shots.push({ kind: 'card', start: bt(-18 + i * 2), end: bt(-16 + i * 2), draw: rosterCard(id, i, 7, false) });
-  });
-  shots.push({ kind: 'card', start: bt(-6), end: bt(-2), draw: rosterCard('kurogane', 6, 7, true) });
+  const word = (n: number, text: string, color: string, sub: string) =>
+    shots.push({ kind: 'card', start: bt(n), end: bt(n + 1), draw: wordCard(text, color, sub) });
+
+  // ---- Cold open: land straight on a boss super impact ----
+  const cold = superShot(0, bt(-2), 'kurogane', 'yumi', 'crimson_citadel', 7, -0.75);
+  cold.speed = (tl) => (tl < 0.5 ? 0.55 : 0.3);
+  cold.overlay = (tl) => {
+    vignette(0.6);
+    scanlines(0.08);
+    flash('#ffffff', 0.6 - clamp01(tl / 0.12) * 0.6);
+  };
+  shots.push(cold);
   shots.push({ kind: 'card', start: bt(-2), end: bt(0), draw: (tl) => fightCard(tl) });
 
-  // ---- The drop: gameplay montage ----
+  // ---- The drop: combo barrage, one cut every 2 beats ----
+  shots.push(comboShot(0, 2, 'kael', 'yumi', 'neon_rooftop', 11, true, 4));
+  shots.push(comboShot(2, 4, 'yumi', 'gaius', 'shibuya_skyrail', 21, false, 4));
+  shots.push(comboShot(4, 6, 'gaius', 'raja', 'ironclad_foundry', 202, false));
+  word(6, '7 FIGHTERS', '#00e5ff', 'EVERY ONE A WRECKING BALL');
+  shots.push(comboShot(7, 9, 'nyx', 'kage', 'astral_observatory', 101, false));
   shots.push({
     kind: 'game',
-    start: bt(0),
-    end: bt(8),
-    match: { p1: 'kael', p2: 'yumi', stage: 'neon_rooftop', meter: [60, 60] },
-    seed: 11,
-    want: { kind: 'combo', min: 4 },
-    eventAt: bt(0.25),
+    start: bt(9),
+    end: bt(11),
+    match: { p1: 'raja', p2: 'nyx', stage: 'bangkok_neon_ring', meter: [100, 30], diff: ['hard', 'normal'] },
+    seed: 41,
+    want: { kind: 'callout', text: 'EX!' },
+    eventAt: bt(9) + 0.15,
     hud: true,
     sfx: true,
-    announcer: ['counter', 'super'],
     cutFlash: true,
-    cam: { zoom: (tl) => 1.0 + Math.max(0, 0.08 - tl * 0.2), focus: 'mid' },
+    overlay: () => {
+      vignette(0.4);
+      scanlines(0.06);
+    },
   });
+  word(11, 'PARRY', '#5cf2b8', 'READ IT. STOP IT.');
   shots.push({
     kind: 'game',
-    start: bt(8),
-    end: bt(16),
-    match: { p1: 'yumi', p2: 'gaius', stage: 'shibuya_skyrail', meter: [50, 40] },
-    seed: 21,
-    want: { kind: 'combo', min: 5 },
-    eventAt: bt(8.5),
-    hud: true,
-    sfx: true,
-    announcer: ['counter'],
-    cutFlash: true,
-    overlay: (tl, dur) => featureSlab('GATLING COMBOS', 'LIGHT > HEAVY > SPECIAL > SUPER', '#00e5ff', tl, dur),
-  });
-  shots.push({
-    kind: 'game',
-    start: bt(16),
-    end: bt(20),
+    start: bt(12),
+    end: bt(14),
     match: { p1: 'kage', p2: 'nyx', stage: 'midnight_bamboo_shrine', meter: [40, 40] },
     seed: 31,
     want: { kind: 'callout', text: 'PARRY!' },
-    eventAt: bt(17),
-    speed: (tl) => (tl > bt(17) - bt(16) - 0.05 && tl < bt(18.5) - bt(16) ? 0.45 : 1),
-    hud: true,
+    eventAt: bt(12) + 0.25,
+    speed: (tl) => (tl > 0.2 && tl < 0.75 ? 0.35 : 1),
+    hud: false,
     sfx: true,
     cutFlash: true,
-    overlay: (tl, dur) => featureSlab('PERFECT PARRY', 'TAP FORWARD ON THE HIT · TURN IT AROUND', '#5cf2b8', tl, dur),
+    cam: { zoom: (tl) => 1.3 + tl * 0.1, focus: 'mid' },
+    overlay: (tl) => {
+      nameStamp('kage', 'nyx', tl);
+      vignette(0.5);
+      scanlines(0.06);
+    },
   });
+  word(14, 'PUNISH', '#ffb52e', 'MAKE THEM PAY');
+  shots.push(comboShot(15, 17, 'kael', 'kage', 'neon_rooftop', 61, true, 5));
+  word(17, 'UNLEASH', '#ff2a4d', 'ONE SUPER PER FIGHTER. ALL OF THEM BRUTAL.');
+
+  // ---- Super barrage ----
+  shots.push(superShot(bt(18), bt(21), 'gaius', 'kage', 'ironclad_foundry', 51));
+  shots.push(superShot(bt(21), bt(23), 'nyx', 'raja', 'astral_observatory', 61));
+  shots.push(superShot(bt(23), bt(25), 'kage', 'yumi', 'midnight_bamboo_shrine', 71));
+  shots.push(superShot(bt(25), bt(27), 'yumi', 'kael', 'shibuya_skyrail', 81));
+  shots.push(superShot(bt(27), bt(29), 'raja', 'gaius', 'bangkok_neon_ring', 91));
+  shots.push(superShot(bt(29), bt(32), 'kael', 'nyx', 'neon_rooftop', 111));
+
+  // ---- Final boss ----
+  shots.push({ kind: 'card', start: bt(32), end: bt(34), draw: rosterCard('kurogane', 6, 7, true) });
   shots.push({
     kind: 'game',
-    start: bt(20),
-    end: bt(24),
-    match: { p1: 'raja', p2: 'kael', stage: 'bangkok_neon_ring', meter: [100, 30], diff: ['hard', 'normal'] },
-    seed: 41,
-    want: { kind: 'callout', text: 'EX!' },
-    eventAt: bt(20.5),
-    hud: true,
-    sfx: true,
-    cutFlash: true,
-    overlay: (tl, dur) => featureSlab('EX OVERDRIVE', 'BURN METER · POWER UP YOUR SPECIALS', '#ffb52e', tl, dur),
-  });
-  // Super showcase
-  const s0 = superShot(bt(24), bt(32), 'gaius', 'kage', 'ironclad_foundry', 51);
-  const baseOverlay = s0.overlay!;
-  s0.overlay = (tl, dur, shot, live) => {
-    baseOverlay(tl, dur, shot, live);
-    if (tl > 0.9) featureSlab('CINEMATIC SUPERS', 'EVERY FIGHTER · ONE-OF-A-KIND FINISHER', '#ff3b5c', tl - 0.9, dur - 0.9);
-  };
-  shots.push(s0);
-  shots.push(superShot(bt(32), bt(36), 'nyx', 'raja', 'astral_observatory', 61));
-  shots.push(superShot(bt(36), bt(40), 'kage', 'yumi', 'midnight_bamboo_shrine', 71));
-  shots.push(superShot(bt(40), bt(44), 'yumi', 'kael', 'shibuya_skyrail', 81));
-  shots.push(superShot(bt(44), bt(48), 'raja', 'gaius', 'bangkok_neon_ring', 91));
-  shots.push(superShot(bt(48), bt(52), 'kael', 'nyx', 'neon_rooftop', 111));
-  // Final boss finisher: Kurogane's super K.O. lands on the K.O. hit.
-  shots.push({
-    kind: 'game',
-    start: bt(52),
+    start: bt(34),
     end: T_LOGO,
     match: {
       p1: 'kael',
@@ -1222,27 +1166,29 @@ function buildShots(): Shot[] {
     },
     seed: 131,
     want: { kind: 'superKo', owner: 1 },
-    eventAt: bt(54),
+    eventAt: T_KO,
+    hideBanner: true,
     speed: (tl, dur) => {
-      const ko = T_KO - bt(52);
+      const ko = T_KO - bt(34);
       if (tl < ko - 0.05) return 1;
-      return tl < dur - 0.9 ? 0.32 : 0.15;
+      return tl < dur - 0.5 ? 0.3 : 0.15;
     },
     hud: true,
     boss: true,
     sfx: true,
-    announcer: ['super', 'ko'],
+    announcer: ['ko'],
     cutFlash: true,
     cam: {
       zoom: (tl) => {
-        const ko = T_KO - bt(52);
-        return tl < ko ? 1.0 : 1.0 + easeOutExpo(clamp01((tl - ko) / 0.6)) * 0.4;
+        const ko = T_KO - bt(34);
+        return tl < ko ? 1.0 : 1.0 + easeOutExpo(clamp01((tl - ko) / 0.5)) * 0.4;
       },
       focus: 0,
     },
     overlay: (tl) => {
-      if (tl < 1.6) featureSlab('FINAL BOSS', 'KUROGANE · THE CRIMSON CITADEL', '#ff2a3d', tl, 1.6);
-      const ko = T_KO - bt(52);
+      vignette(0.4);
+      scanlines(0.06);
+      const ko = T_KO - bt(34);
       if (tl >= ko) {
         const k = tl - ko;
         flash('#ffffff', 0.95 - clamp01(k / 0.12));
@@ -1255,7 +1201,7 @@ function buildShots(): Shot[] {
         g.addColorStop(0, '#ffffff');
         g.addColorStop(0.5, '#ff6b6b');
         g.addColorStop(1, '#b3001b');
-        headline('K.O.', W / 2, H / 2, 360, {
+        headline('K.O.', W / 2, H / 2, 380, {
           fill: g,
           scale: lerp(2.0, 1, easeOutExpo(clamp01(k / 0.15))) + k * 0.05,
           split: lerp(30, 5, clamp01(k / 0.3)),
@@ -1267,7 +1213,7 @@ function buildShots(): Shot[] {
       }
     },
   });
-  // Logo end card over the Neo Tokyo standoff.
+  // ---- Logo end card over the Neo Tokyo standoff ----
   shots.push({
     kind: 'game',
     start: T_LOGO,
@@ -1277,7 +1223,10 @@ function buildShots(): Shot[] {
     warmup: 60,
     hud: false,
     cam: { zoom: (tl) => 1.1 + tl * 0.02, focus: 'mid', anchorY: 0.62 },
-    overlay: (tl, dur) => logoCard(tl, dur),
+    overlay: (tl, dur) => {
+      logoCard(tl, dur);
+      scanlines(0.05);
+    },
   });
   return shots;
 }
@@ -1345,7 +1294,7 @@ async function enterShot(shot: Shot): Promise<void> {
     match.step();
     renderer.ingestSimulationTick(match.state);
   }
-  live = { match, acc: 0, camX: -1, camY: -1, zoomNow: 1, superOwnerSeen: null };
+  live = { match, acc: 0, camX: -1, camY: -1, zoomNow: 1, superOwnerSeen: null, punch: 0, prevHitstop: 0 };
   allowedAnnouncer = new Set(shot.announcer ?? []);
   gameSfxOn = !!shot.sfx;
   gameAudio.setSfxEnabled(gameSfxOn);
@@ -1359,7 +1308,11 @@ async function enterShot(shot: Shot): Promise<void> {
 }
 
 function applyCamera(shot: GameShot, lg: LiveGame, tl: number, dur: number): void {
-  const z = shot.cam?.zoom ? shot.cam.zoom(tl, dur) : 1;
+  const punch = lg.punch;
+  lg.punch *= 0.8;
+  const z = (shot.cam?.zoom ? shot.cam.zoom(tl, dur) : 1) * (1 + punch);
+  const shakeX = punch > 0.004 ? (hash(Math.floor(tl * 600)) - 0.5) * punch * 520 : 0;
+  const shakeY = punch > 0.004 ? (hash(Math.floor(tl * 600) + 77) - 0.5) * punch * 360 : 0;
   const s = lg.match.state;
   let focus = shot.cam?.focus ?? 'mid';
   if (focus === 'super') focus = s.superFlashOwner ?? lg.superOwnerSeen ?? 'mid';
@@ -1389,8 +1342,8 @@ function applyCamera(shot: GameShot, lg: LiveGame, tl: number, dur: number): voi
   let ty = sy - H / 2 - (lg.camY - H / 2) * z;
   const mx = ((z - 1) * W) / 2;
   const my = ((z - 1) * H) / 2;
-  tx = Math.max(-mx, Math.min(mx, tx));
-  ty = Math.max(-my, Math.min(my, ty));
+  tx = Math.max(-mx, Math.min(mx, tx + shakeX));
+  ty = Math.max(-my, Math.min(my, ty + shakeY));
   gameCanvas.style.transform = z === 1 ? 'none' : `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${z.toFixed(4)})`;
 }
 
@@ -1422,9 +1375,20 @@ async function renderFrame(i: number): Promise<void> {
       if (gameSfxOn) gameAudio.handleStepEvents(prev, lg.match.state);
       renderer.ingestSimulationTick(lg.match.state);
       if (lg.match.state.superFlashOwner !== null) lg.superOwnerSeen = lg.match.state.superFlashOwner;
+      const hs = lg.match.state.hitstopFrames;
+      if (hs > 0 && lg.prevHitstop === 0) lg.punch = Math.max(lg.punch, Math.min(0.1, 0.008 * hs + 0.02));
+      lg.prevHitstop = hs;
     }
   }
-  renderer.render(lg.match.state);
+  const st = lg.match.state;
+  if (shot.hideBanner) {
+    const banner = st.banner;
+    st.banner = null;
+    renderer.render(st);
+    st.banner = banner;
+  } else {
+    renderer.render(st);
+  }
   if (shot.hud) hud.updateFightHud(lg.match.state, hudSnapshot(lg.match.state, !!shot.boss));
   applyCamera(shot, lg, tl, dur);
 
