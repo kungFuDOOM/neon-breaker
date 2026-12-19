@@ -253,6 +253,9 @@ export function computeAiInput(
   const isZoner = selfDef.archetype === 'ZONER';
   const isNinja = selfDef.archetype === 'NINJA';
   const isMuayThai = selfDef.archetype === 'MUAY THAI';
+  const isTrickster = selfDef.archetype === 'TRICKSTER';
+  const isWarden = selfDef.archetype === 'WARDEN';
+  const isValkyrie = selfDef.archetype === 'VALKYRIE';
   const isBoss = selfDef.archetype === 'BOSS';
 
   if (self.state === 'ko' || self.state === 'victory') {
@@ -412,7 +415,7 @@ export function computeAiInput(
     ) {
       if (
         self.superMeter >= MAX_SUPER_METER &&
-        dist < (isBoss ? 520 : isZoner ? 340 : isMuayThai ? 220 : 190) &&
+        dist < (isBoss ? 520 : isZoner || isWarden ? 360 : isMuayThai || isValkyrie ? 240 : 200) &&
         nextRand(ai) < tuning.superUseChance
       ) {
         input.super = true;
@@ -496,6 +499,36 @@ export function computeAiInput(
           } else {
             input.special1 = true;
             ai.projectileCooldown = 44;
+          }
+        } else if (isTrickster) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          if (dist < 145 && nextRand(ai) < 0.62) {
+            input.special2 = true;
+          } else {
+            input.special1 = true;
+            ai.projectileCooldown = 30;
+          }
+        } else if (isWarden) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          if (dist < 145 && nextRand(ai) < 0.56) {
+            input.special2 = true;
+          } else {
+            input.special1 = true;
+            ai.projectileCooldown = 36;
+          }
+        } else if (isValkyrie) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          if (dist < 155 && nextRand(ai) < 0.58) {
+            input.special2 = true;
+          } else {
+            input.special1 = true;
+            ai.projectileCooldown = 34;
           }
         } else if (dist < 130 && nextRand(ai) < (isPower ? 0.72 : 0.55)) {
           if (useEx) {
@@ -644,6 +677,24 @@ export function computeAiInput(
           }
           return input;
         }
+        if (isWarden) {
+          // Soren shuts down jump-ins with rising Cryo Halberd / EX Glacial Counter or long halberd poke!
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.7) {
+            input.exBtn = true;
+            input.special2 = true;
+          } else {
+            input.special2 = true;
+          }
+          return input;
+        }
+        if (isValkyrie) {
+          // Mira intercepts jump-ins with ascending Solar Jet-Boot Drive!
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.65) {
+            input.exBtn = true;
+          }
+          input.special2 = true;
+          return input;
+        }
         if (
           self.superMeter >= EX_METER_COST &&
           nextRand(ai) < tuning.exUseChance * 0.6
@@ -719,10 +770,21 @@ export function computeAiInput(
         }
         return input;
       } else if (
+        isWarden &&
+        self.superMeter >= EX_METER_COST &&
+        dist < 185 &&
+        oppAttackingClose &&
+        nextRand(ai) < tuning.exUseChance * 0.6
+      ) {
+        // Soren freezes incoming close pressure with invulnerable EX Glacial Pillar counter!
+        input.exBtn = true;
+        input.special2 = true;
+        return input;
+      } else if (
         ai.dashCooldown <= 0 &&
         oppAttackingClose &&
         dist < 110 &&
-        nextRand(ai) < tuning.dashChance * (isZoner ? 0.85 : 0.45)
+        nextRand(ai) < tuning.dashChance * (isZoner || isWarden ? 0.85 : isTrickster ? 0.65 : 0.45)
       ) {
         // Backdash to evade pressure with strike invulnerability.
         ai.dashCooldown = 38;
@@ -787,7 +849,15 @@ export function computeAiInput(
     }
 
     // 3. Super punish / burst when meter is full and opponent is grounded in range.
-    const superRange = isBoss ? 680 : isZoner ? 440 : isNinja ? 360 : isMuayThai ? 270 : 220;
+    const superRange = isBoss
+      ? 680
+      : isZoner || isWarden
+        ? 440
+        : isNinja || isTrickster
+          ? 360
+          : isMuayThai || isValkyrie
+            ? 280
+            : 220;
     if (
       ai.intentFrames <= 0 &&
       self.superMeter >= MAX_SUPER_METER &&
@@ -893,6 +963,59 @@ export function computeAiInput(
           } else {
             ai.intent = 'retreat';
             ai.intentFrames = randRangeInt(ai, 10, 16);
+          }
+        } else if (isTrickster) {
+          // VEX Trickster: closes distance explosively with Volt Whip arcs, forward dashes, and blitz pressure!
+          if (ai.projectileCooldown <= 0 && roll < 0.34 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 34, 54);
+            return input;
+          } else if (ai.dashCooldown <= 0 && roll < 0.72) {
+            ai.dashCooldown = randRangeInt(ai, 20, 34);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 12, 22);
+          }
+        } else if (isWarden) {
+          // SOREN Warden: controls long range with piercing Cryo Lances and disciplined spacing.
+          if (ai.projectileCooldown <= 0 && roll < 0.54 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 36, 58);
+            return input;
+          } else if (roll < 0.78) {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 12, 20);
+          } else {
+            ai.intent = 'retreat';
+            ai.intentFrames = randRangeInt(ai, 10, 16);
+          }
+        } else if (isValkyrie) {
+          // MIRA Valkyrie: rains Solar Chakrams from afar and launches aerial jet-boot jump-ins!
+          if (ai.projectileCooldown <= 0 && roll < 0.42 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 38, 60);
+            return input;
+          } else if (roll < 0.66) {
+            ai.intent = 'jumpForward';
+            ai.intentFrames = 5;
+          } else if (ai.dashCooldown <= 0 && roll < 0.84) {
+            ai.dashCooldown = randRangeInt(ai, 26, 42);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 14, 22);
           }
         } else if (ai.projectileCooldown <= 0 && roll < 0.34 * tuning.aggression) {
           if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
@@ -1022,6 +1145,66 @@ export function computeAiInput(
             ai.intentFrames = randRangeInt(ai, 12, 22);
           } else {
             ai.intent = 'retreat';
+            ai.intentFrames = randRangeInt(ai, 10, 18);
+          }
+        } else if (isTrickster) {
+          // VEX Trickster: erratic high-speed dash-ins, plasma tonfa pokes, and spark-rush mixups!
+          if (ai.dashCooldown <= 0 && roll < 0.34) {
+            ai.dashCooldown = randRangeInt(ai, 20, 34);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else if (roll < 0.56 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            return input;
+          } else if (roll < 0.76) {
+            ai.queuedButton = nextRand(ai) < 0.5 ? 'sweep' : 'kick';
+            ai.queuedDelay = randRangeInt(ai, 1, 2);
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 10, 18);
+          }
+        } else if (isWarden) {
+          // SOREN Warden: dominates mid-range with long cryo-halberd sweeps, ice lances, and counter spacing!
+          if (roll < 0.34 * tuning.aggression) {
+            ai.queuedButton = nextRand(ai) < 0.55 ? 'heavy' : 'kick';
+            ai.queuedDelay = randRangeInt(ai, 1, 3);
+          } else if (ai.projectileCooldown <= 0 && dist > 155 && roll < 0.58 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 36, 58);
+            return input;
+          } else if (roll < 0.78) {
+            ai.intent = 'retreat';
+            ai.intentFrames = randRangeInt(ai, 10, 18);
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 10, 16);
+          }
+        } else if (isValkyrie) {
+          // MIRA Valkyrie: aerial jet-boot jump-ins, chakram zoning, and fast kick pokes!
+          if (roll < 0.28 * tuning.aggression) {
+            ai.intent = 'jumpForward';
+            ai.intentFrames = 5;
+          } else if (roll < 0.52 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            return input;
+          } else if (ai.projectileCooldown <= 0 && roll < 0.7 * tuning.aggression) {
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 38, 60);
+            return input;
+          } else if (roll < 0.86) {
+            ai.queuedButton = nextRand(ai) < 0.55 ? 'kick' : 'heavy';
+            ai.queuedDelay = randRangeInt(ai, 1, 3);
+          } else {
+            ai.intent = 'approach';
             ai.intentFrames = randRangeInt(ai, 10, 18);
           }
         } else if (isPower && roll < 0.24 * tuning.aggression) {

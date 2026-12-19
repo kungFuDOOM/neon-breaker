@@ -1300,7 +1300,13 @@ class NeonBreakerApp {
     }
 
     // Render crisp Canvas + update live HUD bars or live preview canvases
-    this.renderer.render(this.state);
+    const matchEndModalVisible =
+      this.screen === 'playing' &&
+      this.state.phase === 'matchEnd' &&
+      this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES;
+    this.renderer.render(this.state, {
+      suppressMatchEndBanner: matchEndModalVisible,
+    });
     if (this.screen === 'playing') {
       this.hud.updateFightHud(this.state, this.buildUiSnapshot());
     } else if (this.screen === 'title' || this.screen === 'select') {

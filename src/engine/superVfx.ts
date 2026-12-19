@@ -533,6 +533,15 @@ export function drawSuperBackVfx(
     case 'kurogane':
       kuroganeBack(ctx, sf, choreo);
       break;
+    case 'vex':
+      vexBack(ctx, sf, choreo);
+      break;
+    case 'soren':
+      sorenBack(ctx, sf, choreo);
+      break;
+    case 'mira':
+      miraBack(ctx, sf, choreo);
+      break;
   }
   ctx.restore();
 }
@@ -573,6 +582,15 @@ export function drawSuperFrontVfx(
       break;
     case 'kurogane':
       kuroganeFront(ctx, sf, choreo);
+      break;
+    case 'vex':
+      vexFront(ctx, sf, choreo);
+      break;
+    case 'soren':
+      sorenFront(ctx, sf, choreo);
+      break;
+    case 'mira':
+      miraFront(ctx, sf, choreo);
       break;
   }
   drawLoadupFront(ctx, sf, choreo);
@@ -2036,6 +2054,29 @@ export function drawSuperCutInMotif(
       fillStar(ctx, left + width * 0.82, cy, 44, 80, 14, elapsed * 0.04, p.secondary, 0.3);
       strokeBolt(ctx, left, top + 10, left + width, top + height - 10, 26, 16, Math.floor(elapsed / 2), p.primary, 2.5, 0.45);
       break;
+    case 'vex':
+      for (let k = 0; k < 5; k++) {
+        const yOff = top + ((k + 0.5) / 5) * height;
+        strokeBolt(ctx, left, yOff, left + width, yOff + (k % 2 === 0 ? -12 : 12), 20, 11, Math.floor(elapsed / 2) + k * 7, k % 2 === 0 ? p.primary : p.secondary, 2.5, 0.42);
+      }
+      fillStar(ctx, left + width * 0.84, cy, 12, 58, 6, elapsed * 0.14, p.hot, 0.45);
+      break;
+    case 'soren':
+      for (let i = 0; i < 16; i++) {
+        const x = left + ((i / 16) * width + elapsed * 4) % width;
+        const y = top + 10 + hash(i + 19) * (height - 20);
+        fillStar(ctx, x, y, 2, 10 + (i % 3) * 4, 6, elapsed * 0.05 + i, i % 2 === 0 ? p.primary : p.hot, 0.42);
+      }
+      strokeRing(ctx, left + width * 0.82, cy, 46, 2.5, p.secondary, 0.45);
+      break;
+    case 'mira':
+      strokeRing(ctx, left + width * 0.82, cy, 48, 4, p.secondary, 0.5);
+      strokeRing(ctx, left + width * 0.82, cy, 34, 2.5, p.primary, 0.55);
+      for (let i = 0; i < 10; i++) {
+        const x = left + ((i / 10) * width + elapsed * 10) % width;
+        fillDiamond(ctx, x, cy + Math.sin(elapsed * 0.25 + i) * 28, 22, 8, -0.35, i % 2 === 0 ? p.secondary : p.primary, 0.36);
+      }
+      break;
   }
   ctx.restore();
 }
@@ -2283,6 +2324,15 @@ function drawSuperArenaBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, s
     case 'kurogane':
       kuroganeStormArena(ctx, sf, c, scene, k);
       break;
+    case 'vex':
+      vexRailArena(ctx, sf, c, scene, k);
+      break;
+    case 'soren':
+      sorenGlacierArena(ctx, sf, c, scene, k);
+      break;
+    case 'mira':
+      miraSolarArena(ctx, sf, c, scene, k);
+      break;
   }
   ctx.globalCompositeOperation = 'source-over';
 }
@@ -2312,6 +2362,15 @@ function drawSuperArenaFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, 
       break;
     case 'kurogane':
       kuroganeJudgmentSplit(ctx, sf, c, scene);
+      break;
+    case 'vex':
+      vexEmpOverload(ctx, sf, c, scene);
+      break;
+    case 'soren':
+      sorenZeroShatter(ctx, sf, c, scene);
+      break;
+    case 'mira':
+      miraEclipseNova(ctx, sf, c, scene);
       break;
   }
   ctx.globalCompositeOperation = 'source-over';
@@ -2927,3 +2986,385 @@ function kuroganeJudgmentSplit(
   ctx.globalCompositeOperation = 'lighter';
   radialLines(ctx, px, scene.fighterY + c.vfx.impactY, 26, 80, 700 * B, 0, 4, p.hot, 0.6 * k, 233);
 }
+
+// ---------------------------------------------------------------------------
+// 8. VEX — HYPER VOLTAGE (Tesla plasma blitz + rail EMP overload)
+// ---------------------------------------------------------------------------
+
+function vexBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const bx = sf.offsetX;
+  const by = sf.offsetY - 122;
+
+  // Crackling plasma voltage coils & floor rail arcs during charge & blitz.
+  if (sf.stage === 'flash' || inRange(sf, 0, 50)) {
+    const k = sf.stage === 'flash' ? sf.charge : 1 - rangeT(sf, 40, 50);
+    for (let r = 0; r < c.vfx.ringCount; r++) {
+      const rr = 34 + ((t * 9 + r * 38) % 190);
+      const a = (1 - rr / 224) * 0.8 * k;
+      strokeEllipse(ctx, bx, 0, rr, rr * 0.22, 0, 3.5, r % 2 === 0 ? p.primary : p.secondary, a);
+    }
+    const seed = Math.floor(t / 2);
+    for (let b = 0; b < 5; b++) {
+      const ang = sf.spin * 0.8 + (b * TAU) / 5;
+      const ex = bx + Math.cos(ang) * (120 + 40 * k);
+      const ey = by + Math.sin(ang) * (96 + 32 * k);
+      strokeBolt(ctx, bx, by, ex, ey, 7, 16, seed * 13 + b, b % 2 === 0 ? p.primary : p.secondary, 4.5, 0.7 * k);
+      strokeBolt(ctx, bx, by, ex, ey, 7, 16, seed * 13 + b, p.hot, 1.5, 0.9 * k);
+    }
+  }
+}
+
+function vexFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+  const bx = sf.offsetX;
+
+  // High-speed alternating plasma tonfa lightning cross-cuts.
+  for (let s = 0; s < 4; s++) {
+    const age = strikeAge(sf, s);
+    if (age < 0) continue;
+    const st = c.strikes[s];
+    const fade = 1 - age / st.life;
+    const ox = bx + st.x;
+    const oy = sf.offsetY + st.y;
+    const dx = Math.cos(st.angle) * st.reach * 0.55;
+    const dy = Math.sin(st.angle) * st.reach * 0.55;
+    strokeBolt(ctx, ox - dx, oy - dy, ox + dx, oy + dy, 8, 18, st.frame * 7 + s, s % 2 === 0 ? p.primary : p.secondary, 8, 0.8 * fade);
+    strokeBolt(ctx, ox - dx, oy - dy, ox + dx, oy + dy, 8, 18, st.frame * 7 + s, p.hot, 2.5, 0.95 * fade);
+    fillStar(ctx, ox, oy, 10, 56 * fade + 16, 6, st.angle, p.hot, 0.85 * fade);
+  }
+
+  // Finisher plasma overdrive blast cone & voltage arcs.
+  const fAge = strikeAge(sf, 4);
+  if (fAge >= 0) {
+    const st = c.strikes[4];
+    const u = fAge / st.life;
+    const fade = 1 - u;
+    const ox = bx + st.x;
+    const oy = sf.offsetY + st.y;
+    const rad = burstR(c) * (0.55 + 0.55 * easeOut(u));
+    fillCone(ctx, bx + 20, oy, 0, st.reach * 1.15, 62 * fade + 16, p.primary, 0.5 * fade);
+    fillCone(ctx, bx + 20, oy, 0, st.reach, 30 * fade + 8, p.secondary, 0.72 * fade);
+    fillCone(ctx, bx + 20, oy, 0, st.reach * 0.9, 12 * fade + 4, p.hot, 0.95 * fade);
+    strokeRing(ctx, ox, oy, rad, 8 * fade + 2, p.secondary, 0.85 * fade);
+    fillStar(ctx, ox, oy, 16, rad * 0.6, 8, sf.spin, p.hot, 0.9 * fade);
+  }
+}
+
+function vexRailArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const top = scene.boundsTop;
+  const gy = scene.fighterY;
+  // High-speed cyberpunk rail light-streaks racing horizontally across the night sky.
+  ctx.globalCompositeOperation = 'source-over';
+  if (alpha(ctx, 0.48 * k)) {
+    ctx.fillStyle = p.shadow;
+    ctx.fillRect(left, top, W, gy - top + 6);
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  const lines = pc(22);
+  for (let i = 0; i < lines; i++) {
+    const y = top + 28 + hash(i + 17) * (gy - top - 56);
+    const len = 140 + hash(i + 41) * 260;
+    const sp = 28 + hash(i + 73) * 26;
+    const x = left + W - ((t * sp + i * 130) % (W + len));
+    fillRibbon(ctx, x, y, x + len, y, 2 + (i % 3), 0, i % 3 === 0 ? p.secondary : p.primary, 0.42 * k);
+  }
+  // Electrified twin monorail deck conduits glowing along the floor.
+  strokeBolt(ctx, left, gy + 2, left + W, gy + 2, 24, 7, Math.floor(t / 2), p.primary, 5, 0.65 * k);
+  strokeBolt(ctx, left, gy + 2, left + W, gy + 2, 24, 7, Math.floor(t / 2), p.hot, 1.8, 0.9 * k);
+}
+
+function vexEmpOverload(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 16) return;
+  const p = c.palette;
+  const u = age / 16;
+  const fade = 1 - u;
+  const cx = wx(sf, scene, c.vfx.impactX);
+  const cy = scene.fighterY + c.vfx.impactY;
+  const R = scene.boundsWidth * 0.72 * easeOut(u) * finisherMul;
+  strokeRing(ctx, cx, cy, R, 22 * fade + 2, p.primary, 0.85 * fade);
+  strokeRing(ctx, cx, cy, R * 0.74, 10 * fade + 1, p.secondary, 0.9 * fade);
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * TAU + hash(i + 5) * 0.35;
+    const ex = cx + Math.cos(ang) * R * 1.05;
+    const ey = cy + Math.sin(ang) * R * 0.85;
+    strokeBolt(ctx, cx, cy, ex, ey, 8, 22, i * 19 + age, i % 2 === 0 ? p.primary : p.secondary, 5, 0.7 * fade);
+    strokeBolt(ctx, cx, cy, ex, ey, 8, 22, i * 19 + age, p.hot, 1.8, 0.95 * fade);
+  }
+  radialDebris(ctx, cx, cy, pc(20), R * 0.5, 0.75, age, 8, p.secondary, p.hot, 0.9 * fade, 89);
+}
+
+// ---------------------------------------------------------------------------
+// 9. SOREN — ABSOLUTE ZERO (Crystalline mandala, cryo-spires & glacier shatter)
+// ---------------------------------------------------------------------------
+
+function sorenBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+  const bx = sf.offsetX;
+  const by = sf.offsetY - 134;
+
+  // Rotating hexagonal frost crystal mandala behind Soren.
+  if (sf.stage === 'flash' || inRange(sf, 0, 50)) {
+    const k = sf.stage === 'flash' ? sf.charge : 1 - rangeT(sf, 40, 50);
+    const R = 86 + 44 * k;
+    const rot = sf.spin * 0.35;
+    strokeRing(ctx, bx, by, R, 2.5, p.primary, 0.78 * k);
+    strokeRing(ctx, bx, by, R * 0.62, 2, p.secondary, 0.7 * k);
+    for (let i = 0; i < 6; i++) {
+      const ang = rot + (i * TAU) / 6;
+      const ex = bx + Math.cos(ang) * R * 1.25;
+      const ey = by + Math.sin(ang) * R * 1.25;
+      fillRibbon(ctx, bx, by, ex, ey, 3, 0, p.primary, 0.65 * k);
+      fillDiamond(ctx, ex, ey, 24, 9, ang, p.hot, 0.85 * k);
+    }
+    strokeEllipse(ctx, bx, 2, 110 * k + 30, 22 * k + 8, 0, 4, p.primary, 0.7 * k);
+  }
+
+  // Rising twin glacial ice spires during active & finisher phases.
+  if (inRange(sf, 22, 48)) {
+    const appear = easeOut(clamp01((sf.timeline - 22) / 5));
+    const fade = 1 - rangeT(sf, 39, 48);
+    const k = appear * fade;
+    const spires = [88, 166, 244];
+    for (let i = 0; i < spires.length; i++) {
+      const sx = spires[i];
+      const h = (145 + i * 32) * k;
+      fillCone(ctx, sx, 4, -Math.PI / 2, h, 34, p.secondary, 0.45 * k);
+      fillCone(ctx, sx, 4, -Math.PI / 2, h * 0.92, 22, p.primary, 0.72 * k);
+      fillCone(ctx, sx, 4, -Math.PI / 2, h * 0.76, 8, p.hot, 0.92 * k);
+    }
+  }
+}
+
+function sorenFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+  const bx = sf.offsetX;
+
+  // Piercing glacial halberd lances & crescent cleaves.
+  for (let s = 0; s < 3; s++) {
+    const age = strikeAge(sf, s);
+    if (age < 0) continue;
+    const st = c.strikes[s];
+    const fade = 1 - age / st.life;
+    const ox = bx + st.x;
+    const oy = sf.offsetY + st.y;
+    fillCone(ctx, bx + 28, oy, st.angle, st.reach, 34 * fade + 8, p.primary, 0.65 * fade);
+    fillCone(ctx, bx + 28, oy, st.angle, st.reach * 0.88, 14 * fade + 4, p.hot, 0.95 * fade);
+    fillDiamond(ctx, ox, oy, 56 * fade + 20, 18, st.angle, p.secondary, 0.78 * fade);
+  }
+
+  // Absolute Zero shattering crystal nova.
+  const fAge = strikeAge(sf, 3);
+  if (fAge >= 0) {
+    const st = c.strikes[3];
+    const u = fAge / st.life;
+    const fade = 1 - u;
+    const ox = bx + st.x;
+    const oy = sf.offsetY + st.y;
+    const rad = burstR(c) * (0.5 + 0.6 * easeOut(u));
+    fillStar(ctx, ox, oy, 22, rad * 0.82, 6, sf.spin * 0.5, p.primary, 0.62 * fade);
+    fillStar(ctx, ox, oy, 14, rad * 0.56, 6, -sf.spin * 0.5, p.hot, 0.92 * fade);
+    strokeRing(ctx, ox, oy, rad, 10 * fade + 2, p.secondary, 0.8 * fade);
+  }
+}
+
+function sorenGlacierArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const top = scene.boundsTop;
+  const H = scene.fighterY - top;
+  // Deep arctic sub-zero twilight + aurora curtain.
+  ctx.globalCompositeOperation = 'source-over';
+  if (alpha(ctx, 0.5 * k)) {
+    ctx.fillStyle = p.shadow;
+    ctx.fillRect(left, top, W, H + 6);
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  for (let band = 0; band < 3; band++) {
+    const by = top + 70 + band * 48 + Math.sin(t * 0.08 + band) * 14;
+    fillEllipse(ctx, left + W * (0.25 + band * 0.25), by, W * 0.42, 34, -0.08 + band * 0.06, band % 2 === 0 ? p.primary : p.secondary, 0.16 * k);
+  }
+  // Swirling blizzard snow & ice crystals across the arena.
+  const flakes = pc(38);
+  for (let i = 0; i < flakes; i++) {
+    const life = (t * (0.02 + hash(i + 3) * 0.025) + hash(i + 41)) % 1;
+    const x = left + ((hash(i + 11) * W - life * 240 + W * 2) % W);
+    const y = top + life * H;
+    const r = 2 + hash(i + 29) * 4;
+    fillStar(ctx, x, y, 1, r * 2.2, 6, t * 0.08 + i, i % 3 === 0 ? p.secondary : p.hot, 0.72 * k);
+  }
+}
+
+function sorenZeroShatter(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 16) return;
+  const p = c.palette;
+  const u = age / 16;
+  const fade = 1 - u;
+  const cx = wx(sf, scene, c.vfx.impactX);
+  const cy = scene.fighterY + c.vfx.impactY;
+  const R = scene.boundsWidth * 0.7 * easeOut(u) * finisherMul;
+  strokeRing(ctx, cx, cy, R, 18 * fade + 2, p.primary, 0.85 * fade);
+  for (let i = 0; i < 12; i++) {
+    const ang = (i / 12) * TAU;
+    const len = R * (0.65 + (i % 2) * 0.35);
+    fillCone(ctx, cx, cy, ang, len, 18 * fade + 3, i % 2 === 0 ? p.primary : p.secondary, 0.55 * fade);
+    fillDiamond(ctx, cx + Math.cos(ang) * len * 0.85, cy + Math.sin(ang) * len * 0.85, 34 * fade + 10, 12, ang, p.hot, 0.9 * fade);
+  }
+  radialDebris(ctx, cx, cy, pc(24), R * 0.55, 0.8, age, 9, p.primary, p.hot, 0.92 * fade, 137);
+}
+
+// ---------------------------------------------------------------------------
+// 10. MIRA — SOLAR ECLIPSE (Jet-boot wings, orbiting chakrams & solar nova)
+// ---------------------------------------------------------------------------
+
+function miraBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+  const bx = sf.offsetX;
+  const by = sf.offsetY - 128;
+
+  // Blazing rose-gold valkyrie wings + orbiting radiant chakram halos.
+  if (sf.stage === 'flash' || inRange(sf, 0, 50)) {
+    const k = sf.stage === 'flash' ? sf.charge : 1 - rangeT(sf, 40, 50);
+    for (let side = -1; side <= 1; side += 2) {
+      for (let feather = 0; feather < 3; feather++) {
+        const ang = -Math.PI / 2 + side * (0.55 + feather * 0.34);
+        const len = (115 - feather * 18) * (0.65 + 0.35 * k);
+        fillCone(ctx, bx, by, ang, len, 22 - feather * 4, feather % 2 === 0 ? p.secondary : p.primary, 0.55 * k);
+        fillCone(ctx, bx, by, ang, len * 0.78, 8, p.hot, 0.8 * k);
+      }
+    }
+    const orbitR = 94 + 34 * k;
+    for (let ring = 0; ring < 3; ring++) {
+      const ang = sf.spin * 1.4 + (ring * TAU) / 3;
+      const rx = bx + Math.cos(ang) * orbitR;
+      const ry = by + Math.sin(ang) * orbitR * 0.55;
+      strokeRing(ctx, rx, ry, 24, 4, p.secondary, 0.82 * k);
+      strokeRing(ctx, rx, ry, 18, 2, p.hot, 0.9 * k);
+    }
+  }
+}
+
+function miraFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+  const bx = sf.offsetX;
+
+  // Radiant chakram cross-dive arcs + jet thruster flares.
+  for (let s = 0; s < 3; s++) {
+    const age = strikeAge(sf, s);
+    if (age < 0) continue;
+    const st = c.strikes[s];
+    const fade = 1 - age / st.life;
+    const ox = bx + st.x;
+    const oy = sf.offsetY + st.y;
+    fillCrescent(ctx, ox, oy, 98, 28, st.angle - 1.2, st.angle + 1.1, p.primary, 0.62 * fade);
+    fillCrescent(ctx, ox, oy, 92, 14, st.angle - 1.0, st.angle + 1.0, p.secondary, 0.85 * fade);
+    fillCrescent(ctx, ox, oy, 88, 6, st.angle - 0.8, st.angle + 0.8, p.hot, 0.95 * fade);
+    strokeRing(ctx, ox, oy, 46 * fade + 16, 4, p.secondary, 0.8 * fade);
+  }
+
+  // Solar Eclipse blazing nova release.
+  const fAge = strikeAge(sf, 3);
+  if (fAge >= 0) {
+    const st = c.strikes[3];
+    const u = fAge / st.life;
+    const fade = 1 - u;
+    const ox = bx + st.x;
+    const oy = sf.offsetY + st.y;
+    const rad = burstR(c) * (0.5 + 0.6 * easeOut(u));
+    fillDisc(ctx, ox, oy, rad * 0.45, p.primary, 0.55 * fade);
+    fillStar(ctx, ox, oy, 26, rad * 0.88, 12, sf.spin, p.secondary, 0.72 * fade);
+    fillDisc(ctx, ox, oy, rad * 0.24, p.hot, 0.95 * fade);
+    strokeRing(ctx, ox, oy, rad, 9 * fade + 2, p.secondary, 0.85 * fade);
+  }
+}
+
+function miraSolarArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const top = scene.boundsTop;
+  const H = scene.fighterY - top;
+  // Golden-magenta dusk horizon with colossal eclipsed solar corona & wind-blown petals.
+  ctx.globalCompositeOperation = 'source-over';
+  if (alpha(ctx, 0.48 * k)) {
+    ctx.fillStyle = p.shadow;
+    ctx.fillRect(left, top, W, H + 6);
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  const sx = wx(sf, scene, 100);
+  const sy = top + 145;
+  fillStar(ctx, sx, sy, 74, 195, 16, sf.spin * 0.06, p.secondary, 0.36 * k);
+  fillDisc(ctx, sx, sy, 92, p.primary, 0.42 * k);
+  ctx.globalCompositeOperation = 'source-over';
+  fillDisc(ctx, sx, sy, 68, '#190514', 0.92 * k);
+  ctx.globalCompositeOperation = 'lighter';
+  strokeRing(ctx, sx, sy, 70, 4, p.hot, 0.9 * k);
+  // Sweeping glowing dusk petals across the sky.
+  const petals = pc(28);
+  for (let i = 0; i < petals; i++) {
+    const life = (t * (0.025 + hash(i + 15) * 0.02) + hash(i + 61)) % 1;
+    const x = left + ((hash(i + 5) * W + life * 360) % W);
+    const y = top + ((hash(i + 33) * H + Math.sin(t * 0.1 + i) * 32 + H) % H);
+    fillDiamond(ctx, x, y, 16, 7, 0.4 + Math.sin(t * 0.15 + i) * 0.4, i % 2 === 0 ? p.primary : p.secondary, 0.72 * k);
+  }
+}
+
+function miraEclipseNova(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 16) return;
+  const p = c.palette;
+  const u = age / 16;
+  const fade = 1 - u;
+  const cx = wx(sf, scene, c.vfx.impactX);
+  const cy = scene.fighterY + c.vfx.impactY;
+  const R = scene.boundsWidth * 0.72 * easeOut(u) * finisherMul;
+  strokeRing(ctx, cx, cy, R, 24 * fade + 2, p.secondary, 0.85 * fade);
+  strokeRing(ctx, cx, cy, R * 0.78, 12 * fade + 1, p.primary, 0.9 * fade);
+  strokeEllipse(ctx, cx, cy, R * 1.15, R * 0.3, 0.18, 6 * fade + 1, p.hot, 0.85 * fade);
+  radialLines(ctx, cx, cy, 24, R * 0.25, R * 1.15, sf.spin * 0.15, 3.5, p.hot, 0.65 * fade, 179);
+  radialDebris(ctx, cx, cy, pc(22), R * 0.55, 0.8, age, 9, p.secondary, p.primary, 0.9 * fade, 193);
+}
+

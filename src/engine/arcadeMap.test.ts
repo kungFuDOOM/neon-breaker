@@ -13,7 +13,8 @@ import { buildArcadeLadder, ROSTER_ORDER } from './fighters';
 import { STAGE_ORDER } from './stages';
 
 describe('arcade map node data', () => {
-  it('places all 7 stages with valid, in-bounds coordinates and labels', () => {
+  it('places all 10 stages with valid, in-bounds coordinates and labels', () => {
+    expect(STAGE_ORDER).toHaveLength(10);
     expect(Object.keys(MAP_NODE_POSITIONS).sort()).toEqual([...STAGE_ORDER].sort());
     for (const id of STAGE_ORDER) {
       const p = MAP_NODE_POSITIONS[id];

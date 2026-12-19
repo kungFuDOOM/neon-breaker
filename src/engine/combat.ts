@@ -3316,7 +3316,7 @@ function updateProjectiles(
     if (p.hitCooldown > 0) p.hitCooldown -= 1;
 
     if (p.age >= p.lifetime || (!p.isTrap && (p.x < -120 || p.x > STAGE_WIDTH + 120))) {
-      if (p.isTrap && p.detonateOnExpire) {
+      if (p.isTrap && p.detonateOnExpire && state.phase === 'fighting') {
         const expireRadius = (p.triggerRadius ?? 72) * 1.15;
         detonateTrap(state, p, inputs, expireRadius);
       } else {
@@ -3347,14 +3347,15 @@ function updateProjectiles(
     }
   }
 
-  // Projectile & Trap vs Opponent Hurtbox.
-  for (const p of state.projectiles) {
-    if (!p.active || p.hitCooldown > 0) continue;
-    const defenderIndex = (1 - p.owner) as PlayerIndex;
-    const attacker = state.fighters[p.owner];
-    const defender = state.fighters[defenderIndex];
-    const hurtbox = getHurtbox(defender);
-    if (!hurtbox) continue;
+  // Projectile & Trap vs Opponent Hurtbox (only during active fighting; never disrupt KO/victory).
+  if (state.phase === 'fighting') {
+    for (const p of state.projectiles) {
+      if (!p.active || p.hitCooldown > 0) continue;
+      const defenderIndex = (1 - p.owner) as PlayerIndex;
+      const attacker = state.fighters[p.owner];
+      const defender = state.fighters[defenderIndex];
+      const hurtbox = getHurtbox(defender);
+      if (!hurtbox) continue;
 
     if (p.isTrap) {
       if (p.age < (p.armDelay ?? 0)) continue;
@@ -3402,6 +3403,7 @@ function updateProjectiles(
       if (p.hitsRemaining <= 0) {
         p.active = false;
       }
+    }
     }
   }
 
@@ -3465,6 +3467,42 @@ function updateTrainingMode(state: GameState): void {
   }
 }
 
+function forceStandingVictoryState(
+  winner: FighterState,
+  opponent?: FighterState,
+  resetFrame = true,
+): void {
+  winner.state = 'victory';
+  if (resetFrame) {
+    winner.stateFrame = 0;
+  }
+  winner.currentMove = null;
+  winner.moveFrame = 0;
+  winner.moveConnected = false;
+  winner.moveHitLanded = false;
+  winner.consumedHitIds = [];
+  winner.vx = 0;
+  winner.vy = 0;
+  winner.y = GROUND_Y;
+  winner.grounded = true;
+  winner.hitstunFrames = 0;
+  winner.blockstunFrames = 0;
+  winner.knockdownFrames = 0;
+  winner.wallBounceFrames = 0;
+  winner.thrownFrames = 0;
+  winner.throwTechFrames = 0;
+  winner.throwTechWindowFrames = 0;
+  winner.flashTimer = 0;
+  winner.invincibleFrames = 0;
+  winner.pendingWallBounce = false;
+  winner.wallBounceUsed = false;
+  winner.juggleCount = 0;
+  winner.armorHitsRemaining = 0;
+  if (opponent && opponent.x !== winner.x) {
+    winner.facing = opponent.x > winner.x ? 1 : -1;
+  }
+}
+
 function triggerKo(state: GameState): void {
   const [f0, f1] = state.fighters;
   const f0Dead = f0.health <= 0;
@@ -3495,6 +3533,32 @@ function triggerKo(state: GameState): void {
     state.bannerSubtext = state.perfectRound ? 'PERFECT!' : '';
   }
 
+  // If a single winner won while suffering a trade hitstun/knockdown, recover them cleanly
+  // so they never lie knocked out on the floor after winning with remaining health.
+  if (state.roundWinner === 0 || state.roundWinner === 1) {
+    const winner = state.fighters[state.roundWinner];
+    if (
+      winner.state === 'knockdown' ||
+      winner.state === 'hitstun' ||
+      winner.state === 'wallBounce' ||
+      winner.state === 'thrown' ||
+      winner.state === 'ko'
+    ) {
+      winner.state = 'idle';
+      winner.stateFrame = 0;
+      winner.vx = 0;
+      winner.vy = 0;
+      winner.y = GROUND_Y;
+      winner.grounded = true;
+      winner.hitstunFrames = 0;
+      winner.knockdownFrames = 0;
+      winner.wallBounceFrames = 0;
+      winner.thrownFrames = 0;
+      winner.pendingWallBounce = false;
+      winner.flashTimer = 0;
+    }
+  }
+
   for (const f of state.fighters) {
     if (f.health <= 0) {
       f.state = 'ko';
@@ -3512,15 +3576,15 @@ function triggerKo(state: GameState): void {
 }
 
 function finalizeRoundOutcome(state: GameState): void {
+  state.projectiles = [];
+
   if (state.roundWinner === 0 || state.roundWinner === 1) {
     const winnerIdx = state.roundWinner;
     state.roundWins[winnerIdx] += 1;
     const winner = state.fighters[winnerIdx];
+    const loser = state.fighters[1 - winnerIdx];
     const winnerDef = getFighterDef(winner.fighterId);
-    winner.state = 'victory';
-    winner.stateFrame = 0;
-    winner.currentMove = null;
-    winner.vx = 0;
+    forceStandingVictoryState(winner, loser, true);
 
     if (state.roundWins[winnerIdx] >= state.roundsToWin) {
       state.phase = 'matchEnd';
@@ -3594,6 +3658,12 @@ export function stepGame(
 
   // Match End: hold final pose until rematch() is invoked.
   if (state.phase === 'matchEnd') {
+    if (state.matchWinner === 0 || state.matchWinner === 1) {
+      const winner = state.fighters[state.matchWinner];
+      if (winner.state !== 'victory' || !winner.grounded || winner.y !== GROUND_Y) {
+        forceStandingVictoryState(winner, state.fighters[1 - state.matchWinner], false);
+      }
+    }
     for (const f of state.fighters) {
       f.stateFrame += 1;
     }
@@ -3630,6 +3700,12 @@ export function stepGame(
 
   // Round End: brief victory pose, then transition to next round.
   if (state.phase === 'roundEnd') {
+    if (state.roundWinner === 0 || state.roundWinner === 1) {
+      const winner = state.fighters[state.roundWinner];
+      if (winner.state !== 'victory' || !winner.grounded || winner.y !== GROUND_Y) {
+        forceStandingVictoryState(winner, state.fighters[1 - state.roundWinner], false);
+      }
+    }
     for (const f of state.fighters) {
       f.stateFrame += 1;
     }

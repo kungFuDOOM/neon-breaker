@@ -16,9 +16,9 @@ const stageBackdropFiles = import.meta.glob('../../public/sprites/stage_*.jpg');
 
 describe('Home stages & Arcade stage routing', () => {
   it('assigns every fighter in ROSTER_ORDER a unique homeStageId present in STAGE_ORDER', () => {
-    expect(ROSTER_ORDER.length).toBe(7);
-    expect(STAGE_ORDER.length).toBe(7);
-    expect(STAGE_LIST.length).toBe(7);
+    expect(ROSTER_ORDER.length).toBe(10);
+    expect(STAGE_ORDER.length).toBe(10);
+    expect(STAGE_LIST.length).toBe(10);
 
     const seenStages = new Set<string>();
     for (const fighterId of ROSTER_ORDER) {
@@ -34,7 +34,7 @@ describe('Home stages & Arcade stage routing', () => {
     expect(seenStages.size).toBe(ROSTER_ORDER.length);
   });
 
-  it('has all 7 stage backdrop image files present in public/sprites/', () => {
+  it('has all 10 stage backdrop image files present in public/sprites/', () => {
     for (const stage of STAGE_LIST) {
       const expectedKey = '../../public/' + stage.imageFile;
       expect(expectedKey in stageBackdropFiles, 'Missing stage backdrop: ' + stage.imageFile).toBe(true);
@@ -51,15 +51,18 @@ describe('Home stages & Arcade stage routing', () => {
     }
   });
 
-  it('cycles cleanly across all 7 stages and resolves unknown stage IDs safely', () => {
+  it('cycles cleanly across all 10 stages and resolves unknown stage IDs safely', () => {
     let cur = STAGE_ORDER[0];
     for (let i = 1; i <= STAGE_ORDER.length; i++) {
       cur = cycleStageId(cur, 1);
       expect(cur).toBe(STAGE_ORDER[i % STAGE_ORDER.length]);
     }
     expect(cycleStageId(STAGE_ORDER[0], -1)).toBe(STAGE_ORDER[STAGE_ORDER.length - 1]);
+    expect(resolveStageId('monorail')).toBe('monorail');
+    expect(resolveStageId('glacier_lab')).toBe('glacier_lab');
+    expect(resolveStageId('sky_garden')).toBe('sky_garden');
     expect(resolveStageId('crimson_citadel')).toBe('crimson_citadel');
     expect(resolveStageId('not_a_real_stage')).toBe('neon_rooftop');
-    expect(Object.keys(STAGES).length).toBe(7);
+    expect(Object.keys(STAGES).length).toBe(10);
   });
 });

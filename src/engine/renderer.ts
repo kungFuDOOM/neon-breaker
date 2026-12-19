@@ -10,6 +10,11 @@ import { getFighterDef, ROSTER_ORDER } from './fighters';
 import { resolveStageId as normalizeStageId, STAGE_LIST, STAGE_ORDER } from './stages';
 import { dashBackwardFrameIndex, dashForwardFrameIndex, walkFrameIndex } from './walkAnim';
 import {
+  drawVictoryEmoteVfx,
+  getGroundedKnockdownFrameIndex,
+  sampleVictoryEmote,
+} from './victoryEmote';
+import {
   createSuperAnimFrame,
   createSuperGhost,
   getSuperChoreography,
@@ -59,6 +64,24 @@ import {
   StageId,
   VfxEventType,
 } from './types';
+
+export interface RenderOptions {
+  /** Suppress the background canvas announcer banner while the match-end modal is open. */
+  suppressMatchEndBanner?: boolean;
+}
+
+export function shouldDrawAnnouncerBanner(
+  state: GameState,
+  options?: RenderOptions,
+): boolean {
+  if (!state.banner || !state.bannerText || state.superFlashFrames > 0) {
+    return false;
+  }
+  if (state.phase === 'matchEnd' && options?.suppressMatchEndBanner) {
+    return false;
+  }
+  return true;
+}
 
 const SPRITE_FRAME_SIZE = 128;
 const SPRITE_SCALE = 3; // Crisp 3x integer scale -> 384x384 draw box
@@ -212,6 +235,9 @@ export class ArcadeRenderer {
     astral_observatory: null,
     midnight_bamboo_shrine: null,
     bangkok_neon_ring: null,
+    monorail: null,
+    glacier_lab: null,
+    sky_garden: null,
     crimson_citadel: null,
   };
   private stageSkyGradients: Record<StageId, CanvasGradient>;
@@ -384,6 +410,22 @@ export class ArcadeRenderer {
     bangkokSky.addColorStop(0.55, '#2b1330');
     bangkokSky.addColorStop(1, '#130b18');
 
+    const monorailSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    monorailSky.addColorStop(0, '#04121b');
+    monorailSky.addColorStop(0.55, '#0b2538');
+    monorailSky.addColorStop(1, '#061018');
+
+    const glacierSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    glacierSky.addColorStop(0, '#07142b');
+    glacierSky.addColorStop(0.5, '#13315c');
+    glacierSky.addColorStop(1, '#08182e');
+
+    const skyGardenSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    skyGardenSky.addColorStop(0, '#2a1038');
+    skyGardenSky.addColorStop(0.45, '#8f2d68');
+    skyGardenSky.addColorStop(0.75, '#f29f3d');
+    skyGardenSky.addColorStop(1, '#261428');
+
     const citadelSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
     citadelSky.addColorStop(0, '#18040a');
     citadelSky.addColorStop(0.5, '#470a18');
@@ -396,6 +438,9 @@ export class ArcadeRenderer {
       astral_observatory: astralSky,
       midnight_bamboo_shrine: bambooSky,
       bangkok_neon_ring: bangkokSky,
+      monorail: monorailSky,
+      glacier_lab: glacierSky,
+      sky_garden: skyGardenSky,
       crimson_citadel: citadelSky,
     };
 
@@ -429,6 +474,21 @@ export class ArcadeRenderer {
     bangkokFloor.addColorStop(0.5, 'rgba(255, 77, 109, 0.42)');
     bangkokFloor.addColorStop(1, 'rgba(38, 12, 28, 0.25)');
 
+    const monorailFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    monorailFloor.addColorStop(0, 'rgba(0, 245, 212, 0.72)');
+    monorailFloor.addColorStop(0.5, 'rgba(181, 255, 30, 0.38)');
+    monorailFloor.addColorStop(1, 'rgba(6, 22, 34, 0.28)');
+
+    const glacierFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    glacierFloor.addColorStop(0, 'rgba(100, 210, 255, 0.78)');
+    glacierFloor.addColorStop(0.5, 'rgba(167, 139, 250, 0.42)');
+    glacierFloor.addColorStop(1, 'rgba(12, 32, 62, 0.28)');
+
+    const skyGardenFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    skyGardenFloor.addColorStop(0, 'rgba(255, 183, 3, 0.72)');
+    skyGardenFloor.addColorStop(0.5, 'rgba(255, 77, 166, 0.42)');
+    skyGardenFloor.addColorStop(1, 'rgba(42, 16, 42, 0.26)');
+
     const citadelFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
     citadelFloor.addColorStop(0, 'rgba(235, 30, 68, 0.82)');
     citadelFloor.addColorStop(0.5, 'rgba(168, 18, 42, 0.46)');
@@ -441,6 +501,9 @@ export class ArcadeRenderer {
       astral_observatory: astralFloor,
       midnight_bamboo_shrine: bambooFloor,
       bangkok_neon_ring: bangkokFloor,
+      monorail: monorailFloor,
+      glacier_lab: glacierFloor,
+      sky_garden: skyGardenFloor,
       crimson_citadel: citadelFloor,
     };
 
@@ -526,6 +589,30 @@ export class ArcadeRenderer {
         portrait: null,
       },
       raja: {
+        idle: null,
+        walk: null,
+        attacks: null,
+        specials: null,
+        reactions: null,
+        portrait: null,
+      },
+      vex: {
+        idle: null,
+        walk: null,
+        attacks: null,
+        specials: null,
+        reactions: null,
+        portrait: null,
+      },
+      soren: {
+        idle: null,
+        walk: null,
+        attacks: null,
+        specials: null,
+        reactions: null,
+        portrait: null,
+      },
+      mira: {
         idle: null,
         walk: null,
         attacks: null,
@@ -655,7 +742,7 @@ export class ArcadeRenderer {
   }
 
   /**
-   * Preloads all 7 fighters' sprite sheets + portraits + both stage backdrops.
+   * Preloads all 10 fighters' sprite sheets + portraits + all 10 home stage backdrops.
    * Safe to invoke multiple times; invokes onProgress as each asset settles and
    * always resolves cleanly even if an image errors.
    */
@@ -676,7 +763,7 @@ export class ArcadeRenderer {
     if (!this.preloadPromise) {
       const tasks: Promise<void>[] = [];
 
-      // Load all 7 home stage backdrops dynamically from STAGE_LIST
+      // Load all 10 home stage backdrops dynamically from STAGE_LIST
       for (const stage of STAGE_LIST) {
         const primaryUrl = `${import.meta.env.BASE_URL}${stage.imageFile}?v=${SPRITE_ASSET_VERSION}`;
         const fallbackPngUrl =
@@ -863,6 +950,15 @@ export class ArcadeRenderer {
       targetX = defeated.x * 0.7 + ((f0.x + f1.x) * 0.5) * 0.3;
       targetY = Math.min(STAGE_HEIGHT / 2 + 28, defeated.y - 96);
       lerp = 0.16;
+    } else if (
+      (state.phase === 'roundEnd' || state.phase === 'matchEnd') &&
+      (state.roundWinner === 0 || state.roundWinner === 1)
+    ) {
+      const winner = state.fighters[state.roundWinner];
+      targetZoom = 1.07;
+      targetX = winner.x * 0.65 + mid * 0.35;
+      targetY = STAGE_HEIGHT / 2 - 8;
+      lerp = 0.08;
     } else {
       const distX = Math.abs(f0.x - f1.x);
       const closeFactor = clamp(
@@ -1117,6 +1213,19 @@ export class ArcadeRenderer {
       out.skewX = superFrame.skewX;
       out.rotate = superFrame.rotate;
       return out;
+    }
+
+    // 4b. Unique animated victory celebration pose per fighter (victoryEmote.ts)
+    if (fighter.state === 'victory') {
+      const emote = sampleVictoryEmote(fighter.fighterId, fighter.stateFrame);
+      return {
+        offsetX: emote.offsetX,
+        offsetY: emote.offsetY,
+        scaleX: emote.scaleX,
+        scaleY: emote.scaleY,
+        skewX: emote.skewX,
+        rotate: emote.rotate,
+      };
     }
 
     // 4. Attack procedural timing: anticipation pullback -> explosive active lunge -> smooth recovery settle
@@ -1912,7 +2021,7 @@ export class ArcadeRenderer {
     pCtx.restore();
   }
 
-  public render(state: GameState): void {
+  public render(state: GameState, options?: RenderOptions): void {
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
 
@@ -1945,6 +2054,9 @@ export class ArcadeRenderer {
     } else if (stageId === 'midnight_bamboo_shrine') {
       this.drawStageFloorReflection(ctx, stageId, 0.08);
       this.drawFloorRipples(ctx, 'rgba(92, 242, 184,', 'rgba(182, 255, 224,');
+    } else if (stageId === 'monorail') {
+      this.drawStageFloorReflection(ctx, stageId, 0.12);
+      this.drawFloorRipples(ctx, 'rgba(0, 245, 212,', 'rgba(181, 255, 30,');
     } else if (stageId === 'shibuya_skyrail') {
       this.drawWarmGroundReflections(ctx);
     } else {
@@ -2025,6 +2137,13 @@ export class ArcadeRenderer {
       this.drawRain(ctx, 'rgba(175, 228, 255,');
     } else if (stageId === 'midnight_bamboo_shrine') {
       this.drawRain(ctx, 'rgba(155, 245, 215,');
+    } else if (stageId === 'monorail') {
+      this.drawRain(ctx, 'rgba(140, 255, 238,');
+      this.drawThemedParticles(ctx, '#00f5d4', '#b5ff1e');
+    } else if (stageId === 'glacier_lab') {
+      this.drawThemedParticles(ctx, '#e0f7ff', '#64d2ff');
+    } else if (stageId === 'sky_garden') {
+      this.drawThemedParticles(ctx, '#ff85c0', '#ffd166');
     } else if (stageId === 'shibuya_skyrail') {
       this.drawSunsetEmbers(ctx);
     } else if (stageId === 'ironclad_foundry') {
@@ -2076,8 +2195,8 @@ export class ArcadeRenderer {
     this.drawComboCounter(ctx, state.fighters[0], 0);
     this.drawComboCounter(ctx, state.fighters[1], 1);
 
-    // 16. Bold arcade announcer banners
-    if (state.banner && state.bannerText && state.superFlashFrames === 0) {
+    // 16. Bold arcade announcer banners (hidden on matchEnd once the modal popup opens)
+    if (shouldDrawAnnouncerBanner(state, options)) {
       this.drawAnnouncerBanner(ctx, state);
     }
 
@@ -2393,6 +2512,81 @@ export class ArcadeRenderer {
         ctx.fillStyle = g;
         ctx.fillRect(fx - 240, -20, 480, 320);
       }
+    } else if (stageId === 'monorail') {
+      // Racing sky-train highway light-streaks & glowing electric rail sparks!
+      const streakAlpha = 0.24 + pulse * 0.1 + reactiveBoost;
+      for (let i = 0; i < 6; i++) {
+        const speed = 14 + (i % 3) * 8;
+        const span = bounds.width + 360;
+        const sx = bounds.right - ((this.animTick * speed + i * 211) % span);
+        const sy = 250 + i * 24;
+        const len = 130 + (i % 3) * 65;
+        const g = ctx.createLinearGradient(sx, sy, sx + len, sy);
+        const col = i % 2 === 0 ? `rgba(0, 245, 212, ${streakAlpha.toFixed(3)})` : `rgba(181, 255, 30, ${(streakAlpha * 0.85).toFixed(3)})`;
+        g.addColorStop(0, 'rgba(0, 245, 212, 0)');
+        g.addColorStop(0.5, col);
+        g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(sx, sy, len, i % 3 === 0 ? 4 : 2);
+      }
+      // Glowing pantograph / rail contact sparks near train edge
+      for (let s = 0; s < 5; s++) {
+        const phase = (this.animTick * 7 + s * 43) % 90;
+        if (phase < 18) {
+          const rx = 120 + s * 180 + Math.sin(this.animTick * 0.3 + s) * 14;
+          const ry = GROUND_Y - 12 - phase * 1.4;
+          ctx.fillStyle = s % 2 === 0 ? '#b5ff1e' : '#00f5d4';
+          ctx.globalAlpha = (1 - phase / 18) * 0.85;
+          ctx.fillRect(Math.round(rx), Math.round(ry), 5, 3);
+        }
+      }
+      ctx.globalAlpha = 1;
+    } else if (stageId === 'glacier_lab') {
+      // Shimmering polar aurora skylight + pulsing cryogenic stasis pod halos!
+      const auroraAlpha = 0.08 + pulse * 0.055 + reactiveBoost;
+      const auroraShift = Math.sin(this.animTick * 0.025) * 44;
+      const aGrad = ctx.createLinearGradient(bounds.left, 20, bounds.right, 190);
+      aGrad.addColorStop(0, `rgba(100, 210, 255, ${(auroraAlpha * 0.4).toFixed(3)})`);
+      aGrad.addColorStop(0.35, `rgba(56, 245, 215, ${auroraAlpha.toFixed(3)})`);
+      aGrad.addColorStop(0.68, `rgba(167, 139, 250, ${(auroraAlpha * 0.9).toFixed(3)})`);
+      aGrad.addColorStop(1, 'rgba(100, 210, 255, 0)');
+      ctx.fillStyle = aGrad;
+      ctx.fillRect(bounds.left, 8 + auroraShift * 0.25, bounds.width, 165);
+
+      const podXs = [180, 480, 780];
+      for (let i = 0; i < podXs.length; i++) {
+        const px = podXs[i];
+        const podAlpha = 0.08 + 0.045 * Math.sin(this.animTick * 0.055 + i * 1.8) + reactiveBoost;
+        const pg = ctx.createRadialGradient(px, 270, 14, px, 270, 135);
+        pg.addColorStop(0, `rgba(140, 232, 255, ${podAlpha.toFixed(3)})`);
+        pg.addColorStop(0.55, `rgba(167, 139, 250, ${(podAlpha * 0.45).toFixed(3)})`);
+        pg.addColorStop(1, 'rgba(100, 210, 255, 0)');
+        ctx.fillStyle = pg;
+        ctx.fillRect(px - 135, 135, 270, 270);
+      }
+    } else if (stageId === 'sky_garden') {
+      // Golden dusk sunbeams + warm swaying rooftop conservatory lanterns!
+      const sunAlpha = 0.09 + pulse * 0.04 + reactiveBoost;
+      const sunGrad = ctx.createRadialGradient(STAGE_WIDTH * 0.52, 118, 22, STAGE_WIDTH * 0.52, 118, 290);
+      sunGrad.addColorStop(0, `rgba(255, 220, 128, ${sunAlpha.toFixed(3)})`);
+      sunGrad.addColorStop(0.5, `rgba(255, 96, 168, ${(sunAlpha * 0.55).toFixed(3)})`);
+      sunGrad.addColorStop(1, 'rgba(255, 77, 166, 0)');
+      ctx.fillStyle = sunGrad;
+      ctx.fillRect(STAGE_WIDTH * 0.52 - 290, -20, 580, 340);
+
+      const lanternXs = [130, 320, 640, 830];
+      for (let i = 0; i < lanternXs.length; i++) {
+        const sway = Math.sin(this.animTick * 0.04 + i * 1.5) * 6;
+        const lx = lanternXs[i] + sway;
+        const ly = 215 + (i % 2) * 28;
+        const lAlpha = 0.09 + 0.035 * Math.sin(this.animTick * 0.07 + i) + reactiveBoost;
+        const lg = ctx.createRadialGradient(lx, ly, 6, lx, ly, 76);
+        lg.addColorStop(0, `rgba(255, 198, 72, ${lAlpha.toFixed(3)})`);
+        lg.addColorStop(0.55, `rgba(255, 77, 166, ${(lAlpha * 0.45).toFixed(3)})`);
+        lg.addColorStop(1, 'rgba(255, 77, 166, 0)');
+        ctx.fillStyle = lg;
+        ctx.fillRect(lx - 76, ly - 76, 152, 152);
+      }
     } else if (stageId === 'crimson_citadel') {
       const moonAlpha = 0.1 + pulse * 0.06 + reactiveBoost;
       const moonGrad = ctx.createRadialGradient(STAGE_WIDTH / 2, 108, 28, STAGE_WIDTH / 2, 108, 240);
@@ -2601,11 +2795,13 @@ export class ArcadeRenderer {
       case 'ko':
         return {
           sheet: 'reactions',
-          frameIndex: fighter.grounded ? 2 : 1,
+          frameIndex: fighter.grounded ? getGroundedKnockdownFrameIndex(fighter.fighterId) : 1,
           offsetY: fighter.grounded ? 6 : 0,
         };
-      case 'victory':
-        return { sheet: 'reactions', frameIndex: 3, offsetY: 0 };
+      case 'victory': {
+        const emote = sampleVictoryEmote(fighter.fighterId, fighter.stateFrame);
+        return { sheet: emote.sheet, frameIndex: emote.frameIndex, offsetY: 0 };
+      }
       case 'attack': {
         const rawMoveId = this.getRawMoveId(fighter);
         if (!rawMoveId) {
@@ -2681,8 +2877,12 @@ export class ArcadeRenderer {
     stageId: StageId,
   ): void {
     const altitude = Math.max(0, GROUND_Y - fighter.y);
-    // Dynamic ground shadow scaling with jump height, dash stretch, and knockdown spread
-    const heightScale = clamp(1 - altitude / 230, 0.34, 1);
+    const victoryShadowFactor =
+      fighter.state === 'victory'
+        ? sampleVictoryEmote(fighter.fighterId, fighter.stateFrame).hideGroundShadowFactor
+        : 1;
+    // Dynamic ground shadow scaling with jump height, dash stretch, levitating emotes, and knockdown spread
+    const heightScale = clamp(1 - altitude / 230, 0.34, 1) * victoryShadowFactor;
     const widthMult =
       fighter.state === 'knockdown' || fighter.state === 'ko'
         ? fighter.grounded
@@ -2982,8 +3182,17 @@ export class ArcadeRenderer {
         ? this.superImpactTimer[fighter.playerIndex] / Math.max(1, this.superImpactDuration[fighter.playerIndex])
         : 0;
 
+    const victorySample =
+      fighter.state === 'victory'
+        ? sampleVictoryEmote(fighter.fighterId, fighter.stateFrame)
+        : null;
+
     ctx.save();
     ctx.scale(fighter.facing, 1);
+    // Fighter-specific victory celebration back-layer VFX (grounded anchor, behind sprite)
+    if (victorySample) {
+      drawVictoryEmoteVfx(ctx, fighter.fighterId, fighter.stateFrame, 'back', victorySample);
+    }
     // Choreographed super afterimage ghosts (articulated earlier poses trailing the body)
     if (superFrame && superFrame.ghostCount > 0) {
       this.drawSuperGhosts(ctx, fighter, superFrame, proc);
@@ -3266,6 +3475,14 @@ export class ArcadeRenderer {
     }
 
     ctx.restore();
+
+    // Fighter-specific victory celebration front-layer VFX (facing-aligned, in front of sprite)
+    if (victorySample) {
+      ctx.save();
+      ctx.scale(fighter.facing, 1);
+      drawVictoryEmoteVfx(ctx, fighter.fighterId, fighter.stateFrame, 'front', victorySample);
+      ctx.restore();
+    }
 
     // Small P1 / P2 indicator chevron above fighter in mirror matches
     if (mirrorMatch && state.phase === 'fighting') {
@@ -3888,6 +4105,110 @@ export class ArcadeRenderer {
           ctx.lineTo(36 + rx * 0.78, sy - 6);
           ctx.stroke();
         }
+        break;
+      }
+
+      case 'vex': {
+        // VEX: high-voltage cyan-lime plasma tonfa & arc-whip lightning smears
+        const voltCyan = isEx ? '#ffd700' : '#00f5d4';
+        const voltLime = '#b5ff1e';
+        const cy = isSweep ? -24 : isAir ? -56 : -84;
+        const rx = (isSuper ? 124 : isLight ? 84 : 108) * snap;
+        const ry = (isSuper ? 78 : isSweep ? 30 : 62) * snap;
+        const sA = isSweep ? -0.25 : -Math.PI * 0.54;
+        const eA = isSweep ? 0.52 : Math.PI * 0.44;
+
+        ctx.globalAlpha = fade * 0.46;
+        ctx.fillStyle = voltCyan;
+        this.fillFacetedCrescent(ctx, 26, cy, rx, ry, rx * 0.62, ry * 0.6, -14, 0, sA, eA, 9);
+
+        ctx.globalAlpha = fade * 0.86;
+        ctx.fillStyle = voltLime;
+        this.fillFacetedCrescent(ctx, 34, cy, rx * 0.9, ry * 0.88, rx * 0.72, ry * 0.7, -8, 0, sA + 0.06, eA - 0.06, 9);
+
+        // Jagged electric whip bolt crackling along the strike arc
+        ctx.globalAlpha = fade;
+        ctx.strokeStyle = '#ecfff9';
+        ctx.lineWidth = isLight ? 2.5 : 3.5;
+        ctx.beginPath();
+        ctx.moveTo(24, cy - 8);
+        for (let s = 1; s <= 5; s++) {
+          const sx = 24 + ((rx * 0.94) * s) / 5;
+          const sy = cy + Math.sin(frameSeed * 2.1 + s * 2.8) * (isLight ? 14 : 22);
+          ctx.lineTo(Math.round(sx), Math.round(sy));
+        }
+        ctx.stroke();
+
+        // Crisp cyan & lime pixel spark arcs
+        for (let i = 0; i < 6; i++) {
+          const sx = 32 + ((frameSeed * 17 + i * 23) % Math.max(24, Math.round(rx * 0.9)));
+          const sy = cy - 32 + ((frameSeed * 13 + i * 19) % 64);
+          ctx.fillStyle = i % 2 === 0 ? voltLime : voltCyan;
+          ctx.fillRect(Math.round(sx), Math.round(sy), 4, 4);
+        }
+        break;
+      }
+
+      case 'soren': {
+        // SOREN: glacial cryo-halberd ice-blue/violet crystalline cleaves
+        const iceBlue = isEx ? '#ffd700' : '#64d2ff';
+        const frostViolet = '#a78bfa';
+        const cy = isSweep ? -26 : isAir ? -58 : -88;
+        const rx = (isSuper ? 148 : isLight ? 96 : isSweep ? 124 : 132) * snap;
+        const ry = (isSuper ? 100 : isSweep ? 34 : 80) * snap;
+        const sA = isSweep ? -0.22 : -Math.PI * 0.58;
+        const eA = isSweep ? 0.52 : Math.PI * 0.46;
+
+        ctx.globalAlpha = fade * 0.45;
+        ctx.fillStyle = frostViolet;
+        this.fillFacetedCrescent(ctx, 22, cy, rx, ry, rx * 0.62, ry * 0.6, -16, 0, sA, eA, 11);
+
+        ctx.globalAlpha = fade * 0.85;
+        ctx.fillStyle = iceBlue;
+        this.fillFacetedCrescent(ctx, 30, cy, rx * 0.92, ry * 0.9, rx * 0.72, ry * 0.7, -10, 0, sA + 0.05, eA - 0.05, 11);
+
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = '#f2fbff';
+        this.fillFacetedCrescent(ctx, 38, cy, rx * 0.86, ry * 0.84, rx * 0.78, ry * 0.76, -4, 0, sA + 0.08, eA - 0.08, 10);
+
+        // Sharp diamond frost shards radiating off the halberd edge
+        for (let i = 0; i < (isLight ? 4 : 7); i++) {
+          const ang = sA + ((eA - sA) * i) / (isLight ? 4 : 7);
+          const sx = Math.round(34 + Math.cos(ang) * rx * 0.86);
+          const sy = Math.round(cy + Math.sin(ang) * ry * 0.86);
+          ctx.fillStyle = i % 2 === 0 ? '#ffffff' : iceBlue;
+          ctx.fillRect(sx - 2, sy - 4, 4, 8);
+        }
+        break;
+      }
+
+      case 'mira': {
+        // MIRA: solar-amber & rose-magenta radiant chakram arcs and jet-boot flare trails
+        const roseMagenta = isEx ? '#ffd700' : '#ff4da6';
+        const solarAmber = '#ffb703';
+        const cy = isSweep ? -24 : isKick ? -92 : isAir ? -56 : -84;
+        const rx = (isSuper ? 126 : isLight ? 84 : 110) * snap;
+        const ry = (isSuper ? 88 : isSweep ? 30 : 70) * snap;
+        const sA = isSweep ? -0.24 : -Math.PI * 0.6;
+        const eA = isSweep ? 0.56 : Math.PI * 0.48;
+
+        ctx.globalAlpha = fade * 0.48;
+        ctx.fillStyle = roseMagenta;
+        this.fillFacetedCrescent(ctx, 24, cy, rx, ry, rx * 0.58, ry * 0.58, -14, 0, sA, eA, 10);
+
+        ctx.globalAlpha = fade * 0.86;
+        ctx.fillStyle = solarAmber;
+        this.fillFacetedCrescent(ctx, 32, cy, rx * 0.9, ry * 0.88, rx * 0.68, ry * 0.66, -8, 0, sA + 0.06, eA - 0.06, 10);
+
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = '#fff5d6';
+        this.fillFacetedCrescent(ctx, 38, cy, rx * 0.84, ry * 0.82, rx * 0.76, ry * 0.74, -4, 0, sA + 0.1, eA - 0.1, 9);
+
+        // Radiant chakram ring echo on active strikes
+        ctx.globalAlpha = fade * 0.75;
+        ctx.strokeStyle = solarAmber;
+        ctx.lineWidth = isLight ? 2.5 : 3.5;
+        this.strokePolygon(ctx, 56, cy, (isLight ? 22 : 34) * snap, 8, progress * 1.6);
         break;
       }
 
@@ -4930,6 +5251,171 @@ export class ArcadeRenderer {
             : '#c04dff';
         ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 5 : 4, isEx ? 5 : 4);
       }
+    } else if (
+      proj.visualType === 'voltArc' ||
+      proj.visualType === 'exVoltArc' ||
+      proj.visualType === 'voltOverdrive'
+    ) {
+      const isSuper = proj.visualType === 'voltOverdrive';
+      const isEx = proj.visualType === 'exVoltArc';
+      const len = (isSuper ? 132 : isEx ? 94 : 68) * pulse;
+      const halfH = (isSuper ? 34 : isEx ? 24 : 16) * pulse;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Electric cyan-lime plasma tail envelope
+      const tailGrad = ctx.createLinearGradient(len * 0.4, 0, -len * 0.9, 0);
+      tailGrad.addColorStop(0, isEx ? 'rgba(255, 224, 96, 0.9)' : 'rgba(181, 255, 30, 0.88)');
+      tailGrad.addColorStop(0.45, 'rgba(0, 245, 212, 0.68)');
+      tailGrad.addColorStop(1, 'rgba(0, 245, 212, 0)');
+      ctx.fillStyle = tailGrad;
+      ctx.beginPath();
+      ctx.ellipse(-len * 0.2, 0, len * 0.72, halfH, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Jagged high-voltage lightning bolts oscillating around the core
+      const bolts = isSuper ? 3 : 2;
+      for (let b = 0; b < bolts; b++) {
+        ctx.strokeStyle = b === 0 ? '#ffffff' : b === 1 ? '#b5ff1e' : '#00f5d4';
+        ctx.lineWidth = b === 0 ? 3 : 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-len * 0.82, (b - 0.5) * 6);
+        for (let s = 1; s <= 5; s++) {
+          const sx = -len * 0.82 + (len * 1.24 * s) / 5;
+          const sy = Math.sin(proj.age * 1.2 + s * 2.5 + b * 2.1) * (halfH * 0.82);
+          ctx.lineTo(Math.round(sx), Math.round(sy));
+        }
+        ctx.stroke();
+      }
+
+      // Bright plasma orb core
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(len * 0.14, 0, halfH * 0.7, halfH * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crackling volt sparks
+      const sparks = isSuper ? 10 : isEx ? 8 : 5;
+      for (let i = 0; i < sparks; i++) {
+        const sx = len * 0.25 - ((proj.age * 11 + i * 19) % Math.round(len * 1.1));
+        const sy = Math.sin(proj.age * 0.9 + i * 2.3) * halfH * 1.15;
+        ctx.fillStyle = i % 2 === 0 ? '#b5ff1e' : '#00f5d4';
+        ctx.fillRect(Math.round(sx), Math.round(sy), 4, 4);
+      }
+      ctx.restore();
+    } else if (
+      proj.visualType === 'frostLance' ||
+      proj.visualType === 'exFrostLance' ||
+      proj.visualType === 'glacierSpire'
+    ) {
+      const isSuper = proj.visualType === 'glacierSpire';
+      const isEx = proj.visualType === 'exFrostLance';
+      const len = (isSuper ? 148 : isEx ? 112 : 84) * pulse;
+      const halfH = (isSuper ? 30 : isEx ? 20 : 13) * pulse;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Outer glacial violet-cyan frost mist sheath
+      const frostGrad = ctx.createLinearGradient(len * 0.45, 0, -len * 0.85, 0);
+      frostGrad.addColorStop(0, 'rgba(232, 251, 255, 0.92)');
+      frostGrad.addColorStop(0.38, isEx ? 'rgba(255, 215, 0, 0.65)' : 'rgba(100, 210, 255, 0.72)');
+      frostGrad.addColorStop(0.75, 'rgba(167, 139, 250, 0.48)');
+      frostGrad.addColorStop(1, 'rgba(100, 210, 255, 0)');
+      ctx.fillStyle = frostGrad;
+      ctx.beginPath();
+      ctx.moveTo(len * 0.48, 0);
+      ctx.lineTo(0, -halfH * 1.35);
+      ctx.lineTo(-len * 0.82, 0);
+      ctx.lineTo(0, halfH * 1.35);
+      ctx.closePath();
+      ctx.fill();
+
+      // Faceted crystalline ice lance spearhead
+      ctx.fillStyle = isEx ? '#e8f9ff' : '#9be8ff';
+      ctx.beginPath();
+      ctx.moveTo(len * 0.44, 0);
+      ctx.lineTo(-len * 0.08, -halfH * 0.82);
+      ctx.lineTo(-len * 0.62, 0);
+      ctx.lineTo(-len * 0.08, halfH * 0.82);
+      ctx.closePath();
+      ctx.fill();
+
+      // Razor white ice core ridge
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-len * 0.44, -Math.max(2, halfH * 0.2), len * 0.82, Math.max(4, halfH * 0.4));
+
+      // Trailing crystalline snow flecks
+      const flakes = isSuper ? 10 : isEx ? 7 : 5;
+      for (let i = 0; i < flakes; i++) {
+        const sx = len * 0.2 - ((proj.age * 8 + i * 17) % Math.round(len));
+        const sy = Math.sin(proj.age * 0.65 + i * 2.1) * halfH * 1.1;
+        ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#a78bfa';
+        ctx.fillRect(Math.round(sx), Math.round(sy), 4, 4);
+      }
+      ctx.restore();
+    } else if (
+      proj.visualType === 'solarChakram' ||
+      proj.visualType === 'exSolarChakram' ||
+      proj.visualType === 'solarNova'
+    ) {
+      const isSuper = proj.visualType === 'solarNova';
+      const isEx = proj.visualType === 'exSolarChakram';
+      const rad = (isSuper ? 56 : isEx ? 36 : 26) * pulse;
+      const rot = proj.age * (isSuper ? 0.32 : 0.42);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Trailing rose-gold & solar-amber motion ribbon
+      const tailGrad = ctx.createLinearGradient(rad * 0.5, 0, -rad * 2.4, 0);
+      tailGrad.addColorStop(0, 'rgba(255, 224, 130, 0.78)');
+      tailGrad.addColorStop(0.45, 'rgba(255, 77, 166, 0.52)');
+      tailGrad.addColorStop(1, 'rgba(255, 77, 166, 0)');
+      ctx.fillStyle = tailGrad;
+      ctx.fillRect(-rad * 2.4, -rad * 0.68, rad * 2.8, rad * 1.36);
+
+      // Outer magenta-gold solar corona halo
+      const haloGrad = ctx.createRadialGradient(0, 0, rad * 0.25, 0, 0, rad * 1.35);
+      haloGrad.addColorStop(0, 'rgba(255, 250, 210, 0.85)');
+      haloGrad.addColorStop(0.48, isEx ? 'rgba(255, 215, 0, 0.68)' : 'rgba(255, 183, 3, 0.62)');
+      haloGrad.addColorStop(0.8, 'rgba(255, 77, 166, 0.44)');
+      haloGrad.addColorStop(1, 'rgba(255, 77, 166, 0)');
+      ctx.fillStyle = haloGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Spinning bladed chakram ring
+      ctx.strokeStyle = isEx ? '#ffd700' : '#ffb703';
+      ctx.lineWidth = isSuper ? 7 : isEx ? 5.5 : 4.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.82, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Spinning radiant blades around the chakram rim
+      const blades = isSuper ? 8 : 6;
+      ctx.fillStyle = '#fff5d6';
+      for (let i = 0; i < blades; i++) {
+        const a = rot + (i * Math.PI * 2) / blades;
+        const bx = Math.cos(a) * rad * 1.06;
+        const by = Math.sin(a) * rad * 1.06;
+        const p1 = a - 0.22;
+        const p2 = a + 0.22;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(Math.cos(p1) * rad * 0.68, Math.sin(p1) * rad * 0.68);
+        ctx.lineTo(Math.cos(p2) * rad * 0.68, Math.sin(p2) * rad * 0.68);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Inner magenta-white core ring
+      ctx.strokeStyle = '#ff4da6';
+      ctx.lineWidth = 2.5;
+      this.strokePolygon(ctx, 0, 0, rad * 0.48, 6, -rot * 1.3);
+      ctx.restore();
     } else {
       // emberWave, exEmberWave, or huge super infernoWave
       const isSuper = proj.visualType === 'infernoWave';
