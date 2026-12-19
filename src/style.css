@@ -2134,11 +2134,11 @@ body {
   transform: skewX(-12deg) translateY(1px);
 }
 
-/* Single Shared 10-Fighter Roster Strip */
+/* Single Shared 7-Fighter Roster Strip */
 .cs-roster-strip {
   display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
-  gap: clamp(4px, 0.55vw, 8px);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: clamp(6px, 0.8vw, 10px);
 }
 
 .cs-roster-tile {
@@ -2148,8 +2148,8 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  padding: clamp(5px, 0.75vh, 8px) 4px clamp(4px, 0.6vh, 6px);
+  gap: 5px;
+  padding: clamp(6px, 0.9vh, 9px) 6px clamp(5px, 0.7vh, 7px);
   background: linear-gradient(160deg, rgba(16, 24, 54, 0.92) 0%, rgba(8, 12, 28, 0.96) 100%);
   border: 2px solid rgba(130, 165, 230, 0.3);
   color: #ffffff;
@@ -2269,8 +2269,8 @@ body {
 }
 
 .cs-tile-portrait-wrap {
-  width: clamp(46px, 5vw, 70px);
-  height: clamp(46px, 5vw, 70px);
+  width: clamp(56px, 6.2vw, 84px);
+  height: clamp(56px, 6.2vw, 84px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2298,9 +2298,9 @@ body {
 
 .cs-tile-name {
   font-family: var(--font-display);
-  font-size: clamp(13px, 1.15vw, 16px);
+  font-size: clamp(13px, 1.3vw, 16px);
   font-style: italic;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   line-height: 1;
   color: #ffffff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
@@ -3688,31 +3688,31 @@ body {
   }
 
   .cs-roster-strip {
-    gap: 4px;
+    gap: 5px;
   }
 
   .cs-roster-tile {
-    padding: 3px 3px 2px;
-    gap: 2px;
+    padding: 4px 4px 3px;
+    gap: 3px;
   }
 
   .cs-tile-badge {
-    font-size: 8px;
-    padding: 0 3px;
+    font-size: 8.5px;
+    padding: 0 4px;
   }
 
   .cs-tile-boss-crown {
-    font-size: 7.5px;
-    padding: 0 3px;
+    font-size: 8px;
+    padding: 0 4px;
   }
 
   .cs-tile-portrait-wrap {
-    width: 40px;
-    height: 40px;
+    width: 48px;
+    height: 48px;
   }
 
   .cs-tile-name {
-    font-size: 10px;
+    font-size: 11.5px;
   }
 
   .cs-bottom-bar {
@@ -4416,54 +4416,42 @@ body {
     transform: skewX(8deg);
   }
 
-  /* Clean symmetrical 5-col x 2-row Roster Strip (10 fighters, zero orphan row) */
+  /* Clean 4-col x 2-row Roster Strip (KUROGANE BOSS spans 2 cols cleanly -> large clear portraits!) */
   .cs-roster-strip {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 5px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
   }
 
   .cs-roster-tile {
-    padding: 4px 3px 3px;
-    gap: 3px;
+    padding: 5px 4px 4px;
+    gap: 4px;
   }
 
   .cs-tile-portrait-wrap {
-    width: clamp(46px, 12.5vw, 60px);
-    height: clamp(46px, 12.5vw, 60px);
+    width: clamp(56px, 15.5vw, 72px);
+    height: clamp(56px, 15.5vw, 72px);
   }
 
   .cs-tile-name {
-    font-size: clamp(10px, 2.8vw, 12px);
+    font-size: 13px;
   }
 
   .cs-roster-tile.boss-tile {
-    grid-column: span 1;
-    flex-direction: column;
+    grid-column: span 2;
+    flex-direction: row;
     align-items: center;
-    justify-content: space-between;
-    gap: 3px;
-    padding: 4px 3px 3px;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 5px 10px;
   }
 
   .cs-roster-tile.boss-tile .cs-tile-portrait-wrap {
-    width: clamp(46px, 12.5vw, 60px);
-    height: clamp(46px, 12.5vw, 60px);
+    width: clamp(60px, 16vw, 76px);
+    height: clamp(60px, 16vw, 76px);
   }
 
   .cs-roster-tile.boss-tile .cs-tile-name {
-    font-size: clamp(10px, 2.8vw, 12px);
-  }
-
-  /* Keep long portrait roster names (KUROGANE) fully readable inside their tile */
-  .cs-roster-tile,
-  .cs-roster-tile.boss-tile {
-    padding-left: 1px;
-    padding-right: 1px;
-  }
-
-  .cs-tile-name,
-  .cs-roster-tile.boss-tile .cs-tile-name {
-    letter-spacing: 0;
+    font-size: 16px;
   }
 
   /* Bottom Bar pinned at bottom with Stage + Diff + Full-Width FIGHT! CTA */
@@ -4493,45 +4481,25 @@ body {
   .cs-stage-pills {
     flex: 1;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 4px;
-    overflow: visible;
-    padding: 1px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
   }
 
   .cs-stage-pill {
-    flex-direction: column;
-    align-items: stretch;
+    padding: 2px 6px 2px 2px;
+    gap: 5px;
     justify-content: flex-start;
-    padding: 2px;
-    gap: 2px;
-    min-width: 0;
   }
 
   .cs-stage-thumb {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 16 / 9;
-  }
-
-  .cs-stage-pill-meta {
-    align-items: center;
-    width: 100%;
-    min-width: 0;
-    gap: 0;
+    width: 42px;
+    height: 24px;
   }
 
   .cs-stage-pill-name {
-    font-size: 7px;
-    letter-spacing: 0;
-    max-width: 100%;
+    font-size: 11px;
     overflow: hidden;
     text-overflow: ellipsis;
-    text-align: center;
-  }
-
-  .cs-stage-home-badge {
-    display: none;
   }
 
   .cs-pill-strip {
@@ -4899,8 +4867,8 @@ body {
   .cs-stage-pills {
     flex: 1 1 auto;
     display: grid;
-    grid-template-columns: repeat(10, minmax(0, 1fr));
-    gap: clamp(3px, 0.42vw, 6px);
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: clamp(4px, 0.6vw, 8px);
     overflow: visible;
     padding: 2px;
   }
@@ -4910,7 +4878,7 @@ body {
     align-items: stretch;
     justify-content: flex-start;
     gap: 2px;
-    padding: 2px 2px 3px;
+    padding: 3px 3px 3px;
     min-width: 0;
     width: auto;
     white-space: nowrap;
@@ -4931,7 +4899,7 @@ body {
   }
 
   .cs-stage-pill-name {
-    font-size: clamp(11px, 0.95vw, 14px);
+    font-size: clamp(12px, 1.05vw, 15px);
     max-width: 100%;
     overflow: visible;
     text-overflow: unset;
@@ -6019,17 +5987,16 @@ body {
   }
 
   .cs-stage-pills {
-    gap: 3px;
+    gap: 4px;
   }
 
   .cs-stage-pill {
-    padding: 1px;
+    padding: 1px 6px 1px 1px;
   }
 
   .cs-stage-thumb {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 16 / 9;
+    width: 38px;
+    height: 21px;
   }
 
   .cs-fight-cta {
@@ -6069,12 +6036,12 @@ body {
   }
 
   .cs-roster-tile {
-    padding: 2px 2px;
+    padding: 2px 3px;
     gap: 1px;
   }
 
   .cs-tile-name {
-    font-size: 9.5px;
+    font-size: 11px;
   }
 
   .cs-bottom-bar {
@@ -6083,13 +6050,11 @@ body {
   }
 
   .cs-stage-pill {
-    padding: 1px;
+    padding: 0 6px 0 1px;
   }
 
   .cs-stage-thumb {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 20 / 9;
+    height: 20px;
   }
 
   .cs-stage-pill-meta {
@@ -6107,17 +6072,17 @@ body {
   }
 
   .cs-tile-portrait-wrap {
-    width: 38px;
-    height: 38px;
+    width: 42px;
+    height: 42px;
   }
 
   .cs-roster-tile.boss-tile .cs-tile-portrait-wrap {
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
   }
 }
 
-/* Ten fighters and ten home stages: keep names fully visible after the roster grew. */
+/* Keep fighter and stage names fully visible on short landscape phones. */
 @media (max-height: 500px) and (orientation: landscape) {
   .cs-tile-name,
   .cs-roster-tile.boss-tile .cs-tile-name {
@@ -6128,11 +6093,11 @@ body {
   }
 
   .cs-stage-pills {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
 
   .cs-stage-pill-name {
-    font-size: 12px;
+    font-size: 11px;
     letter-spacing: 0;
     white-space: nowrap;
     overflow: visible;

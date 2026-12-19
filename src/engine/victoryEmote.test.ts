@@ -36,20 +36,18 @@ function createMockCtx(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
-describe('victoryEmote — 10 unique fighter celebrations & knockdown frame mapping', () => {
-  it('assigns a distinct victory emote ID to all 10 fighters', () => {
-    expect(ROSTER_ORDER).toHaveLength(10);
+describe('victoryEmote — 7 unique fighter celebrations & knockdown frame mapping', () => {
+  it('assigns a distinct victory emote ID to all 7 fighters', () => {
+    expect(ROSTER_ORDER).toHaveLength(7);
     const ids = ROSTER_ORDER.map((id) => VICTORY_EMOTE_IDS[id]);
-    expect(new Set(ids).size).toBe(10);
+    expect(new Set(ids).size).toBe(7);
   });
 
   it('never selects the grounded knockdown frame for any fighter during victory celebration', () => {
     expect(getGroundedKnockdownFrameIndex('nyx')).toBe(3);
     expect(getGroundedKnockdownFrameIndex('kage')).toBe(3);
     expect(getGroundedKnockdownFrameIndex('kael')).toBe(2);
-    expect(getGroundedKnockdownFrameIndex('vex')).toBe(2);
-    expect(getGroundedKnockdownFrameIndex('soren')).toBe(2);
-    expect(getGroundedKnockdownFrameIndex('mira')).toBe(2);
+    expect(getGroundedKnockdownFrameIndex('gaius')).toBe(2);
 
     for (const fighterId of ROSTER_ORDER) {
       const kdFrame = getGroundedKnockdownFrameIndex(fighterId);
@@ -73,7 +71,7 @@ describe('victoryEmote — 10 unique fighter celebrations & knockdown frame mapp
     }
   });
 
-  it('produces deterministic animated motion and renders back & front VFX cleanly for all 10 fighters', () => {
+  it('produces deterministic animated motion and renders back & front VFX cleanly for all 7 fighters', () => {
     for (const fighterId of ROSTER_ORDER) {
       const a = sampleVictoryEmote(fighterId, 24);
       const b = sampleVictoryEmote(fighterId, 24);
@@ -100,7 +98,6 @@ describe('victoryEmote — 10 unique fighter celebrations & knockdown frame mapp
 
     // Levitating / aerial victory fighters lift cleanly off the ground
     expect(sampleVictoryEmote('nyx', 45).offsetY).toBeLessThan(-10);
-    expect(sampleVictoryEmote('mira', 45).offsetY).toBeLessThan(-18);
   });
 
   it('hides the duplicate background match-end announcer banner when the match-end modal is open', () => {

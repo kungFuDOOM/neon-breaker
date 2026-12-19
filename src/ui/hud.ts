@@ -93,7 +93,7 @@ const SPLASH_MODES: Array<{
   {
     id: 'arcade',
     label: 'ARCADE',
-    sub: '9-STAGE LADDER · BOSS KUROGANE',
+    sub: '6-STAGE LADDER · BOSS KUROGANE',
     featured: true,
   },
   {
@@ -1082,7 +1082,7 @@ export class ArcadeHud {
               </h1>
               <div class="splash-slash-bar" aria-hidden="true"></div>
               <div class="splash-features">
-                10 FIGHTERS · PERFECT PARRY · EX OVERDRIVE · FINAL BOSS KUROGANE
+                7 FIGHTERS · PERFECT PARRY · EX OVERDRIVE · FINAL BOSS KUROGANE
               </div>
             </div>
 
