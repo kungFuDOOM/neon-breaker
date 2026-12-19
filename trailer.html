@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>NEON BREAKER | Trailer Director</title>
+    <!--
+      Dev-only trailer director (not part of the production build: Vite only builds index.html).
+      Open /trailer.html in the dev server to preview, or run `npm run trailer` to render the MP4.
+    -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #000;
+      }
+      #app.arcade-shell {
+        width: 1920px;
+        height: 1080px;
+      }
+      #controls-bar,
+      #overlay-layer,
+      .hud-utility-bar,
+      .hud-training-bar {
+        display: none !important;
+      }
+      /* The trailer drives every frame itself: real-time CSS motion would drift between screenshots. */
+      *,
+      *::before,
+      *::after {
+        transition: none !important;
+        animation-play-state: paused !important;
+      }
+      #game-canvas {
+        transform-origin: 50% 50%;
+        will-change: transform;
+      }
+      body.no-hud #hud-layer {
+        visibility: hidden !important;
+      }
+      #fx-canvas {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 1920px;
+        height: 1080px;
+        z-index: 100;
+        pointer-events: none;
+      }
+      #trailer-status {
+        position: fixed;
+        right: 12px;
+        bottom: 10px;
+        z-index: 200;
+        font: 12px monospace;
+        color: #5ff;
+        opacity: 0.7;
+      }
+      body.capturing #trailer-status {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="arcade-shell">
+      <div id="viewport" class="stage-viewport">
+        <div id="stage-frame" class="stage-frame">
+          <canvas id="game-canvas" width="960" height="540"></canvas>
+          <div id="hud-layer" class="hud-layer" aria-live="off"></div>
+        </div>
+        <div id="overlay-layer" class="overlay-layer"></div>
+      </div>
+      <footer id="controls-bar" class="controls-bar"></footer>
+    </div>
+    <canvas id="fx-canvas" width="1920" height="1080"></canvas>
+    <div id="trailer-status">loading…</div>
+    <script type="module" src="/src/trailer/trailer.ts"></script>
+  </body>
+</html>
