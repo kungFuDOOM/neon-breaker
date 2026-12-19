@@ -12,6 +12,7 @@ import {
 } from './engine/fighters';
 import { GameMode, GamepadMenuAction, InputManager } from './engine/input';
 import { ArcadeRenderer } from './engine/renderer';
+import { getTitlePair, TITLE_ROTATION_INTERVAL_MS } from './engine/titleRotation';
 import { cycleStageId, getStageDef, STAGE_LIST } from './engine/stages';
 import {
   createEmptyInput,
@@ -27,6 +28,20 @@ import { ArcadeHud, ScreenMode, UiConfigSnapshot } from './ui/hud';
 const STEP_MS = 1000 / FPS;
 const MAX_FRAME_DELTA_MS = 50;
 const MAX_STEPS_PER_FRAME = 3;
+
+interface TitleRotation {
+  leftCanvas: HTMLCanvasElement;
+  rightCanvas: HTMLCanvasElement;
+  index: number;
+  left: FighterId;
+  right: FighterId;
+  phase: 'idle' | 'out' | 'in';
+  phaseStartMs: number;
+  nextSwapMs: number;
+}
+
+const TITLE_SWAP_OUT_MS = 260;
+const TITLE_SWAP_IN_MS = 340;
 const MATCH_END_MODAL_DELAY_FRAMES = 72; // ~1.2s so victory pose & banner shine first
 const PREVIEW_ATTACK_BURST_FRAMES = 24;
 
@@ -105,6 +120,9 @@ class NeonBreakerApp {
   private moveListTab: 0 | 1 = 0;
   private moveListFighter: FighterId = 'kael';
   private moveListReturnScreen: ScreenMode = 'select';
+
+  // Title screen featured-pair rotation (driven by the render loop, no timers)
+  private titleRot: TitleRotation | null = null;
   private menuFocusIndex = 0;
 
   private state: GameState;
@@ -601,13 +619,99 @@ class NeonBreakerApp {
     ctx.restore();
   }
 
+  private applyTitleSide(canvas: HTMLCanvasElement, id: FighterId, tinted: boolean): void {
+    const art = canvas.closest<HTMLElement>('.splash-fighter-art');
+    if (!art) return;
+    const def = getFighterDef(id);
+    const tag = art.querySelector<HTMLElement>('.splash-fighter-tag');
+    if (tag) {
+      const text = `${def.name} · ${def.title}`;
+      tag.textContent = text;
+      tag.classList.toggle('is-long', text.length >= 18);
+    }
+    if (tinted) {
+      art.style.setProperty('--fx-accent', def.accentColor);
+      art.classList.add('has-accent');
+    } else {
+      art.style.removeProperty('--fx-accent');
+      art.classList.remove('has-accent');
+    }
+  }
+
+  private applyTitlePair(rot: TitleRotation): void {
+    const pair = getTitlePair(rot.index);
+    rot.left = pair.left;
+    rot.right = pair.right;
+    // The opening pair keeps the stock crimson/cyan styling.
+    const isStock = pair.left === 'kael' && pair.right === 'yumi';
+    this.applyTitleSide(rot.leftCanvas, pair.left, !isStock);
+    this.applyTitleSide(rot.rightCanvas, pair.right, !isStock);
+  }
+
+  private setTitleSwapClass(rot: TitleRotation, cls: 'swap-out' | 'swap-in' | null): void {
+    for (const c of [rot.leftCanvas, rot.rightCanvas]) {
+      const art = c.closest<HTMLElement>('.splash-fighter-art');
+      if (!art) continue;
+      art.classList.remove('swap-out', 'swap-in');
+      if (cls) art.classList.add(cls);
+    }
+  }
+
+  private updateTitleRotation(refs: ReturnType<ArcadeHud['getPreviewCanvases']>): void {
+    const left = refs.splashLeft;
+    const right = refs.splashRight;
+    if (!left || !right) {
+      this.titleRot = null;
+      return;
+    }
+    const now = performance.now();
+    let rot = this.titleRot;
+    // Splash DOM was (re)built: start fresh on the first pair.
+    if (!rot || rot.leftCanvas !== left || rot.rightCanvas !== right) {
+      rot = this.titleRot = {
+        leftCanvas: left,
+        rightCanvas: right,
+        index: 0,
+        left: 'kael',
+        right: 'yumi',
+        phase: 'idle',
+        phaseStartMs: now,
+        nextSwapMs: now + TITLE_ROTATION_INTERVAL_MS,
+      };
+      this.applyTitlePair(rot);
+      return;
+    }
+    if (rot.phase === 'idle' && now >= rot.nextSwapMs) {
+      rot.phase = 'out';
+      rot.phaseStartMs = now;
+      this.setTitleSwapClass(rot, 'swap-out');
+    } else if (rot.phase === 'out' && now - rot.phaseStartMs >= TITLE_SWAP_OUT_MS) {
+      rot.index += 1;
+      this.applyTitlePair(rot);
+      rot.phase = 'in';
+      rot.phaseStartMs = now;
+      this.setTitleSwapClass(rot, 'swap-in');
+    } else if (rot.phase === 'in' && now - rot.phaseStartMs >= TITLE_SWAP_IN_MS) {
+      rot.phase = 'idle';
+      this.setTitleSwapClass(rot, null);
+      rot.nextSwapMs = now + TITLE_ROTATION_INTERVAL_MS;
+    }
+  }
+
   private renderLivePreviews(): void {
+    if (this.screen !== 'title' || this.showMoveList) {
+      this.titleRot = null;
+    }
     if (this.showMoveList) return;
     const refs = this.hud.getPreviewCanvases();
 
     if (this.screen === 'title') {
-      this.drawFighterPreview(refs.splashLeft, 'kael', 1, this.previewFrame, 'idle');
-      this.drawFighterPreview(refs.splashRight, 'yumi', -1, this.previewFrame + 18, 'idle');
+      this.updateTitleRotation(refs);
+      const rot = this.titleRot;
+      const leftId = rot?.left ?? 'kael';
+      const rightId = rot?.right ?? 'yumi';
+      this.drawFighterPreview(refs.splashLeft, leftId, 1, this.previewFrame, 'idle');
+      this.drawFighterPreview(refs.splashRight, rightId, -1, this.previewFrame + 18, 'idle');
       return;
     }
 

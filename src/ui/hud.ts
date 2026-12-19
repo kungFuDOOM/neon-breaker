@@ -1068,7 +1068,7 @@ export class ArcadeHud {
           </div>
 
           <div class="splash-hero">
-            <div class="splash-fighter-art left" aria-hidden="true">
+            <div class="splash-fighter-art left" style="--swap-dir:-1" aria-hidden="true">
               <div class="splash-fighter-glow crimson"></div>
               <canvas id="splash-preview-left" class="splash-preview-canvas" width="220" height="220"></canvas>
               <div class="splash-fighter-tag p1">KAEL · BLAZE FIST</div>
@@ -1086,7 +1086,7 @@ export class ArcadeHud {
               </div>
             </div>
 
-            <div class="splash-fighter-art right" aria-hidden="true">
+            <div class="splash-fighter-art right" style="--swap-dir:1" aria-hidden="true">
               <div class="splash-fighter-glow cyan"></div>
               <canvas id="splash-preview-right" class="splash-preview-canvas" width="220" height="220"></canvas>
               <div class="splash-fighter-tag p2">YUMI · NEON EDGE</div>

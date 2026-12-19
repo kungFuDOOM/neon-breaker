@@ -1174,6 +1174,135 @@ body {
   box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
 }
 
+/* Featured-pair rotation: accent tint + swap transition */
+.splash-fighter-art.has-accent .splash-fighter-glow {
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--fx-accent) 45%, transparent) 0%,
+    color-mix(in srgb, var(--fx-accent) 16%, transparent) 48%,
+    transparent 74%
+  );
+}
+
+.splash-fighter-art.has-accent .splash-fighter-tag {
+  border-color: color-mix(in srgb, var(--fx-accent) 75%, transparent);
+  color: color-mix(in srgb, var(--fx-accent) 45%, #ffffff);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--fx-accent) 35%, transparent);
+}
+
+.splash-fighter-tag.is-long {
+  letter-spacing: -0.02em;
+  padding-left: 5px;
+  padding-right: 5px;
+}
+
+/* Narrow portrait: each long nameplate is pinned to the inner edge of its own
+   slot and grows outward toward its screen edge, so the two plates never meet. */
+@media (orientation: portrait) and (max-width: 640px) {
+  .splash-fighter-tag.is-long {
+    letter-spacing: -0.03em;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  .splash-fighter-tag.p1.is-long {
+    align-self: flex-end;
+    margin-right: 5px;
+  }
+
+  .splash-fighter-tag.p2.is-long {
+    align-self: flex-start;
+    margin-left: 5px;
+  }
+}
+
+/* Very narrow phones: tighten spacing and padding only; font-size is untouched. */
+@media (orientation: portrait) and (max-width: 400px) {
+  .splash-fighter-art .splash-fighter-tag {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .splash-fighter-tag.is-long {
+    letter-spacing: -0.06em;
+    padding-left: 3px;
+    padding-right: 3px;
+  }
+
+  .splash-fighter-tag.p1.is-long {
+    margin-right: 3px;
+  }
+
+  .splash-fighter-tag.p2.is-long {
+    margin-left: 3px;
+  }
+}
+
+.splash-fighter-art.swap-out .splash-preview-canvas,
+.splash-fighter-art.swap-out .splash-fighter-tag {
+  animation: splash-swap-out 260ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.splash-fighter-art.swap-in .splash-preview-canvas,
+.splash-fighter-art.swap-in .splash-fighter-tag {
+  animation: splash-swap-in 340ms cubic-bezier(0, 0, 0.2, 1) both;
+}
+
+.splash-fighter-art.swap-out .splash-fighter-glow {
+  animation: splash-glow-dim 260ms ease-in forwards;
+}
+
+.splash-fighter-art.swap-in .splash-fighter-glow {
+  animation: splash-glow-flash 340ms ease-out both;
+}
+
+@keyframes splash-swap-out {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(calc(var(--swap-dir, 1) * 28px)); }
+}
+
+@keyframes splash-swap-in {
+  from { opacity: 0; transform: translateX(calc(var(--swap-dir, 1) * -28px)); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes splash-glow-dim {
+  from { opacity: 0.72; transform: scale(1); }
+  to { opacity: 0.2; transform: scale(0.9); }
+}
+
+@keyframes splash-glow-flash {
+  0% { opacity: 1; transform: scale(1.18); filter: brightness(1.9); }
+  100% { opacity: 0.72; transform: scale(1); filter: brightness(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-fighter-art.swap-out .splash-preview-canvas,
+  .splash-fighter-art.swap-out .splash-fighter-tag {
+    animation-name: splash-fade-out;
+  }
+
+  .splash-fighter-art.swap-in .splash-preview-canvas,
+  .splash-fighter-art.swap-in .splash-fighter-tag {
+    animation-name: splash-fade-in;
+  }
+
+  .splash-fighter-art.swap-out .splash-fighter-glow,
+  .splash-fighter-art.swap-in .splash-fighter-glow {
+    animation: none;
+  }
+
+  @keyframes splash-fade-out {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+
+  @keyframes splash-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+
 .splash-brand-center {
   display: flex;
   flex-direction: column;
