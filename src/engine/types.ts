@@ -10,6 +10,11 @@ export const MAX_SUPER_METER = 100;
 export const EX_METER_COST = 50;
 export const EX_FOLLOWUP_METER_COST = 25;
 export const BURST_DASH_METER_COST = 25;
+/**
+ * Global super load-up freeze: a full ~1 second (60 frames at 60 FPS) dramatic charge-up in
+ * three beats (blackout & vortex -> power surge & cut-in -> max-power climax) before release.
+ */
+export const SUPER_FLASH_FRAMES = 60;
 export const ROUND_TIME_SECONDS = 99;
 export const ROUNDS_TO_WIN = 2;
 

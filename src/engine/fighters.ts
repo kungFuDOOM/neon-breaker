@@ -17,6 +17,7 @@ import {
   MoveTeleportSpec,
   MoveVelocityImpulse,
   ProjectileSpawnSpec,
+  SUPER_FLASH_FRAMES,
 } from './types';
 
 type BaseMoveId =
@@ -798,7 +799,7 @@ const KAEL_BASE: BaseFighterDefinition = {
       meterGainOnWhiff: 0,
       meterGainOnHit: 0,
       meterGainOnBlock: 0,
-      superFlashFrames: 28,
+      superFlashFrames: SUPER_FLASH_FRAMES,
       velocityImpulses: [
         { frame: 5, vx: 11.0 },
         { frame: 12, vx: 9.5 },
@@ -1518,7 +1519,7 @@ const YUMI_BASE: BaseFighterDefinition = {
       meterGainOnWhiff: 0,
       meterGainOnHit: 0,
       meterGainOnBlock: 0,
-      superFlashFrames: 28,
+      superFlashFrames: SUPER_FLASH_FRAMES,
       velocityImpulses: [
         { frame: 4, vx: 13.0 },
         { frame: 11, vx: 9.0 },
@@ -2148,7 +2149,7 @@ const GAIUS_BASE: BaseFighterDefinition = {
       meterGainOnWhiff: 0,
       meterGainOnHit: 0,
       meterGainOnBlock: 0,
-      superFlashFrames: 28,
+      superFlashFrames: SUPER_FLASH_FRAMES,
       velocityImpulses: [
         { frame: 5, vx: 10.0 },
         { frame: 13, vx: 8.5 },
@@ -2789,7 +2790,7 @@ const NYX_BASE: BaseFighterDefinition = {
       meterGainOnWhiff: 0,
       meterGainOnHit: 0,
       meterGainOnBlock: 0,
-      superFlashFrames: 28,
+      superFlashFrames: SUPER_FLASH_FRAMES,
       projectile: {
         spawnFrame: 9,
         offsetX: 86,
@@ -3604,7 +3605,7 @@ const KAGE_BASE: BaseFighterDefinition = {
       meterGainOnWhiff: 0,
       meterGainOnHit: 0,
       meterGainOnBlock: 0,
-      superFlashFrames: 28,
+      superFlashFrames: SUPER_FLASH_FRAMES,
       anim: {
         sheet: 'specials',
         frameIndex: 3,
@@ -4341,7 +4342,7 @@ const RAJA_BASE: BaseFighterDefinition = {
       meterGainOnWhiff: 0,
       meterGainOnHit: 0,
       meterGainOnBlock: 0,
-      superFlashFrames: 28,
+      superFlashFrames: SUPER_FLASH_FRAMES,
       velocityImpulses: [
         { frame: 5, vx: 13.0 },
         { frame: 11, vx: 10.5 },
@@ -5001,7 +5002,7 @@ const KUROGANE_BASE: BaseFighterDefinition = {
       meterGainOnWhiff: 0,
       meterGainOnHit: 0,
       meterGainOnBlock: 0,
-      superFlashFrames: 28,
+      superFlashFrames: SUPER_FLASH_FRAMES,
       velocityImpulses: [
         { frame: 7, vx: 18.0 },
         { frame: 13, vx: 4.0 },

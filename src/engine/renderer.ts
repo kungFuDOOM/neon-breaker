@@ -20,6 +20,13 @@ import {
   SuperImpactStyle,
 } from './superAnim';
 import {
+  getComboIntensity,
+  shouldComboImpactFlash,
+  superComboHits,
+  type ComboIntensity,
+} from './comboIntensity';
+import {
+  createSuperVfxScene,
   drawSuperBackVfx,
   drawSuperCutInMotif,
   drawSuperFrontVfx,
@@ -38,6 +45,7 @@ import {
   GameState,
   GROUND_Y,
   MAX_SUPER_METER,
+  SUPER_FLASH_FRAMES,
   MoveDefinition,
   MoveId,
   MoveStrength,
@@ -286,18 +294,15 @@ export class ArcadeRenderer {
     { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0, rotate: 0 },
     { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0, rotate: 0 },
   ];
-  private superVfxScene: SuperVfxScene = {
-    tick: 0,
-    fighterX: 0,
-    fighterY: 0,
-    boundsLeft: 0,
-    boundsWidth: STAGE_WIDTH,
-    boundsTop: -STAGE_DRAW_PAD,
-    boundsHeight: STAGE_HEIGHT + STAGE_DRAW_PAD * 2,
-  };
+  private superVfxScene: SuperVfxScene = createSuperVfxScene();
   private superSegment: SuperSegment = { x1: 0, y1: 0, x2: 0, y2: 0 };
   private superFlashRemaining: [number, number] = [0, 0];
   private superImpactKey: [number, number] = [-1, -1];
+  private superStartCombo: [number, number] = [0, 0];
+  private comboPunchZoom = 0;
+  private comboImpactFlashTimer = 0;
+  private comboImpactColor = '#00e5ff';
+  private activeComboIntensity: Readonly<ComboIntensity> = getComboIntensity(0);
   private superImpactTimer: [number, number] = [0, 0];
   private superImpactDuration: [number, number] = [1, 1];
   private superImpactStrength: [number, number] = [0, 0];
@@ -871,7 +876,8 @@ export class ArcadeRenderer {
       targetY = STAGE_HEIGHT / 2 + airOffset;
     }
 
-    this.camZoom += (targetZoom - this.camZoom) * lerp;
+    const punchedTargetZoom = clamp(targetZoom + this.comboPunchZoom, CAMERA_MIN_ZOOM, CAMERA_SUPER_MAX_ZOOM);
+    this.camZoom += (punchedTargetZoom - this.camZoom) * lerp;
     const clampedTarget = this.clampCameraCenter(this.camZoom, targetX, targetY);
     this.camCenterX += (clampedTarget.x - this.camCenterX) * lerp;
     this.camCenterY += (clampedTarget.y - this.camCenterY) * lerp;
@@ -1299,16 +1305,34 @@ export class ArcadeRenderer {
       this.bannerAnimFrame += 1;
     }
 
-    // Track combo increment pop
+    // Track combo increment pop & escalating combo intensity (camera punch, impact flash, super scaling)
     for (let i = 0; i < 2; i++) {
       const c = state.fighters[i].comboCount;
       if (c > this.lastComboCount[i]) {
         this.comboPopFrame[i] = 10;
+        const ci = getComboIntensity(c);
+        this.comboPunchZoom = Math.min(0.08, this.comboPunchZoom + ci.cameraPunchZoom);
+        if (shouldComboImpactFlash(c)) {
+          this.comboImpactFlashTimer = Math.max(this.comboImpactFlashTimer, ci.impactFlashDuration);
+          this.comboImpactColor = ci.primaryColor;
+        }
       } else if (this.comboPopFrame[i] > 0) {
         this.comboPopFrame[i] -= 1;
       }
       this.lastComboCount[i] = c;
     }
+    this.comboPunchZoom *= 0.84;
+    if (this.comboPunchZoom < 0.0005) this.comboPunchZoom = 0;
+    if (this.comboImpactFlashTimer > 0) this.comboImpactFlashTimer -= 1;
+    if (state.superFlashFrames === SUPER_FLASH_FRAMES && state.superFlashOwner !== null) {
+      const o = state.superFlashOwner;
+      this.superStartCombo[o] = state.fighters[o].comboCount;
+    }
+    const maxLiveCombo = Math.max(
+      state.fighters[0].comboDisplayTimer > 0 ? state.fighters[0].comboCount : 0,
+      state.fighters[1].comboDisplayTimer > 0 ? state.fighters[1].comboCount : 0,
+    );
+    this.activeComboIntensity = getComboIntensity(maxLiveCombo);
 
     // Ingest sparkEvents (falling back to vfxEvents if sparkEvents is empty)
     const incomingEvents =
@@ -1900,8 +1924,9 @@ export class ArcadeRenderer {
     const superShake = Math.max(superA ? superA.shake : 0, superB ? superB.shake : 0);
     const superShakeX = superShake > 0 ? Math.sin(this.animTick * 1.91 + 0.4) * superShake : 0;
     const superShakeY = superShake > 0 ? Math.cos(this.animTick * 2.37) * superShake * 0.6 : 0;
-    const shakeX = clamp(state.screenShake.offsetX + superShakeX, -18, 18);
-    const shakeY = clamp(state.screenShake.offsetY + superShakeY, -18, 18);
+    const shakeMult = this.activeComboIntensity.shakeMultiplier;
+    const shakeX = clamp(state.screenShake.offsetX * shakeMult + superShakeX, -22, 22);
+    const shakeY = clamp(state.screenShake.offsetY * shakeMult + superShakeY, -22, 22);
     const camClamped = this.clampCameraCenter(this.camZoom, this.camCenterX, this.camCenterY);
 
     ctx.save();
@@ -2028,6 +2053,12 @@ export class ArcadeRenderer {
     ctx.restore();
 
     // 13. Screen-space dramatic overlays (no shake, spanning full canvasWidth)
+    if (state.superFlashFrames === 0 && this.activeComboIntensity.tier >= 1) {
+      this.drawComboAtmosphere(ctx, this.activeComboIntensity);
+    }
+    if (this.comboImpactFlashTimer > 0 && state.superFlashFrames === 0) {
+      this.drawComboImpactFlash(ctx);
+    }
     if (state.superFlashFrames > 0 && state.superFlashOwner !== null) {
       this.drawSuperCutInBanner(ctx, state);
     }
@@ -4036,6 +4067,13 @@ export class ArcadeRenderer {
     scene.fighterY = fighter.y;
     scene.boundsLeft = -this.viewOffsetX - STAGE_DRAW_PAD;
     scene.boundsWidth = STAGE_WIDTH + (this.viewOffsetX + STAGE_DRAW_PAD) * 2;
+    const ci = getComboIntensity(
+      superComboHits(this.superStartCombo[fighter.playerIndex], fighter.comboCount),
+    );
+    scene.comboScale = ci.superVfxScale;
+    scene.comboParticles = ci.superParticleMultiplier;
+    scene.comboFinisher = ci.superFinisherBoost;
+    scene.comboTier = ci.tier;
     if (front) drawSuperFrontVfx(ctx, sf, scene);
     else drawSuperBackVfx(ctx, sf, scene);
   }
@@ -4995,7 +5033,8 @@ export class ArcadeRenderer {
       ctx.translate(Math.round(sp.x), Math.round(sp.y));
 
       if (sp.type === 'hitSpark') {
-        const size =
+        const ci = this.activeComboIntensity;
+        const baseSize =
           sp.strength === 'super'
             ? 84
             : sp.strength === 'special'
@@ -5003,15 +5042,20 @@ export class ArcadeRenderer {
               : sp.strength === 'heavy'
                 ? 54
                 : 36;
+        const size = baseSize * ci.sparkScale;
         const rot = (sp.seed % 360) * (Math.PI / 180);
 
-        // 1. Expanding outer accent shock ring + crisp staggered inner white ring
-        ctx.strokeStyle = sp.color;
-        ctx.globalAlpha = alpha * 0.92;
-        ctx.lineWidth = (sp.strength === 'light' ? 3 : 4.5) * (1 - t * 0.55);
-        ctx.beginPath();
-        ctx.arc(0, 0, size * (0.34 + t * 0.92), 0, Math.PI * 2);
-        ctx.stroke();
+        // 1. Expanding outer accent shock ring + combo-escalated concentric shockwaves
+        const ringCount = Math.max(1, ci.shockwaveRings);
+        for (let rIdx = 0; rIdx < ringCount; rIdx++) {
+          const ringScale = ci.shockwaveScale * (1 - rIdx * 0.16);
+          ctx.strokeStyle = rIdx === 0 ? sp.color : ci.primaryColor;
+          ctx.globalAlpha = alpha * (rIdx === 0 ? 0.92 : 0.65);
+          ctx.lineWidth = (sp.strength === 'light' ? 3 : 4.5) * (1 - t * 0.55) * (rIdx === 0 ? 1 : 0.72);
+          ctx.beginPath();
+          ctx.arc(0, 0, size * ringScale * (0.34 + t * 0.92), 0, Math.PI * 2);
+          ctx.stroke();
+        }
 
         if (t < 0.72) {
           ctx.strokeStyle = '#ffffff';
@@ -5024,7 +5068,7 @@ export class ArcadeRenderer {
 
         // 2. Radial anime impact streaks (tapered needle rays exploding outward)
         const streakCount =
-          sp.strength === 'super' ? 12 : sp.strength === 'light' ? 6 : 9;
+          (sp.strength === 'super' ? 12 : sp.strength === 'light' ? 6 : 9) + ci.sparkStreakBonus;
         for (let i = 0; i < streakCount; i++) {
           const ang = rot + (i * Math.PI * 2) / streakCount + ((sp.seed >> (i % 8)) & 3) * 0.08;
           const innerR = size * (0.24 + t * 0.68);
@@ -5608,8 +5652,13 @@ export class ArcadeRenderer {
     const bounds = this.getWorldBounds();
 
     ctx.save();
-    // Deep dramatic darkening behind fighters (full ultrawide span)
-    ctx.fillStyle = 'rgba(4, 6, 18, 0.82)';
+    const total = SUPER_FLASH_FRAMES;
+    const elapsed = clamp(total - state.superFlashFrames, 0, total);
+    const progress = elapsed / total;
+
+    // Deep dramatic darkening behind fighters (intensifies across the 1-second load-up)
+    const blackout = 0.8 + progress * 0.12;
+    ctx.fillStyle = `rgba(4, 6, 18, ${blackout.toFixed(2)})`;
     ctx.fillRect(
       bounds.left,
       -STAGE_DRAW_PAD,
@@ -5622,40 +5671,97 @@ export class ArcadeRenderer {
     ctx.translate(STAGE_WIDTH / 2, STAGE_HEIGHT / 2);
     ctx.rotate(-0.26);
     const lineSpan = this.canvasWidth + 760;
-    for (let i = 0; i < 38; i++) {
-      const ly = -420 + ((i * 24 + ((this.animTick * 19) % 24)) % 840);
-      const len = 220 + ((i * 97) % 420);
-      const lx = (((this.animTick * 78 + i * 211) % lineSpan) - lineSpan / 2);
+    const lineCount = elapsed >= 38 ? 52 : elapsed >= 18 ? 44 : 30;
+    const lineSpeed = elapsed >= 38 ? 105 : 78;
+    for (let i = 0; i < lineCount; i++) {
+      const ly = -420 + ((i * 22 + ((this.animTick * 19) % 22)) % 840);
+      const len = 240 + ((i * 97) % 440);
+      const lx = (((this.animTick * lineSpeed + i * 211) % lineSpan) - lineSpan / 2);
       ctx.fillStyle =
         i % 4 === 0 ? '#ffffff' : i % 2 === 0 ? def.secondaryColor : def.accentColor;
-      ctx.globalAlpha = 0.2 + (i % 3) * 0.11;
-      ctx.fillRect(lx, ly, len, i % 5 === 0 ? 4 : 2);
+      ctx.globalAlpha = (0.18 + (i % 3) * 0.11) * (0.75 + progress * 0.5);
+      ctx.fillRect(lx, ly, len, i % 5 === 0 ? 4.5 : 2);
     }
     ctx.restore();
 
-    // Radiating anime burst rays centered on the activating fighter
     const cx = Math.round(owner.x);
     const cy = Math.round(owner.y - 108);
-    const rayLen = Math.max(520, this.canvasWidth * 0.72);
-    ctx.globalAlpha = 0.42;
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2 + this.animTick * 0.04;
-      ctx.strokeStyle = i % 2 === 0 ? def.accentColor : def.secondaryColor;
-      ctx.lineWidth = i % 3 === 0 ? 3 : 1.5;
+    const rayLen = Math.max(580, this.canvasWidth * 0.78);
+
+    // Beat 1 (0..18): Inward-sucking vacuum gather rings + ground fissure cracks
+    if (elapsed < 22) {
+      const b1 = elapsed / 22;
+      ctx.globalAlpha = (1 - b1 * 0.5) * 0.75;
+      ctx.strokeStyle = def.secondaryColor;
+      ctx.lineWidth = 3.5;
+      const suckR = Math.max(24, 280 * (1 - b1 * 0.85));
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * 44, cy + Math.sin(a) * 44);
+      ctx.arc(cx, cy, suckR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Ground cracks radiating under the charging fighter
+      ctx.strokeStyle = def.accentColor;
+      ctx.lineWidth = 2.5;
+      ctx.globalAlpha = 0.55 + b1 * 0.35;
+      for (let c = -3; c <= 3; c++) {
+        if (c === 0) continue;
+        const gx = cx + c * 18;
+        ctx.beginPath();
+        ctx.moveTo(gx, GROUND_Y);
+        ctx.lineTo(gx + c * (14 + b1 * 28), GROUND_Y + 8 + Math.abs(c) * 3);
+        ctx.stroke();
+      }
+    }
+
+    // Radiating anime burst rays centered on the activating fighter (intensify through Beat 2 & 3)
+    const rayCount = elapsed >= 38 ? 24 : 18;
+    ctx.globalAlpha = 0.36 + progress * 0.34;
+    for (let i = 0; i < rayCount; i++) {
+      const a = (i / rayCount) * Math.PI * 2 + this.animTick * (elapsed >= 38 ? 0.075 : 0.045);
+      ctx.strokeStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? def.accentColor : def.secondaryColor;
+      ctx.lineWidth = i % 3 === 0 ? 3.5 : 1.8;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 38, cy + Math.sin(a) * 38);
       ctx.lineTo(cx + Math.cos(a) * rayLen, cy + Math.sin(a) * rayLen);
       ctx.stroke();
     }
 
-    // Expanding shock ring behind activating fighter
-    ctx.globalAlpha = 0.65;
-    ctx.strokeStyle = def.accentColor;
-    ctx.lineWidth = 4;
-    const ringR = 48 + Math.max(0, 28 - state.superFlashFrames) * 8;
-    ctx.beginPath();
-    ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-    ctx.stroke();
+    // Expanding concentric shockwave rings across Beat 2 & Beat 3
+    for (let r = 0; r < 2; r++) {
+      const phase = ((elapsed + r * 20) % 40) / 40;
+      const ringR = 44 + phase * 340;
+      ctx.globalAlpha = (1 - phase) * 0.72;
+      ctx.strokeStyle = r === 0 ? def.accentColor : def.secondaryColor;
+      ctx.lineWidth = (1 - phase) * 5 + 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Beat 3 Climax (frames 44..60): blinding core flare + pre-release impact flash on frames 58-59
+    if (elapsed >= 44) {
+      const climax = (elapsed - 44) / 16;
+      ctx.globalAlpha = climax * 0.52;
+      ctx.fillStyle = def.accentColor;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 56 + climax * 110, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = climax * 0.7;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 22 + climax * 48, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (state.superFlashFrames <= 2) {
+      ctx.globalAlpha = state.superFlashFrames === 1 ? 0.55 : 0.3;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(
+        bounds.left,
+        -STAGE_DRAW_PAD,
+        bounds.width,
+        STAGE_HEIGHT + STAGE_DRAW_PAD * 2,
+      );
+    }
 
     ctx.restore();
   }
@@ -5669,11 +5775,12 @@ export class ArcadeRenderer {
     const def = getFighterDef(owner.fighterId);
     const portrait = this.sheets[owner.fighterId].portrait;
 
-    const elapsed = Math.max(0, 28 - state.superFlashFrames);
-    const slide = Math.min(1, elapsed / 6);
-    // Whip the banner off-screen for the final flash frames so the full-body power-up
-    // choreography (auras, rings, reticles, eclipses) reads unobstructed before the release.
-    const exit = clamp((elapsed - 17) / 6, 0, 1);
+    const elapsed = Math.max(0, SUPER_FLASH_FRAMES - state.superFlashFrames);
+    // Beat 1 (0..14): dramatic zoom & vacuum gather; Beat 2 (14..38): cut-in banner whip-in & hold;
+    // Beat 3 (38..60): banner whips off so the full-body max-power climax reads unobstructed.
+    if (elapsed < 12) return;
+    const slide = Math.min(1, (elapsed - 12) / 6);
+    const exit = clamp((elapsed - 36) / 6, 0, 1);
     if (exit >= 1) return;
     const side = owner.playerIndex === 0 ? 1 : -1;
     const slideOffset =
@@ -6055,6 +6162,63 @@ export class ArcadeRenderer {
     ctx.restore();
   }
 
+  private drawComboAtmosphere(
+    ctx: CanvasRenderingContext2D,
+    ci: Readonly<ComboIntensity>,
+  ): void {
+    const cw = this.canvasWidth;
+    const ch = STAGE_HEIGHT;
+    ctx.save();
+
+    // Arena edge vignette darkening + heat tint
+    if (ci.vignetteDarken > 0) {
+      const edgeW = Math.round(cw * 0.22);
+      const leftGrad = ctx.createLinearGradient(0, 0, edgeW, 0);
+      leftGrad.addColorStop(0, `rgba(4, 6, 18, ${(ci.vignetteDarken * 0.85).toFixed(3)})`);
+      leftGrad.addColorStop(1, 'rgba(4, 6, 18, 0)');
+      ctx.fillStyle = leftGrad;
+      ctx.fillRect(0, 0, edgeW, ch);
+
+      const rightGrad = ctx.createLinearGradient(cw, 0, cw - edgeW, 0);
+      rightGrad.addColorStop(0, `rgba(4, 6, 18, ${(ci.vignetteDarken * 0.85).toFixed(3)})`);
+      rightGrad.addColorStop(1, 'rgba(4, 6, 18, 0)');
+      ctx.fillStyle = rightGrad;
+      ctx.fillRect(cw - edgeW, 0, edgeW, ch);
+    }
+
+    if (ci.heatTintAlpha > 0) {
+      ctx.globalAlpha = ci.heatTintAlpha;
+      ctx.fillStyle = ci.primaryColor;
+      ctx.fillRect(0, 0, cw, ch);
+    }
+
+    // Dynamic edge speedlines scaling with combo tier
+    if (ci.speedlineAlpha > 0) {
+      const count = 8 + ci.tier * 6;
+      for (let i = 0; i < count; i++) {
+        const leftSide = i % 2 === 0;
+        const y = ((i * 53 + this.animTick * 11) % (ch - 40)) + 20;
+        const len = 48 + ((i * 37 + this.animTick * 17) % (60 + ci.tier * 28));
+        ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? ci.primaryColor : ci.secondaryColor;
+        ctx.globalAlpha = ci.speedlineAlpha * (0.55 + (i % 3) * 0.22);
+        ctx.fillRect(leftSide ? 0 : cw - len, y, len, i % 4 === 0 ? 3 : 1.5);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawComboImpactFlash(ctx: CanvasRenderingContext2D): void {
+    const cw = this.canvasWidth;
+    const ch = STAGE_HEIGHT;
+    ctx.save();
+    const isPeak = this.comboImpactFlashTimer >= 2;
+    ctx.fillStyle = isPeak ? '#ffffff' : this.comboImpactColor;
+    ctx.globalAlpha = isPeak ? 0.32 : 0.2;
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.restore();
+  }
+
   private drawComboCounter(
     ctx: CanvasRenderingContext2D,
     fighter: FighterState,
@@ -6063,7 +6227,9 @@ export class ArcadeRenderer {
     if (fighter.comboCount < 2 || fighter.comboDisplayTimer <= 0) return;
 
     const def = getFighterDef(fighter.fighterId);
-    const pop = this.comboPopFrame[index] > 0 ? 1 + this.comboPopFrame[index] * 0.032 : 1;
+    const ci = getComboIntensity(fighter.comboCount);
+    const pop = this.comboPopFrame[index] > 0 ? 1 + this.comboPopFrame[index] * 0.036 : 1;
+    const scale = pop * ci.comboBadgeScale;
     const fade = Math.min(1, fighter.comboDisplayTimer / 18);
 
     const inset = Math.round(44 + this.viewOffsetX * 0.45);
@@ -6072,26 +6238,46 @@ export class ArcadeRenderer {
 
     ctx.save();
     ctx.translate(x, y);
-    ctx.scale(pop, pop);
+    ctx.scale(scale, scale);
     ctx.globalAlpha = fade;
     ctx.textAlign = index === 0 ? 'left' : 'right';
 
-    // Slanted accent backing bar
-    ctx.fillStyle = 'rgba(6, 10, 26, 0.72)';
-    const bw = 158;
+    const hasTierLabel = ci.label.length > 0;
+    const bw = hasTierLabel ? 176 : 158;
+    const bhBottom = hasTierLabel ? 36 : 22;
     const bx = index === 0 ? -10 : -bw + 10;
+
+    // Escalating outer aura glow layers at higher combo tiers
+    if (ci.glowTier > 0) {
+      for (let g = ci.glowTier; g >= 1; g--) {
+        const pad = g * 3.5;
+        ctx.fillStyle = g % 2 === 0 ? ci.secondaryColor : ci.primaryColor;
+        ctx.globalAlpha = fade * (0.11 + (ci.glowTier - g + 1) * 0.05);
+        ctx.beginPath();
+        ctx.moveTo(bx + 10 - pad, -36 - pad);
+        ctx.lineTo(bx + bw + pad, -36 - pad);
+        ctx.lineTo(bx + bw - 10 + pad, bhBottom + pad);
+        ctx.lineTo(bx - pad, bhBottom + pad);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.globalAlpha = fade;
+    }
+
+    // Slanted accent backing bar
+    ctx.fillStyle = 'rgba(6, 10, 26, 0.78)';
     ctx.beginPath();
     ctx.moveTo(bx + 10, -36);
     ctx.lineTo(bx + bw, -36);
-    ctx.lineTo(bx + bw - 10, 22);
-    ctx.lineTo(bx, 22);
+    ctx.lineTo(bx + bw - 10, bhBottom);
+    ctx.lineTo(bx, bhBottom);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = def.accentColor;
-    ctx.fillRect(bx, 18, bw - 10, 4);
+    ctx.fillStyle = ci.tier >= 1 ? ci.primaryColor : def.accentColor;
+    ctx.fillRect(bx, bhBottom - 4, bw - 10, 4);
 
-    // Big "3 HITS!"
+    // Big "N HITS!"
     const hitLabel = `${fighter.comboCount} HITS!`;
     ctx.font = 'bold italic 36px Impact, "Arial Narrow", sans-serif';
     ctx.lineWidth = 6;
@@ -6100,8 +6286,8 @@ export class ArcadeRenderer {
 
     const grad = ctx.createLinearGradient(0, -34, 0, 4);
     grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.55, '#ffe066');
-    grad.addColorStop(1, def.accentColor);
+    grad.addColorStop(0.55, ci.tier >= 1 ? ci.secondaryColor : '#ffe066');
+    grad.addColorStop(1, ci.tier >= 1 ? ci.primaryColor : def.accentColor);
     ctx.fillStyle = grad;
     ctx.fillText(hitLabel, 0, 0);
 
@@ -6111,6 +6297,16 @@ export class ArcadeRenderer {
     ctx.strokeText(`${fighter.comboDamage} DMG`, 0, 15);
     ctx.fillStyle = '#bfefff';
     ctx.fillText(`${fighter.comboDamage} DMG`, 0, 15);
+
+    // Escalating tier callout flair (HEATED / BLAZING / OVERDRIVE / MAX!)
+    if (hasTierLabel) {
+      ctx.font = 'bold italic 14px Impact, "Arial Narrow", sans-serif';
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#04060e';
+      ctx.strokeText(ci.label, 0, 31);
+      ctx.fillStyle = ci.primaryColor;
+      ctx.fillText(ci.label, 0, 31);
+    }
 
     ctx.restore();
   }

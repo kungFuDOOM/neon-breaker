@@ -1,6 +1,7 @@
 import { DASH_BACKWARD_FRAME_INDEX, dashForwardFrameIndex } from './walkAnim';
 import { ARCADE_FINAL_BOSS_ID, buildArcadeLadder, getFighterDef } from './fighters';
 import { DEFAULT_STAGE_ID, getArcadeStageForOpponent } from './stages';
+import { comboHitstopBonus } from './comboIntensity';
 
 export { getArcadeStageForOpponent } from './stages';
 
@@ -1953,7 +1954,10 @@ function applyHitResolution(
   const scale = getComboDamageScale(defender.comboHitsTaken, payload.strength);
   const scaledDamage = Math.max(1, Math.round(payload.damage * counterMultiplier * scale));
   const effectiveHitstun = payload.hitstun + (isCounterHit ? 6 : 0);
-  let effectiveHitstop = payload.hitstop + (isCounterHit ? 4 : 0);
+  // Long combos (OVERDRIVE 10+ / GODLIKE 15+) earn +1 / +2 hitstop for extra weight. Hitstop
+  // freezes both fighters equally, so frame advantage and combo routes are unaffected.
+  let effectiveHitstop =
+    payload.hitstop + (isCounterHit ? 4 : 0) + comboHitstopBonus(defender.comboHitsTaken);
 
   defender.health = Math.max(0, defender.health - scaledDamage);
   defender.trainingHpIdleFrames = 0;

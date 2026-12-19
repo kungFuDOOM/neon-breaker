@@ -24,6 +24,31 @@ export interface SuperVfxScene {
   /** World-space vertical extents to cover with full-screen fills. */
   boundsTop: number;
   boundsHeight: number;
+  /** Combo-length scaling (comboIntensity.ts): whole-layer size multiplier (1 = base). */
+  comboScale: number;
+  /** Combo-length scaling: particle density multiplier (1 = base). */
+  comboParticles: number;
+  /** Combo-length scaling: finisher burst / payoff multiplier (1 = base). */
+  comboFinisher: number;
+  /** Combo tier 0..4 driving extra spectacle layers. */
+  comboTier: number;
+}
+
+/** Default (no-combo) scene scaling. */
+export function createSuperVfxScene(): SuperVfxScene {
+  return {
+    tick: 0,
+    fighterX: 0,
+    fighterY: 0,
+    boundsLeft: 0,
+    boundsWidth: 960,
+    boundsTop: -28,
+    boundsHeight: 596,
+    comboScale: 1,
+    comboParticles: 1,
+    comboFinisher: 1,
+    comboTier: 0,
+  };
 }
 
 /** Reusable line segment for strike geometry queries. */
@@ -39,6 +64,28 @@ const DASH_RETICLE: number[] = [10, 7];
 const DASH_NONE: number[] = [];
 const KANJI_FONT = 'bold 64px "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "MS Mincho", serif';
 const LABEL_FONT = 'bold italic 13px Impact, "Arial Narrow", sans-serif';
+
+// Combo scaling for the painter currently running (set by the public entry points so the
+// per-fighter painters need no extra parameters). Plain numbers: zero allocations.
+let particleMul = 1;
+let finisherMul = 1;
+let comboTierNow = 0;
+
+/** Particle count scaled by the live combo intensity (capped for 60 FPS). */
+function pc(base: number): number {
+  return Math.min(base * 2, Math.round(base * particleMul));
+}
+
+/** Finisher burst radius scaled by the live combo intensity. */
+function burstR(c: SuperChoreography): number {
+  return c.vfx.burstRadius * finisherMul;
+}
+
+function applyComboScene(scene: SuperVfxScene): void {
+  particleMul = scene.comboParticles > 0 ? scene.comboParticles : 1;
+  finisherMul = scene.comboFinisher > 0 ? scene.comboFinisher : 1;
+  comboTierNow = scene.comboTier;
+}
 
 // ---------------------------------------------------------------------------
 // Primitive helpers
@@ -441,22 +488,29 @@ export function drawSuperBackVfx(
 ): void {
   const choreo = sf.choreo;
   if (!sf.active || !choreo) return;
+  applyComboScene(scene);
   ctx.save();
 
   // Domain darkening after the flash (the flash has its own darkened backdrop).
   if (sf.stage !== 'flash' && sf.darken > 0.01) {
-    ctx.globalAlpha = sf.darken * 0.7;
+    ctx.globalAlpha = Math.min(0.85, sf.darken * (0.7 + 0.05 * scene.comboTier));
     ctx.fillStyle = choreo.palette.shadow;
     ctx.fillRect(scene.boundsLeft, scene.boundsTop, scene.boundsWidth, scene.boundsHeight);
   }
 
+  // Level-3 full-arena domain (inferno, cyber-grid, oni quake, starfield, moon, ring, storm).
+  drawSuperArenaBack(ctx, sf, scene);
   if (sf.fighterId === 'kurogane') {
     drawKuroganeEclipseSky(ctx, sf, scene);
   }
+  // Load-up vortex / vacuum ring / converging speedlines across the whole arena.
+  drawLoadupWorld(ctx, sf, scene);
 
   ctx.translate(scene.fighterX, scene.fighterY);
   ctx.scale(sf.facing, 1);
+  if (scene.comboScale !== 1) ctx.scale(scene.comboScale, scene.comboScale);
   ctx.globalCompositeOperation = 'lighter';
+  drawLoadupBack(ctx, sf, choreo);
   switch (sf.fighterId) {
     case 'kael':
       kaelBack(ctx, sf, choreo);
@@ -491,9 +545,12 @@ export function drawSuperFrontVfx(
 ): void {
   const choreo = sf.choreo;
   if (!sf.active || !choreo) return;
+  applyComboScene(scene);
+  ctx.save();
   ctx.save();
   ctx.translate(scene.fighterX, scene.fighterY);
   ctx.scale(sf.facing, 1);
+  if (scene.comboScale !== 1) ctx.scale(scene.comboScale, scene.comboScale);
   ctx.globalCompositeOperation = 'lighter';
   switch (sf.fighterId) {
     case 'kael':
@@ -518,6 +575,11 @@ export function drawSuperFrontVfx(
       kuroganeFront(ctx, sf, choreo);
       break;
   }
+  drawLoadupFront(ctx, sf, choreo);
+  drawFinisherPayoff(ctx, sf, choreo);
+  ctx.restore();
+  // Screen-scale finisher payoffs (solar detonation, viewport cuts, shatter, pillar, beam).
+  drawSuperArenaFront(ctx, sf, scene);
   ctx.restore();
 }
 
@@ -577,7 +639,7 @@ function kaelBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperCho
       fillFlame(ctx, px, 2, 6, h * 0.5, sway * 0.6, p.hot, 0.6);
     }
     kaelChakraRings(ctx, sf, c, k, false);
-    risingEmbers(ctx, bx, 0, 150, 300, c.vfx.particleCount, t, p.primary, p.accent, 0.9 * k, 11);
+    risingEmbers(ctx, bx, 0, 150, 300, pc(c.vfx.particleCount), t, p.primary, p.accent, 0.9 * k, 11);
   }
 
   // Scorching heat haze trail behind the rush.
@@ -697,13 +759,13 @@ function kaelFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperCh
     const fade = 1 - sf.burst;
     const cx = 104;
     const cy = -176;
-    const R = c.vfx.burstRadius * (0.2 + 0.8 * b);
+    const R = burstR(c) * (0.2 + 0.8 * b);
     fillDisc(ctx, cx, cy, R * 0.85, p.primary, 0.3 * fade);
     fillDisc(ctx, cx, cy, R * 0.5, p.hot, 0.55 * fade);
     fillStar(ctx, cx, cy, R * 0.45, R * 1.55, 16, sf.spin, p.secondary, 0.55 * fade);
     strokeRing(ctx, cx, cy, R, 12 * fade + 2, p.accent, 0.85 * fade);
     strokeRing(ctx, cx, cy, R * 1.25, 4, p.primary, 0.6 * fade);
-    radialDebris(ctx, cx, cy, c.vfx.particleCount, R * 1.2, 0.5, sf.burst * 10, 7, p.hot, p.accent, 0.9 * fade, 23);
+    radialDebris(ctx, cx, cy, pc(c.vfx.particleCount), R * 1.2, 0.5, sf.burst * 10, 7, p.hot, p.accent, 0.9 * fade, 23);
   }
 }
 
@@ -744,7 +806,7 @@ function yumiBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperCho
   // Digital rain behind the tempest.
   if (sf.stage !== 'flash' && sf.stage !== 'recovery') {
     if (alpha(ctx, 0.4)) {
-      for (let i = 0; i < c.vfx.particleCount; i++) {
+      for (let i = 0; i < pc(c.vfx.particleCount); i++) {
         const x = -120 + hash(i + 3) * 460;
         const len = 40 + hash(i + 9) * 70;
         const y = ((t * 16 + hash(i + 5) * 420) % 420) - 400;
@@ -764,7 +826,7 @@ function yumiBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperCho
   if (sf.burstActive) {
     const b = easeOut(sf.burst);
     const fade = 1 - sf.burst;
-    const R = c.vfx.burstRadius * (0.3 + 0.7 * b);
+    const R = burstR(c) * (0.3 + 0.7 * b);
     for (let i = 0; i < 5; i++) {
       const ang = sf.spin + (i * TAU) / 5 - Math.PI / 2;
       const px = YUMI_TX + Math.cos(ang) * R * 0.5;
@@ -839,8 +901,8 @@ function yumiFront(
     }
 
     // Kanji lock glyph + HUD label once the reticle locks (drawn un-mirrored).
-    if (sf.timeline >= -16) {
-      const lock = rangeT(sf, -16, -10);
+    if (sf.timeline >= -42) {
+      const lock = rangeT(sf, -42, -36);
       const blink = sf.phaseName === 'blade-glint' && scene.tick % 4 < 2 ? 1 : 0.8;
       ctx.save();
       ctx.translate(YUMI_TX, YUMI_TY);
@@ -932,9 +994,9 @@ function yumiFront(
   // Shatter shards flying out of the blossom.
   if (sf.burstActive) {
     const fade = 1 - sf.burst;
-    const d = c.vfx.burstRadius * 1.6 * easeOut(sf.burst);
-    for (let i = 0; i < c.vfx.particleCount; i++) {
-      const ang = (i / c.vfx.particleCount) * TAU + hash(i) * 0.5;
+    const d = burstR(c) * 1.6 * easeOut(sf.burst);
+    for (let i = 0; i < pc(c.vfx.particleCount); i++) {
+      const ang = (i / pc(c.vfx.particleCount)) * TAU + hash(i) * 0.5;
       const px = YUMI_TX + Math.cos(ang) * d * (0.6 + hash(i + 4) * 0.5);
       const py = YUMI_TY + Math.sin(ang) * d * (0.6 + hash(i + 4) * 0.5);
       if (i % 2 === 0) fillEllipse(ctx, px, py, 9, 4.5, ang + t * 0.2, p.accent, 0.9 * fade);
@@ -1078,7 +1140,7 @@ function gaiusBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperCh
   if (sf.timeline >= c.finisherFrame && sf.burst < 1) {
     const b = easeOut(sf.burst);
     const fade = 1 - sf.burst;
-    const rx = c.vfx.burstRadius * 2.2 * b + 40;
+    const rx = burstR(c) * 2.2 * b + 40;
     strokeEllipse(ctx, bx + 40, 2, rx, rx * 0.16, 0, 12 * fade + 2, p.secondary, 0.85 * fade);
     strokeEllipse(ctx, bx + 40, 2, rx * 0.7, rx * 0.11, 0, 5, p.accent, 0.8 * fade);
     radialLines(ctx, bx + 40, 0, 12, 20, rx * 0.9, 0, 4, p.accent, 0.7 * fade, 77);
@@ -1133,7 +1195,7 @@ function gaiusFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperC
   if (sf.timeline >= c.finisherFrame && sf.timeline < c.finisherFrame + 22) {
     const age = sf.timeline - c.finisherFrame;
     const fade = 1 - age / 22;
-    for (let i = 0; i < c.vfx.particleCount; i++) {
+    for (let i = 0; i < pc(c.vfx.particleCount); i++) {
       const ang = -Math.PI / 2 + (hash(i + 31) - 0.5) * 2.4;
       const sp = 7 + hash(i + 57) * 10;
       const px = bx + 50 + Math.cos(ang) * sp * age;
@@ -1348,13 +1410,13 @@ function nyxFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperCho
   if (sf.burstActive) {
     const b = sf.burst;
     const fade = 1 - b;
-    const R = c.vfx.burstRadius;
+    const R = burstR(c);
     strokeRing(ctx, NYX_RX, NYX_RY, R * (1 - b) * (1 - b) + 6, 8 * fade + 2, p.hot, fade);
     strokeRing(ctx, NYX_RX, NYX_RY, R * 1.5 * easeOut(b), 14 * fade + 2, p.primary, 0.85 * fade);
     strokeRing(ctx, NYX_RX, NYX_RY, R * 1.2 * easeOut(b), 5, p.secondary, 0.85 * fade);
     fillStar(ctx, NYX_RX, NYX_RY, 10, R * (0.4 + 0.9 * b), 8, sf.spin, p.hot, 0.75 * fade);
     if (b < 0.3) fillDisc(ctx, NYX_RX, NYX_RY, R * 0.5, p.hot, 0.6 * (1 - b / 0.3));
-    radialDebris(ctx, NYX_RX, NYX_RY, c.vfx.particleCount, R * 1.6 * easeOut(b), 0, 0, 5, p.hot, p.secondary, 0.9 * fade, 91);
+    radialDebris(ctx, NYX_RX, NYX_RY, pc(c.vfx.particleCount), R * 1.6 * easeOut(b), 0, 0, 5, p.hot, p.secondary, 0.9 * fade, 91);
   }
 }
 
@@ -1489,7 +1551,7 @@ function kageVortex(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperC
       strokeEllipse(ctx, cx, cy, 70 + r * 28, 30 + r * 10, -0.2, 3, r % 2 === 0 ? p.primary : p.secondary, 0.55 * k, a0, a0 + 3.6);
     }
   }
-  const n = c.vfx.particleCount;
+  const n = pc(c.vfx.particleCount);
   for (let i = 0; i < n; i++) {
     const ang = sf.spin * 1.4 + (i * TAU) / n;
     const sn = Math.sin(ang);
@@ -1510,7 +1572,7 @@ function kageFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperCh
   const p = c.palette;
 
   // Kuji-in: the nine-cut grid sealing in front of the hand sign.
-  if (sf.phaseName === 'kuji-in-seal' || sf.phaseName === 'smoke-burst') {
+  if (sf.phaseName === 'kuji-in-seal' || sf.phaseName === 'shadow-domain' || sf.phaseName === 'smoke-burst') {
     const cuts = sf.phaseName === 'kuji-in-seal' ? Math.floor(sf.phaseProgress * 12) : 9;
     const fade = sf.phaseName === 'smoke-burst' ? 1 - sf.phaseProgress : 1;
     const gx = sf.offsetX + 56;
@@ -1561,7 +1623,7 @@ function kageFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperCh
     fillCrescent(ctx, cx, cy, R, 70, -1.45, -1.45 + 2.9 * sweep, p.secondary, 0.55 * k);
     fillCrescent(ctx, cx, cy, R - 6, 40, -1.4, -1.4 + 2.8 * sweep, p.primary, 0.8 * k);
     fillCrescent(ctx, cx, cy, R - 10, 12, -1.35, -1.35 + 2.7 * sweep, p.hot, 0.95 * k);
-    radialDebris(ctx, cx + R * 0.6, cy, c.vfx.particleCount, 90 + u * 120, 0.2, u * 12, 5, p.accent, p.secondary, 0.85 * k, 61);
+    radialDebris(ctx, cx + R * 0.6, cy, pc(c.vfx.particleCount), 90 + u * 120, 0.2, u * 12, 5, p.accent, p.secondary, 0.85 * k, 61);
   }
 }
 
@@ -1737,8 +1799,8 @@ function rajaFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperCh
   // Finisher burst sparks.
   if (sf.burstActive) {
     const fade = 1 - sf.burst;
-    radialDebris(ctx, bx + 92, by - 200, c.vfx.particleCount, c.vfx.burstRadius * easeOut(sf.burst), 0.4, sf.burst * 10, 6, p.accent, p.hot, 0.9 * fade, 17);
-    strokeRing(ctx, bx + 92, by - 200, c.vfx.burstRadius * easeOut(sf.burst), 8 * fade + 1, p.primary, 0.85 * fade);
+    radialDebris(ctx, bx + 92, by - 200, pc(c.vfx.particleCount), burstR(c) * easeOut(sf.burst), 0.4, sf.burst * 10, 6, p.accent, p.hot, 0.9 * fade, 17);
+    strokeRing(ctx, bx + 92, by - 200, burstR(c) * easeOut(sf.burst), 8 * fade + 1, p.primary, 0.85 * fade);
   }
 }
 
@@ -1815,6 +1877,7 @@ function kuroganeBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: Supe
 
   // Mechanical thruster flare.
   if (sf.stage === 'flash' && sf.phaseName === 'odachi-unsheathe') kuroganeThrusters(ctx, sf, c, 0.4);
+  if (sf.phaseName === 'thruster-ignite') kuroganeThrusters(ctx, sf, c, 0.5 + 0.5 * sf.phaseProgress);
   if (sf.phaseName === 'thruster-draw') kuroganeThrusters(ctx, sf, c, 0.6 + 0.4 * sf.phaseProgress);
   if (sf.phaseName === 'jet-cleave') kuroganeThrusters(ctx, sf, c, 1.2);
 
@@ -1840,7 +1903,7 @@ function kuroganeFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: Sup
   const p = c.palette;
 
   // Odachi unsheathing glint.
-  if (sf.phaseName === 'odachi-unsheathe' || sf.phaseName === 'thruster-draw') {
+  if (sf.phaseName === 'odachi-unsheathe' || sf.phaseName === 'thruster-ignite' || sf.phaseName === 'thruster-draw') {
     const g = sf.phaseName === 'odachi-unsheathe' ? easeOut(sf.phaseProgress) : 1;
     const x0 = sf.offsetX - 16;
     const y0 = sf.offsetY - 118;
@@ -1890,7 +1953,7 @@ function kuroganeFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: Sup
     fillRibbon(ctx, px, -460, px, -460 + 480 * draw, 26, 0, p.primary, 0.6 * fade);
     fillRibbon(ctx, px, -460, px, -460 + 480 * draw, 6, 0, p.hot, fade);
     if (vAge < 3) fillStar(ctx, px, -120, 16, 150, 12, sf.spin, p.hot, 0.85 * (1 - vAge / 3));
-    radialDebris(ctx, px, -80, c.vfx.particleCount, 60 + vAge * 22, 0.5, vAge, 6, p.secondary, p.primary, 0.9 * fade, 29);
+    radialDebris(ctx, px, -80, pc(c.vfx.particleCount), 60 + vAge * 22, 0.5, vAge, 6, p.secondary, p.primary, 0.9 * fade, 29);
   }
 }
 
@@ -1975,4 +2038,892 @@ export function drawSuperCutInMotif(
       break;
   }
   ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Three-beat ~1 second super load-up (shared by every fighter, tinted by palette)
+// ---------------------------------------------------------------------------
+
+/** Chest height of the activating fighter (local px above the feet). */
+const LOAD_CHEST_Y = -128;
+
+/**
+ * World-space load-up layers spanning the whole arena: the beat-1 inward-sucking vortex and
+ * contracting vacuum shock-ring, and the beat-3 converging screen-wide speedlines.
+ */
+function drawLoadupWorld(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, scene: SuperVfxScene): void {
+  const L = sf.load;
+  const c = sf.choreo;
+  if (!L.active || !c) return;
+  const p = c.palette;
+  const t = tt(sf);
+  const cx = scene.fighterX + sf.worldOffsetX;
+  const cy = scene.fighterY + sf.offsetY + LOAD_CHEST_Y;
+  const reach = Math.max(scene.boundsWidth * 0.62, 560);
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Beat 1: inward-sucking energy vortex (spiral streaks racing toward the fighter).
+  if (L.vortex > 0.02) {
+    const n = pc(28);
+    for (let pass = 0; pass < 2; pass++) {
+      if (!alpha(ctx, L.vortex * (pass === 0 ? 0.55 : 0.85))) continue;
+      ctx.strokeStyle = pass === 0 ? p.primary : p.hot;
+      ctx.lineWidth = pass === 0 ? 4 : 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const h = hash(i * 7.7 + 3);
+        const life = (t * 0.05 + h) % 1;
+        const r1 = reach * (1 - life) * (0.5 + 0.5 * hash(i + 11)) + 26;
+        const r0 = r1 * 1.3 + 50;
+        const ang = h * TAU + life * 2.4;
+        const ang0 = ang - 0.42;
+        ctx.moveTo(cx + Math.cos(ang0) * r0, cy + Math.sin(ang0) * r0 * 0.66);
+        ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1 * 0.66);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Beat 1: vacuum shock-ring collapsing inward onto the fighter.
+  if (L.beat === 1) {
+    const v = L.vacuumRing;
+    const R = 36 + (1 - v) * reach;
+    strokeEllipse(ctx, cx, cy, R, R * 0.7, 0, 3 + 10 * v, p.secondary, 0.25 + 0.5 * v);
+    strokeEllipse(ctx, cx, cy, R * 0.92, R * 0.64, 0, 2, p.hot, 0.3 + 0.6 * v);
+  }
+
+  // Beat 3: converging screen-wide speedlines (needles closing in on the fighter).
+  if (L.converge > 0.01) {
+    const n = 44;
+    const rOut = reach * 1.6;
+    for (let pass = 0; pass < 2; pass++) {
+      if (!alpha(ctx, (0.22 + 0.5 * L.converge) * (pass === 0 ? 0.8 : 1))) continue;
+      ctx.fillStyle = pass === 0 ? p.primary : p.hot;
+      ctx.beginPath();
+      for (let i = pass; i < n; i += 2) {
+        const h = hash(i * 3.3 + 17);
+        const ang = (i / n) * TAU + h * 0.12 + Math.floor(t / 3) * 0.013;
+        const rIn = reach * (1 - 0.86 * L.converge) * (0.55 + 0.45 * h) + 70;
+        const w = 0.006 + 0.012 * hash(i + 41);
+        ctx.moveTo(cx + Math.cos(ang - w) * rOut, cy + Math.sin(ang - w) * rOut);
+        ctx.lineTo(cx + Math.cos(ang) * rIn, cy + Math.sin(ang) * rIn);
+        ctx.lineTo(cx + Math.cos(ang + w) * rOut, cy + Math.sin(ang + w) * rOut);
+        ctx.closePath();
+      }
+      ctx.fill();
+    }
+  }
+}
+
+/** Local back load-up layer: ground cracks, rumble debris, aura rings, energy pillars, surge. */
+function drawLoadupBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const L = sf.load;
+  if (!L.active) return;
+  const p = c.palette;
+  const t = tt(sf);
+  const bx = sf.offsetX;
+
+  // Ground cracking beneath the feet (perspective-squashed jagged fissures).
+  if (L.crack > 0.01) {
+    const grow = L.crack * (1 + 0.5 * L.climax);
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * TAU + hash(i + 5) * 0.45;
+      const len = (90 + hash(i + 21) * 190) * grow;
+      const ex = bx + Math.cos(ang) * len;
+      const ey = 2 + Math.sin(ang) * len * 0.16;
+      strokeBolt(ctx, bx, 2, ex, ey, 6, 7, i * 13 + 1, p.accent, 5, 0.5 * L.crack);
+      strokeBolt(ctx, bx, 2, ex, ey, 6, 7, i * 13 + 1, p.hot, 1.6, 0.9 * L.crack);
+    }
+    fillEllipse(ctx, bx, 3, 80 + 70 * L.rumble, 11 + 8 * L.rumble, 0, p.primary, 0.3 * L.crack);
+    fillEllipse(ctx, bx, 3, 34 + 30 * L.rumble, 5 + 4 * L.rumble, 0, p.hot, 0.5 * L.crack);
+    // Rising rumble debris.
+    if (alpha(ctx, 0.85 * L.rumble)) {
+      const n = pc(14);
+      for (let i = 0; i < n; i++) {
+        const h = hash(i + 61);
+        const life = (t * (0.03 + h * 0.03) + h) % 1;
+        const x = bx + (hash(i + 7) - 0.5) * 300 + Math.sin(t * 0.9 + i) * 2;
+        const y = -life * (60 + 140 * L.rumble);
+        const sz = 3 + Math.round(hash(i + 3) * 4);
+        ctx.fillStyle = i % 3 === 0 ? p.hot : i % 2 === 0 ? p.primary : p.accent;
+        ctx.fillRect(Math.round(x), Math.round(y), sz, sz);
+      }
+    }
+  }
+
+  // Beat 2+: concentric aura rings expanding off the body and across the floor.
+  if (L.auraRings > 0.01) {
+    for (let r = 0; r < 4; r++) {
+      const rr = ((t * 5 + r * 45) % 180) + 30;
+      const a = (1 - rr / 230) * L.auraRings;
+      strokeEllipse(ctx, bx, LOAD_CHEST_Y + 10, rr * 0.85, rr * 1.15, 0, 3.5, r % 2 === 0 ? p.primary : p.secondary, 0.75 * a);
+      strokeEllipse(ctx, bx, 2, rr * 1.9, rr * 0.32, 0, 4, r % 2 === 0 ? p.secondary : p.primary, 0.7 * a);
+    }
+  }
+
+  // Rising energy pillars flanking the fighter.
+  if (L.pillars > 0.01) {
+    const H = 560 * L.pillars * (1 + 0.3 * L.climax);
+    for (let i = 0; i < 6; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const tier = i >> 1;
+      const px = bx + side * (72 + tier * 74);
+      const w = (26 - tier * 7) * (0.85 + 0.15 * Math.sin(t * 0.7 + i)) * (1 + 0.4 * L.climax);
+      const h = H * (1 - tier * 0.22);
+      fillRibbon(ctx, px, 6, px, -h, w, 0, i % 4 < 2 ? p.primary : p.secondary, 0.3 * L.pillars);
+      fillRibbon(ctx, px, 6, px, -h * 0.92, w * 0.4, 0, p.hot, 0.6 * L.pillars);
+      fillEllipse(ctx, px, 3, w * 1.8, w * 0.35, 0, p.hot, 0.5 * L.pillars);
+    }
+  }
+
+  // Beat 2 power surge: explosive shock burst off the body.
+  if (L.surge > 0.01) {
+    const u = 1 - L.surge;
+    fillDisc(ctx, bx, LOAD_CHEST_Y, 160 * L.surge, p.primary, 0.32 * L.surge);
+    fillStar(ctx, bx, LOAD_CHEST_Y, 30, 120 + 380 * easeOut(u), 16, sf.spin, p.secondary, 0.5 * L.surge);
+    strokeRing(ctx, bx, LOAD_CHEST_Y, 40 + 420 * easeOut(u), 20 * L.surge + 2, p.hot, L.surge);
+    strokeRing(ctx, bx, LOAD_CHEST_Y, 30 + 300 * easeOut(u), 9 * L.surge + 1, p.primary, 0.85 * L.surge);
+  }
+}
+
+/** Local front load-up layer: blinding core flare, pre-release flash, and the release eruption. */
+function drawLoadupFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const L = sf.load;
+  const p = c.palette;
+  const bx = sf.offsetX;
+  const by = sf.offsetY + LOAD_CHEST_Y;
+  const t = tt(sf);
+
+  if (L.active && L.beat === 3 && L.coreFlare > 0.01) {
+    const f = L.coreFlare;
+    const pulse = 0.86 + 0.14 * Math.sin(t * 1.7);
+    fillDisc(ctx, bx, by, 80 * f * pulse, p.primary, 0.32 * f);
+    fillDisc(ctx, bx, by, 36 * f, p.hot, 0.85 * f);
+    fillStar(ctx, bx, by, 5, (100 + 200 * f) * pulse, 4, sf.spin * 0.15, p.hot, 0.85 * f);
+    fillStar(ctx, bx, by, 4, 70 + 130 * f, 4, Math.PI / 4 - sf.spin * 0.1, p.secondary, 0.65 * f);
+    // Anamorphic lens streak.
+    fillRibbon(ctx, bx - 300 * f, by, bx + 300 * f, by, 3 + 5 * f, 0, p.hot, 0.75 * f);
+  }
+  if (L.releaseFlash > 0) {
+    const r = L.releaseFlash;
+    fillDisc(ctx, bx, by, 240 * r, p.hot, 0.5 * r);
+    fillStar(ctx, bx, by, 24, 620 * r, 14, sf.spin, p.hot, 0.8 * r);
+  }
+
+  // Release eruption: time snaps back and the super erupts.
+  if (sf.release > 0.01) {
+    const k = sf.release;
+    const u = easeOut(1 - k);
+    strokeRing(ctx, bx, by, 50 + 460 * u, 22 * k + 2, p.hot, k);
+    strokeRing(ctx, bx, by, 30 + 320 * u, 10 * k + 1, p.primary, 0.85 * k);
+    strokeEllipse(ctx, bx, 2, 60 + 560 * u, 10 + 44 * u, 0, 9 * k + 1, p.secondary, 0.8 * k);
+    radialLines(ctx, bx, by, 20, 40 + 150 * u, 220 + 520 * u, sf.spin, 4 * k + 1, p.hot, 0.7 * k, 5);
+  }
+}
+
+/** Generic climactic finisher payoff: giant double shock-ring + manga burst lines. */
+function drawFinisherPayoff(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 16) return;
+  const p = c.palette;
+  const u = age / 16;
+  const fade = 1 - u;
+  const B = finisherMul;
+  const fx = c.vfx.impactX;
+  const fy = c.vfx.impactY;
+  const e = easeOut(u);
+  if (age < 3) fillDisc(ctx, fx, fy, 180 * B, p.hot, 0.55 * (1 - age / 3));
+  strokeRing(ctx, fx, fy, (90 + 560 * e) * B, 24 * fade + 2, p.hot, 0.95 * fade);
+  strokeRing(ctx, fx, fy, (60 + 400 * e) * B, 12 * fade + 1, p.primary, 0.85 * fade);
+  strokeRing(ctx, fx, fy, (40 + 260 * e) * B, 6 * fade + 1, p.secondary, 0.8 * fade);
+  radialLines(ctx, fx, fy, 28, 70 * B, (420 + 520 * u) * B, sf.spin * 0.1, 6 * fade + 1, p.hot, 0.7 * fade, 99);
+  fillStar(ctx, fx, fy, 30 * B, (200 + 260 * e) * B, 12, sf.spin, p.secondary, 0.55 * fade);
+  // GODLIKE combos crown the finisher with an extra prismatic ring.
+  if (comboTierNow >= 3) {
+    strokeRing(ctx, fx, fy, (120 + 700 * e) * B, 8 * fade + 1, p.accent, 0.8 * fade);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Level-3 full-arena domains (world space, behind fighters)
+// ---------------------------------------------------------------------------
+
+/** 0..1 domain strength: reveals with the beat-2 surge, holds, then fades after the finisher. */
+function domainK(sf: SuperAnimFrame, c: SuperChoreography): number {
+  if (sf.stage === 'flash') return sf.load.beat >= 2 ? clamp01(0.2 + sf.load.pillars) : 0.2 * sf.load.vortex;
+  const fadeStart = c.finisherFrame + c.burstFrames;
+  return 1 - clamp01((sf.timeline - fadeStart) / Math.max(1, c.totalFrames - fadeStart - 2));
+}
+
+function drawSuperArenaBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, scene: SuperVfxScene): void {
+  const c = sf.choreo;
+  if (!c) return;
+  const k = domainK(sf, c);
+  if (k <= 0.02) return;
+  ctx.globalCompositeOperation = 'lighter';
+  switch (sf.fighterId) {
+    case 'kael':
+      kaelInfernoArena(ctx, sf, c, scene, k);
+      break;
+    case 'yumi':
+      yumiCyberArena(ctx, sf, c, scene, k);
+      break;
+    case 'gaius':
+      gaiusQuakeArena(ctx, sf, c, scene, k);
+      break;
+    case 'nyx':
+      nyxAstralArena(ctx, sf, c, scene, k);
+      break;
+    case 'kage':
+      kageMoonArena(ctx, sf, c, scene, k);
+      break;
+    case 'raja':
+      rajaRitualArena(ctx, sf, c, scene, k);
+      break;
+    case 'kurogane':
+      kuroganeStormArena(ctx, sf, c, scene, k);
+      break;
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function drawSuperArenaFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, scene: SuperVfxScene): void {
+  const c = sf.choreo;
+  if (!c) return;
+  ctx.globalCompositeOperation = 'lighter';
+  switch (sf.fighterId) {
+    case 'kael':
+      kaelSolarDetonation(ctx, sf, c, scene);
+      break;
+    case 'yumi':
+      yumiViewportCuts(ctx, sf, c, scene);
+      break;
+    case 'gaius':
+      gaiusScreenShatter(ctx, sf, c, scene);
+      break;
+    case 'nyx':
+      nyxSupernovaWave(ctx, sf, c, scene);
+      break;
+    case 'kage':
+      kageKunaiStorm(ctx, sf, c, scene);
+      break;
+    case 'raja':
+      rajaGoldenPillar(ctx, sf, c, scene);
+      break;
+    case 'kurogane':
+      kuroganeJudgmentSplit(ctx, sf, c, scene);
+      break;
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/** World x of a local (facing-relative) x offset. */
+function wx(sf: SuperAnimFrame, scene: SuperVfxScene, lx: number): number {
+  return scene.fighterX + sf.facing * lx;
+}
+
+// --- KAEL: solar-flare inferno engulfing the arena --------------------------
+
+function kaelInfernoArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const gy = scene.fighterY;
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  // Solar-flare sun blazing in the sky.
+  const sx = wx(sf, scene, 60);
+  const sy = scene.boundsTop + 130;
+  fillDisc(ctx, sx, sy, 230 * k, p.accent, 0.12 * k);
+  fillStar(ctx, sx, sy, 100 * k, 300 * k, 22, sf.spin * 0.08, p.secondary, 0.2 * k);
+  fillDisc(ctx, sx, sy, 96 * k, p.primary, 0.32 * k);
+  fillDisc(ctx, sx, sy, 56 * k, p.hot, 0.6 * k);
+  // Solar prominences arcing off the limb.
+  for (let i = 0; i < 5; i++) {
+    const a0 = sf.spin * 0.05 + i * 1.26;
+    strokeEllipse(ctx, sx + Math.cos(a0) * 110 * k, sy + Math.sin(a0) * 110 * k, 50 * k, 22 * k, a0, 5, p.accent, 0.4 * k, Math.PI, TAU);
+  }
+  // Heat-shimmer bands.
+  if (alpha(ctx, 0.07 * k)) {
+    ctx.fillStyle = p.accent;
+    for (let i = 0; i < 5; i++) {
+      const y = gy - 70 - i * 72 + Math.sin(t * 0.2 + i) * 9;
+      ctx.fillRect(left, Math.round(y), W, 16 + (i % 2) * 8);
+    }
+  }
+  // Wall of flame engulfing the whole floor.
+  const step = 58;
+  const n = Math.ceil(W / step) + 1;
+  for (let i = 0; i < n; i++) {
+    const x = left + i * step + 20;
+    const flick = 0.82 + 0.18 * Math.sin(t * 0.55 + i * 1.3);
+    const h = (70 + hash(i + 3) * 150) * flick * k;
+    const sway = Math.sin(t * 0.4 + i) * 12;
+    fillFlame(ctx, x, gy + 10, 66, h, sway, p.accent, 0.34 * k);
+    fillFlame(ctx, x, gy + 8, 34, h * 0.68, sway * 0.8, p.primary, 0.42 * k);
+    fillFlame(ctx, x, gy + 6, 12, h * 0.4, sway * 0.6, p.hot, 0.5 * k);
+  }
+  risingEmbers(ctx, scene.fighterX, gy, W * 0.5, 420, pc(20), t, p.primary, p.accent, 0.8 * k, 71);
+}
+
+function kaelSolarDetonation(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 18) return;
+  const p = c.palette;
+  const u = age / 18;
+  const fade = 1 - u;
+  const B = finisherMul;
+  const cx = wx(sf, scene, c.vfx.impactX);
+  const cy = scene.fighterY + c.vfx.impactY;
+  const R = scene.boundsWidth * 0.75 * easeOut(Math.min(1, u * 2.2)) * B;
+  // Screen-filling solar detonation.
+  fillDisc(ctx, cx, cy, R, p.accent, 0.22 * fade);
+  fillDisc(ctx, cx, cy, R * 0.62, p.primary, 0.3 * fade);
+  fillDisc(ctx, cx, cy, R * 0.3, p.hot, 0.55 * fade);
+  fillStar(ctx, cx, cy, R * 0.3, R * 1.2, 24, sf.spin * 0.3, p.secondary, 0.35 * fade);
+  strokeRing(ctx, cx, cy, R, 18 * fade + 2, p.hot, 0.8 * fade);
+  radialDebris(ctx, cx, cy, pc(26), R * 0.9, 0.6, age, 9, p.hot, p.accent, 0.9 * fade, 131);
+}
+
+// --- YUMI: full-screen neon cyber-grid + viewport-crossing slash cuts --------
+
+function yumiCyberArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const top = scene.boundsTop;
+  const gy = scene.fighterY;
+  // The grid shatters the instant time snaps back.
+  const shatter = sf.timeline >= 0 && sf.timeline < 12 ? sf.timeline / 12 : sf.timeline >= 12 ? 1 : 0;
+  const gridK = k * (sf.timeline >= 0 ? (sf.timeline >= 12 ? 0.35 : 1 - shatter * 0.65) : 1);
+  if (alpha(ctx, 0.16 * gridK)) {
+    ctx.strokeStyle = p.primary;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const off = (t * 2) % 48;
+    for (let x = left - off; x < left + W; x += 48) {
+      ctx.moveTo(Math.round(x) + 0.5, top);
+      ctx.lineTo(Math.round(x) + 0.5, gy);
+    }
+    for (let y = gy - 48; y > top; y -= 48) {
+      ctx.moveTo(left, Math.round(y) + 0.5);
+      ctx.lineTo(left + W, Math.round(y) + 0.5);
+    }
+    ctx.stroke();
+  }
+  // Perspective floor grid.
+  if (alpha(ctx, 0.45 * gridK)) {
+    const vx = scene.fighterX;
+    ctx.strokeStyle = p.secondary;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = -12; i <= 12; i++) {
+      ctx.moveTo(vx + i * 30, gy);
+      ctx.lineTo(vx + i * 150, gy + 70);
+    }
+    for (let r = 0; r < 4; r++) {
+      const y = gy + 6 + r * r * 5 + ((t * 0.6) % 6);
+      ctx.moveTo(left, y);
+      ctx.lineTo(left + W, y);
+    }
+    ctx.stroke();
+  }
+  // Scanning data bar sweeping the arena.
+  const scanY = top + ((t * 9) % Math.max(1, gy - top));
+  fillRibbon(ctx, left, scanY, left + W, scanY, 3, 0, p.primary, 0.5 * gridK);
+  // Grid shatter fragments.
+  if (shatter > 0 && shatter < 1) {
+    const n = pc(30);
+    for (let i = 0; i < n; i++) {
+      const gx = left + hash(i + 5) * W;
+      const gyy = top + hash(i + 77) * (gy - top);
+      const dx = gx - scene.fighterX;
+      const d = Math.sqrt(dx * dx + 1) || 1;
+      const push = 160 * easeOut(shatter);
+      fillDiamond(ctx, gx + (dx / d) * push, gyy - push * 0.3 + shatter * shatter * 120, 26, 10, hash(i) * TAU + shatter * 4, i % 2 === 0 ? p.primary : p.secondary, 0.8 * (1 - shatter));
+    }
+  }
+}
+
+/** World-space line through a Yumi slash, crossing the entire viewport. */
+function yumiCutLine(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  scene: SuperVfxScene,
+  index: number,
+  width: number,
+  color: string,
+  a: number,
+): void {
+  yumiSlashSegment(sf, index, yumiSeg);
+  const mx = wx(sf, scene, (yumiSeg.x1 + yumiSeg.x2) * 0.5);
+  const my = scene.fighterY + (yumiSeg.y1 + yumiSeg.y2) * 0.5;
+  const dx = (yumiSeg.x2 - yumiSeg.x1) * sf.facing;
+  const dy = yumiSeg.y2 - yumiSeg.y1;
+  const len = Math.sqrt(dx * dx + dy * dy) || 1;
+  const span = scene.boundsWidth * 1.2;
+  const ux = (dx / len) * span;
+  const uy = (dy / len) * span;
+  fillRibbon(ctx, mx - ux, my - uy, mx + ux, my + uy, width, 0, color, a);
+}
+
+function yumiViewportCuts(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const p = c.palette;
+  const tl = sf.timeline;
+  const det = c.finisherFrame;
+  if (tl < 0 || tl >= det + 10) return;
+  for (let s = 0; s < c.strikes.length; s++) {
+    const st = c.strikes[s];
+    const age = tl - st.frame;
+    if (age < 0) continue;
+    if (tl < det) {
+      if (age < 3) {
+        // Blinding full-viewport cut the instant the blade lands.
+        const k = 1 - age / 3;
+        yumiCutLine(ctx, sf, scene, s, 16 * k + 4, p.primary, 0.45 * k + 0.2);
+        yumiCutLine(ctx, sf, scene, s, 3, p.hot, 0.95);
+      } else {
+        // The cut lingers as a flickering neon scar until the sheathe-click.
+        const flick = (tl + s) % 4 < 2 ? 1 : 0.7;
+        yumiCutLine(ctx, sf, scene, s, 2.2, s % 2 === 0 ? p.primary : p.secondary, 0.5 * flick);
+      }
+    } else {
+      // Sheathe-click: every slash line detonates at once into a neon blossom.
+      const u = (tl - det) / 10;
+      const fade = 1 - u;
+      yumiCutLine(ctx, sf, scene, s, (26 * (1 - u * 0.5) + 4) * finisherMul, s % 2 === 0 ? p.primary : p.secondary, 0.55 * fade);
+      yumiCutLine(ctx, sf, scene, s, 6 * fade + 1, p.hot, fade);
+      yumiSlashSegment(sf, s, yumiSeg);
+      for (let i = 0; i < 6; i++) {
+        const v = (i + 0.5) / 6;
+        const lx = yumiSeg.x1 + (yumiSeg.x2 - yumiSeg.x1) * (v * 1.6 - 0.3);
+        const ly = yumiSeg.y1 + (yumiSeg.y2 - yumiSeg.y1) * (v * 1.6 - 0.3);
+        const px = wx(sf, scene, lx);
+        const py = scene.fighterY + ly - u * 40 * hash(i + s);
+        fillEllipse(ctx, px, py, 16 * fade + 4, 7 * fade + 2, hash(i * 3 + s) * TAU + u * 3, p.accent, 0.85 * fade);
+      }
+    }
+  }
+}
+
+// --- GAIUS: crimson-gold oni avatar, arena quake, molten geysers -------------
+
+function gaiusQuakeArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const gy = scene.fighterY;
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  // Towering crimson-gold oni avatar looming behind Gaius.
+  const ox = wx(sf, scene, -10);
+  const oy = gy - 330;
+  const breathe = 1 + 0.03 * Math.sin(t * 0.25);
+  const S = (1.1 + 0.25 * k) * breathe;
+  fillEllipse(ctx, ox, oy + 150 * S, 230 * S, 120 * S, 0, p.primary, 0.14 * k);
+  fillEllipse(ctx, ox, oy, 104 * S, 118 * S, 0, p.primary, 0.2 * k);
+  fillStar(ctx, ox, oy - 10 * S, 100 * S, 160 * S, 13, -Math.PI / 2, p.accent, 0.16 * k);
+  for (let s = -1; s <= 1; s += 2) {
+    fillCone(ctx, ox + s * 62 * S, oy - 86 * S, -Math.PI / 2 + s * 0.5, 130 * S, 26 * S, p.secondary, 0.5 * k);
+    fillCone(ctx, ox + s * 62 * S, oy - 86 * S, -Math.PI / 2 + s * 0.5, 100 * S, 10 * S, p.hot, 0.6 * k);
+    fillDiamond(ctx, ox + s * 38 * S, oy - 6 * S, 54 * S, 16 * S, s * 0.32, p.hot, 0.9 * k);
+    fillCone(ctx, ox + s * 26 * S, oy + 56 * S, Math.PI / 2, 46 * S, 10 * S, p.hot, 0.6 * k);
+  }
+  // Arena-wide ground-splitting quake fissure glowing with magma.
+  const crackK = sf.stage === 'flash' ? sf.load.crack * k : k;
+  strokeBolt(ctx, left, gy + 2, left + W, gy + 4, 30, 9, 211, p.accent, 9, 0.5 * crackK);
+  strokeBolt(ctx, left, gy + 2, left + W, gy + 4, 30, 9, 211, p.hot, 2.5, 0.85 * crackK);
+  // Magma geysers erupting across the arena during the tectonic slam.
+  if (sf.timeline >= 7 && sf.timeline < 40) {
+    const fade = 1 - rangeT(sf, 30, 40);
+    for (let i = 0; i < 7; i++) {
+      const gx = left + ((i + 0.5) / 7) * W + (hash(i + 9) - 0.5) * 60;
+      if (Math.abs(gx - scene.fighterX) < 60) continue;
+      const start = 7 + Math.floor(hash(i + 31) * 10);
+      const age = sf.timeline - start;
+      if (age < 0) continue;
+      const h = (220 + hash(i + 4) * 200) * easeOut(age / 5) * fade;
+      const sway = Math.sin(t * 0.5 + i) * 10;
+      fillFlame(ctx, gx, gy + 8, 70, h, sway, p.accent, 0.45);
+      fillFlame(ctx, gx, gy + 6, 36, h * 0.8, sway, p.secondary, 0.55);
+      fillFlame(ctx, gx, gy + 4, 12, h * 0.55, sway, p.hot, 0.7);
+      radialDebris(ctx, gx, gy - h, pc(6), 30 + age * 4, 0.8, Math.min(age, 10), 6, p.secondary, p.hot, 0.9 * fade, i * 17);
+    }
+  }
+}
+
+function gaiusScreenShatter(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 14) return;
+  const p = c.palette;
+  const fade = 1 - age / 14;
+  const cx = wx(sf, scene, c.vfx.impactX);
+  const cy = scene.fighterY + c.vfx.impactY;
+  const reach = scene.boundsWidth * 0.8 * finisherMul;
+  // Shattered-glass screen cracks radiating from the uppercut.
+  for (let i = 0; i < 14; i++) {
+    const ang = (i / 14) * TAU + hash(i + 3) * 0.3;
+    const len = reach * (0.5 + hash(i + 8) * 0.5) * easeOut(Math.min(1, (age + 1) / 3));
+    const ex = cx + Math.cos(ang) * len;
+    const ey = cy + Math.sin(ang) * len;
+    strokeBolt(ctx, cx, cy, ex, ey, 9, 22, i * 29 + 5, p.primary, 6, 0.55 * fade);
+    strokeBolt(ctx, cx, cy, ex, ey, 9, 22, i * 29 + 5, p.hot, 2, 0.95 * fade);
+  }
+  for (let r = 0; r < 3; r++) {
+    strokeRing(ctx, cx, cy, (70 + r * 90) * finisherMul * (0.6 + 0.4 * fade), 3, p.hot, 0.6 * fade);
+  }
+  // Flying molten slag chunks.
+  radialDebris(ctx, cx, cy, pc(24), reach * 0.55 * easeOut(age / 14), 0.9, age, 10, p.secondary, p.accent, 0.95 * fade, 151);
+}
+
+// --- NYX: full-arena astral eclipse starfield + supernova --------------------
+
+function nyxAstralArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const top = scene.boundsTop;
+  const H = scene.fighterY - top;
+  // Deep-space void wash.
+  ctx.globalCompositeOperation = 'source-over';
+  if (alpha(ctx, 0.5 * k)) {
+    ctx.fillStyle = p.shadow;
+    ctx.fillRect(left, top, W, H + 4);
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  // Nebula band.
+  fillEllipse(ctx, scene.fighterX, top + H * 0.38, W * 0.6, 70, -0.12, p.primary, 0.12 * k);
+  fillEllipse(ctx, scene.fighterX + 80, top + H * 0.42, W * 0.45, 40, -0.1, p.secondary, 0.1 * k);
+  // Starfield.
+  const n = pc(56);
+  for (let i = 0; i < n; i++) {
+    const x = left + hash(i + 1) * W;
+    const y = top + hash(i + 101) * H;
+    const tw = 0.5 + 0.5 * Math.sin(t * (0.15 + hash(i + 7) * 0.2) + i);
+    const r = 1 + hash(i + 55) * 2.2;
+    if (i % 5 === 0) fillStar(ctx, x, y, 1, r * 4 * tw + 2, 4, 0, p.hot, 0.9 * k);
+    else fillDisc(ctx, x, y, r, i % 2 === 0 ? p.hot : p.secondary, (0.35 + 0.6 * tw) * k);
+  }
+  // Astral eclipse.
+  const ex = wx(sf, scene, 120);
+  const ey = top + 120;
+  fillStar(ctx, ex, ey, 64, 150, 16, sf.spin * 0.05, p.primary, 0.3 * k);
+  fillDisc(ctx, ex, ey, 74, p.secondary, 0.4 * k);
+  ctx.globalCompositeOperation = 'source-over';
+  fillDisc(ctx, ex, ey, 62, '#020008', 0.96 * k);
+  ctx.globalCompositeOperation = 'lighter';
+  strokeRing(ctx, ex, ey, 64, 3, p.hot, 0.85 * k);
+}
+
+function nyxSupernovaWave(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 16) return;
+  const p = c.palette;
+  const u = age / 16;
+  const fade = 1 - u;
+  const cx = wx(sf, scene, c.vfx.impactX);
+  const cy = scene.fighterY + c.vfx.impactY;
+  const R = scene.boundsWidth * 0.7 * easeOut(u) * finisherMul;
+  strokeRing(ctx, cx, cy, R, 26 * fade + 2, p.primary, 0.85 * fade);
+  strokeRing(ctx, cx, cy, R * 0.82, 10 * fade + 1, p.hot, 0.9 * fade);
+  strokeEllipse(ctx, cx, cy, R * 1.1, R * 0.28, -0.1, 6 * fade + 1, p.secondary, 0.8 * fade);
+  radialLines(ctx, cx, cy, 30, R * 0.3, R * 1.15, sf.spin * 0.2, 3, p.hot, 0.6 * fade, 211);
+}
+
+// --- KAGE: midnight bamboo-moon shadow domain + kunai storm ------------------
+
+function kageMoonArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const top = scene.boundsTop;
+  const gy = scene.fighterY;
+  // Colossal full moon.
+  const mx = wx(sf, scene, 90);
+  const my = top + 150;
+  const eclipse = sf.timeline >= 24 ? clamp01((sf.timeline - 24) / 6) : 0;
+  fillDisc(ctx, mx, my, 210 * k, p.accent, 0.1 * k);
+  fillDisc(ctx, mx, my, 150, p.accent, 0.45 * k);
+  fillDisc(ctx, mx, my, 132, p.hot, 0.3 * k);
+  strokeRing(ctx, mx, my, 156, 3, p.primary, 0.6 * k);
+  if (eclipse > 0) {
+    ctx.globalCompositeOperation = 'source-over';
+    fillDisc(ctx, mx - 70 + 50 * eclipse, my - 18, 146, p.shadow, 0.95 * eclipse * k);
+    ctx.globalCompositeOperation = 'lighter';
+  }
+  // Bamboo forest silhouettes across the arena (opaque ink).
+  ctx.globalCompositeOperation = 'source-over';
+  if (alpha(ctx, 0.92 * k)) {
+    ctx.fillStyle = p.shadow;
+    ctx.beginPath();
+    const n = Math.ceil(W / 70) + 1;
+    for (let i = 0; i < n; i++) {
+      const bxw = left + i * 70 + hash(i + 2) * 40;
+      const w = 9 + hash(i + 12) * 8;
+      const lean = (hash(i + 22) - 0.5) * 40 + Math.sin(t * 0.05 + i) * 4;
+      const h = gy - top + 10;
+      ctx.moveTo(bxw, gy + 4);
+      ctx.lineTo(bxw + lean, gy - h);
+      ctx.lineTo(bxw + lean + w, gy - h);
+      ctx.lineTo(bxw + w, gy + 4);
+      ctx.closePath();
+    }
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  // Moonlit rim on the stalks + drifting emerald mist.
+  if (alpha(ctx, 0.35 * k)) {
+    ctx.strokeStyle = p.primary;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const n = Math.ceil(W / 70) + 1;
+    for (let i = 0; i < n; i++) {
+      const bxw = left + i * 70 + hash(i + 2) * 40;
+      const lean = (hash(i + 22) - 0.5) * 40 + Math.sin(t * 0.05 + i) * 4;
+      const h = gy - top + 10;
+      for (let node = 1; node < 6; node++) {
+        const v = node / 6;
+        const nx = bxw + lean * v;
+        const ny = gy - h * v;
+        ctx.moveTo(nx - 2, ny);
+        ctx.lineTo(nx + 14, ny);
+      }
+    }
+    ctx.stroke();
+  }
+  for (let i = 0; i < 4; i++) {
+    const y = gy - 30 - i * 26;
+    const x = left + ((t * (1.5 + i * 0.4) + i * 210) % (W + 400)) - 200;
+    fillEllipse(ctx, x, y, 260, 22, 0, i % 2 === 0 ? p.primary : p.secondary, 0.08 * k);
+  }
+}
+
+function kageKunaiStorm(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  if (sf.timeline < 4 || sf.timeline >= 30) return;
+  const p = c.palette;
+  const t = tt(sf);
+  const k = sf.timeline < 8 ? rangeT(sf, 4, 8) : 1 - rangeT(sf, 26, 30);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const top = scene.boundsTop;
+  const H = scene.fighterY - top;
+  // Kunai raining diagonally across the entire screen.
+  const n = pc(22);
+  for (let i = 0; i < n; i++) {
+    const h = hash(i + 301);
+    const life = (t * (0.035 + h * 0.03) + h) % 1;
+    const x = left + ((hash(i + 7) * W + life * 520) % W);
+    const y = top + life * (H + 60) - 30;
+    const ang = 0.9 + (hash(i + 3) - 0.5) * 0.25;
+    fillRibbon(ctx, x - Math.cos(ang) * 90, y - Math.sin(ang) * 90, x, y, 2.5, 0, i % 2 === 0 ? p.primary : p.secondary, 0.5 * k);
+    fillDiamond(ctx, x, y, 22, 6, ang, p.hot, 0.9 * k);
+  }
+}
+
+// --- RAJA: blazing Muay Thai ritual ring + golden pillar of light ------------
+
+function rajaRitualArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const gy = scene.fighterY;
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  // Golden ring canvas glow.
+  fillEllipse(ctx, scene.fighterX, gy + 6, W * 0.55, 40, 0, p.accent, 0.16 * k);
+  // Blazing ring ropes (red / gold / blue lineage) with corner posts.
+  const postL = scene.fighterX - 440;
+  const postR = scene.fighterX + 440;
+  for (let r = 0; r < 3; r++) {
+    const y = gy - 48 - r * 46;
+    const color = r === 0 ? p.secondary : r === 1 ? p.accent : p.primary;
+    const sag = 6 + r * 2;
+    fillRibbon(ctx, left, y, left + W, y, 5, sag, color, 0.5 * k);
+    fillRibbon(ctx, left, y, left + W, y, 1.5, sag, p.hot, 0.6 * k);
+  }
+  for (const px of [postL, postR]) {
+    fillRibbon(ctx, px, gy + 4, px, gy - 170, 10, 0, p.accent, 0.55 * k);
+    fillDisc(ctx, px, gy - 172, 12, p.hot, 0.8 * k);
+  }
+  // Ritual flames ringing the canvas.
+  const n = 14;
+  for (let i = 0; i < n; i++) {
+    const ang = (i / n) * TAU + sf.spin * 0.04;
+    const fx = scene.fighterX + Math.cos(ang) * 400;
+    const fy = gy + 4 + Math.sin(ang) * 26;
+    const h = (60 + hash(i) * 50) * (0.85 + 0.15 * Math.sin(t * 0.6 + i)) * k;
+    fillFlame(ctx, fx, fy, 30, h, Math.sin(t * 0.4 + i) * 8, i % 2 === 0 ? p.primary : p.secondary, 0.45 * k);
+  }
+  // Giant roaring spectral tiger spirit looming behind Raja.
+  if (sf.timeline < c.finisherFrame) {
+    const jaw = sf.stage === 'flash' ? 0.3 + 0.7 * sf.load.surge : 0.25 + 0.15 * Math.sin(t * 0.3);
+    drawTigerHead(ctx, wx(sf, scene, -20), gy - 330, 2.3 + 0.2 * k, p, 0.55 * k, clamp01(jaw));
+  }
+}
+
+function rajaGoldenPillar(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 20) return;
+  const p = c.palette;
+  const u = age / 20;
+  const k = u < 0.25 ? 1 : 1 - (u - 0.25) / 0.75;
+  const B = finisherMul;
+  const px = wx(sf, scene, c.vfx.impactX);
+  const top = scene.boundsTop - 40;
+  const gy = scene.fighterY + 8;
+  const W = (120 + 90 * (1 - u)) * B * easeOut(Math.min(1, (age + 1) / 3));
+  // Sky-splitting golden pillar of light.
+  fillRibbon(ctx, px, gy, px, top, W, 0, p.accent, 0.4 * k);
+  fillRibbon(ctx, px, gy, px, top, W * 0.55, 0, p.primary, 0.6 * k);
+  fillRibbon(ctx, px, gy, px, top, W * 0.18, 0, p.hot, 0.95 * k);
+  strokeEllipse(ctx, px, gy - 4, 60 + 320 * u, 12 + 30 * u, 0, 8 * k + 1, p.accent, 0.85 * k);
+  // Colossal spectral tiger jaws snapping shut on the finisher.
+  const jy = scene.fighterY + c.vfx.impactY;
+  const gap = 160 * (1 - clamp01(age / 3)) + 10;
+  const S = 1.6 * B;
+  for (let f = -2; f <= 2; f++) {
+    const fx = px + f * 30 * S;
+    fillCone(ctx, fx, jy - gap - 90 * S, Math.PI / 2, 110 * S, 16 * S, p.secondary, 0.55 * k);
+    fillCone(ctx, fx, jy - gap - 90 * S, Math.PI / 2, 100 * S, 8 * S, p.hot, 0.95 * k);
+    fillCone(ctx, fx, jy + gap + 80 * S, -Math.PI / 2, 92 * S, 14 * S, p.secondary, 0.55 * k);
+    fillCone(ctx, fx, jy + gap + 80 * S, -Math.PI / 2, 84 * S, 7 * S, p.hot, 0.95 * k);
+  }
+  if (age >= 3 && age < 8) fillStar(ctx, px, jy, 20 * B, 220 * B, 12, sf.spin, p.hot, 0.85 * (1 - (age - 3) / 5));
+}
+
+// --- KUROGANE: crimson-gold lightning storm + screen-splitting judgment ----
+
+function kuroganeStormArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const top = scene.boundsTop;
+  const gy = scene.fighterY;
+  // Pitch-black sky.
+  ctx.globalCompositeOperation = 'source-over';
+  if (alpha(ctx, 0.55 * k)) {
+    ctx.fillStyle = '#030004';
+    ctx.fillRect(left, top, W, gy - top - 40);
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  // Jagged crimson-gold lightning strikes hammering the arena.
+  const strikeSeed = Math.floor(t / 5);
+  const flashOn = t % 5 < 3;
+  if (flashOn) {
+    for (let b = 0; b < 3; b++) {
+      const h = hash(strikeSeed * 3 + b);
+      if (h < 0.3) continue;
+      const x = left + hash(strikeSeed * 7 + b * 13) * W;
+      const color = b % 2 === 0 ? p.primary : p.secondary;
+      strokeBolt(ctx, x + 40, top, x, gy, 14, 26, strikeSeed * 11 + b, color, 6, 0.55 * k);
+      strokeBolt(ctx, x + 40, top, x, gy, 14, 26, strikeSeed * 11 + b, p.hot, 2, 0.95 * k);
+      fillEllipse(ctx, x, gy + 2, 70, 10, 0, color, 0.6 * k);
+    }
+  }
+}
+
+function kuroganeJudgmentSplit(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 16) return;
+  const p = c.palette;
+  const u = age / 16;
+  const k = u < 0.3 ? 1 : 1 - (u - 0.3) / 0.7;
+  const B = finisherMul;
+  const px = wx(sf, scene, c.vfx.impactX);
+  const top = scene.boundsTop - 40;
+  const bottom = scene.boundsTop + scene.boundsHeight + 40;
+  const grow = easeOut(Math.min(1, (age + 1) / 3));
+  // Apocalyptic screen-splitting vertical judgment beam, top to bottom of the screen.
+  const W = (110 + 120 * (1 - u)) * B * grow;
+  fillRibbon(ctx, px, bottom, px, top, W, 0, p.primary, 0.5 * k);
+  fillRibbon(ctx, px, bottom, px, top, W * 0.5, 0, p.secondary, 0.7 * k);
+  fillRibbon(ctx, px, bottom, px, top, W * 0.16, 0, p.hot, k);
+  // The screen splits apart along the beam.
+  const split = 14 * grow * k;
+  ctx.globalCompositeOperation = 'source-over';
+  if (alpha(ctx, 0.9 * k)) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(px - W * 0.5 - split - 6, top, 6, bottom - top);
+    ctx.fillRect(px + W * 0.5 + split, top, 6, bottom - top);
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  radialLines(ctx, px, scene.fighterY + c.vfx.impactY, 26, 80, 700 * B, 0, 4, p.hot, 0.6 * k, 233);
 }

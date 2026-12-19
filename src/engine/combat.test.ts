@@ -1074,7 +1074,8 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
 
     stepGame(superState, [makeInput({ super: true }), makeInput()]);
     expect(superState.superFlashMoveName).toBe('ORBITAL SINGULARITY');
-    runFrames(superState, 120);
+    // Full ~1s load-up freeze, then the whole singularity beam plays out.
+    runFrames(superState, NYX_DEF.moves.super.superFlashFrames + 92);
     expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 200);
   });
 
