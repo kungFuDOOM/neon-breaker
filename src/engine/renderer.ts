@@ -10,6 +10,25 @@ import { getFighterDef, ROSTER_ORDER } from './fighters';
 import { resolveStageId as normalizeStageId, STAGE_LIST, STAGE_ORDER } from './stages';
 import { dashBackwardFrameIndex, dashForwardFrameIndex, walkFrameIndex } from './walkAnim';
 import {
+  createSuperAnimFrame,
+  createSuperGhost,
+  getSuperChoreography,
+  sampleSuperAnim,
+  sampleSuperGhost,
+  SuperAnimFrame,
+  SuperGhost,
+  SuperImpactStyle,
+} from './superAnim';
+import {
+  drawSuperBackVfx,
+  drawSuperCutInMotif,
+  drawSuperFrontVfx,
+  kageClonePath,
+  SuperSegment,
+  SuperVfxScene,
+  yumiSlashSegment,
+} from './superVfx';
+import {
   AfterimageGhost,
   CombatCallout,
   DustPuff,
@@ -48,6 +67,14 @@ const STAGE_DRAW_PAD = 28; // Prevents edge gaps even during peak screen shake a
 const MIN_CANVAS_WIDTH = STAGE_WIDTH; // 960
 const MAX_CANVAS_WIDTH = 1440;
 const AFTERIMAGE_RING_CAPACITY = 32;
+const CAMERA_SUPER_MAX_ZOOM = 1.36;
+/** Phantom clone sprite poses for Kage's Phantom Mirage (one per clone strike). */
+const KAGE_CLONE_POSES: ReadonlyArray<{ sheet: SpriteSheetKey; frameIndex: number }> = [
+  { sheet: 'specials', frameIndex: 1 },
+  { sheet: 'attacks', frameIndex: 1 },
+  { sheet: 'attacks', frameIndex: 2 },
+  { sheet: 'specials', frameIndex: 0 },
+];
 
 type SheetMap = Record<SpriteSheetKey, HTMLImageElement | null>;
 
@@ -248,6 +275,33 @@ export class ArcadeRenderer {
   private koFlashAlpha = 0;
   private prevPhase: GameState['phase'] = 'roundIntro';
   private animTick = 0;
+
+  // Super attack choreography (superAnim.ts) — reusable buffers, zero per-frame allocations
+  private superFrames: [SuperAnimFrame, SuperAnimFrame] = [
+    createSuperAnimFrame(),
+    createSuperAnimFrame(),
+  ];
+  private superGhost: SuperGhost = createSuperGhost();
+  private superProc: [ProceduralPoseTransform, ProceduralPoseTransform] = [
+    { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0, rotate: 0 },
+    { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0, rotate: 0 },
+  ];
+  private superVfxScene: SuperVfxScene = {
+    tick: 0,
+    fighterX: 0,
+    fighterY: 0,
+    boundsLeft: 0,
+    boundsWidth: STAGE_WIDTH,
+    boundsTop: -STAGE_DRAW_PAD,
+    boundsHeight: STAGE_HEIGHT + STAGE_DRAW_PAD * 2,
+  };
+  private superSegment: SuperSegment = { x1: 0, y1: 0, x2: 0, y2: 0 };
+  private superFlashRemaining: [number, number] = [0, 0];
+  private superImpactKey: [number, number] = [-1, -1];
+  private superImpactTimer: [number, number] = [0, 0];
+  private superImpactDuration: [number, number] = [1, 1];
+  private superImpactStrength: [number, number] = [0, 0];
+  private superImpactStyle: [SuperImpactStyle, SuperImpactStyle] = ['white', 'white'];
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -711,6 +765,34 @@ export class ArcadeRenderer {
     this.prevFlashTimer = [0, 0];
     this.hitFlashPeakFrames = [0, 0];
     this.prevFighterState = ['idle', 'idle'];
+    this.superFlashRemaining = [0, 0];
+    this.superImpactKey = [-1, -1];
+    this.superImpactTimer = [0, 0];
+    this.superImpactStrength = [0, 0];
+  }
+
+  /** Mirrors the global super-flash freeze counter onto its owner for super sampling. */
+  private syncSuperFlash(state: GameState): void {
+    const owner = state.superFlashFrames > 0 ? state.superFlashOwner : null;
+    this.superFlashRemaining[0] = owner === 0 ? state.superFlashFrames : 0;
+    this.superFlashRemaining[1] = owner === 1 ? state.superFlashFrames : 0;
+  }
+
+  /**
+   * Samples the fighter's super choreography into its reusable buffer, or returns null when
+   * the fighter is not performing a super (or the timeline is outside it).
+   */
+  private getSuperFrame(fighter: FighterState): SuperAnimFrame | null {
+    if (fighter.state !== 'attack' || this.getRawMoveId(fighter) !== 'super') return null;
+    const idx = fighter.playerIndex;
+    const sf = sampleSuperAnim(
+      fighter.fighterId,
+      fighter.moveFrame,
+      this.superFlashRemaining[idx],
+      fighter.facing,
+      this.superFrames[idx],
+    );
+    return sf.active ? sf : null;
   }
 
   private resolveStageId(state: GameState): StageId {
@@ -750,10 +832,24 @@ export class ArcadeRenderer {
     let targetY = STAGE_HEIGHT / 2;
     let lerp = 0.095;
 
-    if (state.superFlashFrames > 0 && state.superFlashOwner !== null) {
+    const mid = (f0.x + f1.x) * 0.5;
+    const superCam =
+      state.phase === 'fighting' || state.superFlashFrames > 0
+        ? this.getSuperFrame(f0) ?? this.getSuperFrame(f1)
+        : null;
+    if (superCam) {
+      // Choreographed super camera: dramatic flash push-in, then per-phase zoom & focus.
+      const owner = state.fighters[superCam === this.superFrames[0] ? 0 : 1];
+      const flashing = superCam.stage === 'flash';
+      targetZoom = clamp(superCam.camZoom, CAMERA_MIN_ZOOM, CAMERA_SUPER_MAX_ZOOM);
+      const focusX = owner.x + superCam.camFocusWorldX;
+      targetX = flashing ? focusX * 0.78 + mid * 0.22 : focusX * 0.62 + mid * 0.38;
+      targetY = Math.min(STAGE_HEIGHT / 2 + 30, owner.y + superCam.camFocusY);
+      lerp = superCam.camLerp;
+    } else if (state.superFlashFrames > 0 && state.superFlashOwner !== null) {
       const owner = state.fighters[state.superFlashOwner];
       targetZoom = CAMERA_DRAMATIC_ZOOM;
-      targetX = owner.x * 0.72 + ((f0.x + f1.x) * 0.5) * 0.28;
+      targetX = owner.x * 0.72 + mid * 0.28;
       targetY = Math.min(STAGE_HEIGHT / 2 + 24, owner.y - 102);
       lerp = 0.22;
     } else if (state.phase === 'koSlowMo') {
@@ -1004,6 +1100,19 @@ export class ArcadeRenderer {
       };
     }
 
+    // 4a. Choreographed multi-phase super body animation (superAnim.ts)
+    const superFrame = this.getSuperFrame(fighter);
+    if (superFrame) {
+      const out = this.superProc[idx];
+      out.offsetX = superFrame.offsetX;
+      out.offsetY = superFrame.offsetY;
+      out.scaleX = superFrame.scaleX;
+      out.scaleY = superFrame.scaleY;
+      out.skewX = superFrame.skewX;
+      out.rotate = superFrame.rotate;
+      return out;
+    }
+
     // 4. Attack procedural timing: anticipation pullback -> explosive active lunge -> smooth recovery settle
     if (fighter.state === 'attack') {
       const startup = Math.max(1, activeMove?.startup ?? 6);
@@ -1156,6 +1265,28 @@ export class ArcadeRenderer {
       this.neonFlickerTimer -= 1;
     }
 
+    // Super choreography: sync flash ownership, then trigger brief impact frames on new impacts
+    this.syncSuperFlash(state);
+    for (const f of state.fighters) {
+      const i = f.playerIndex;
+      if (this.superImpactTimer[i] > 0) this.superImpactTimer[i] -= 1;
+      const sf = this.getSuperFrame(f);
+      if (!sf) {
+        this.superImpactKey[i] = -1;
+        continue;
+      }
+      if (sf.impactKey >= 0 && sf.impactKey !== this.superImpactKey[i]) {
+        // Whiffed supers still flash, but softer than connected ones.
+        const connected = f.moveConnected || f.moveHitLanded || f.projectileSpawned;
+        this.superImpactTimer[i] = sf.impactDuration;
+        this.superImpactDuration[i] = sf.impactDuration;
+        this.superImpactStyle[i] = sf.impactStyle;
+        this.superImpactStrength[i] = sf.impactStrength * (connected ? 1 : 0.6);
+        this.triggerNeonFlicker(sf.choreo ? sf.choreo.palette.primary : '#ffffff', 16);
+      }
+      this.superImpactKey[i] = sf.impactKey >= 0 ? sf.impactKey : this.superImpactKey[i];
+    }
+
     // Update dynamic fighting camera
     this.updateCamera(state);
 
@@ -1183,6 +1314,14 @@ export class ArcadeRenderer {
     const incomingEvents =
       state.sparkEvents.length > 0 ? state.sparkEvents : state.vfxEvents;
     for (const ev of incomingEvents) {
+      // The super cut-in banner already announces the super's name.
+      if (
+        ev.type === 'moveCallout' &&
+        state.superFlashFrames > 0 &&
+        ev.label === state.superFlashMoveName
+      ) {
+        continue;
+      }
       this.pushSparkEvent(ev);
     }
 
@@ -1754,8 +1893,15 @@ export class ArcadeRenderer {
     ctx.imageSmoothingEnabled = false;
 
     const stageId = this.resolveStageId(state);
-    const shakeX = clamp(state.screenShake.offsetX, -18, 18);
-    const shakeY = clamp(state.screenShake.offsetY, -18, 18);
+    this.syncSuperFlash(state);
+    const superA = this.getSuperFrame(state.fighters[0]);
+    const superB = this.getSuperFrame(state.fighters[1]);
+    // Render-only choreographed super shake layered on top of the gameplay screen shake.
+    const superShake = Math.max(superA ? superA.shake : 0, superB ? superB.shake : 0);
+    const superShakeX = superShake > 0 ? Math.sin(this.animTick * 1.91 + 0.4) * superShake : 0;
+    const superShakeY = superShake > 0 ? Math.cos(this.animTick * 2.37) * superShake * 0.6 : 0;
+    const shakeX = clamp(state.screenShake.offsetX + superShakeX, -18, 18);
+    const shakeY = clamp(state.screenShake.offsetY + superShakeY, -18, 18);
     const camClamped = this.clampCameraCenter(this.camZoom, this.camCenterX, this.camCenterY);
 
     ctx.save();
@@ -1785,21 +1931,9 @@ export class ArcadeRenderer {
       this.drawSuperFlashBackdrop(ctx, state);
     }
 
-    // 3.5. Kurogane Eclipse Judgment screen-darkening crimson eclipse backdrop
-    const eclipseKurogane =
-      state.superFlashFrames === 0
-        ? state.fighters.find(
-            (f) =>
-              f.fighterId === 'kurogane' &&
-              f.state === 'attack' &&
-              f.currentMove === 'super' &&
-              f.moveFrame >= 4 &&
-              f.moveFrame <= 40,
-          ) ?? null
-        : null;
-    if (eclipseKurogane) {
-      this.drawKuroganeEclipseBackdrop(ctx, eclipseKurogane);
-    }
+    // 3.5. Bespoke super backdrop layers (domains, rings, rifts, eclipses, pillars)
+    if (superA) this.drawSuperLayer(ctx, state.fighters[0], superA, false);
+    if (superB) this.drawSuperLayer(ctx, state.fighters[1], superB, false);
 
     // 4. Floor reflections & contact shadows
     for (const f of state.fighters) {
@@ -1842,9 +1976,14 @@ export class ArcadeRenderer {
       this.drawProjectile(ctx, proj);
     }
 
-    // 8.5. Kurogane Eclipse Judgment full-arena crimson lightning dimension slashes
-    if (eclipseKurogane) {
-      this.drawKuroganeEclipseSlashes(ctx, eclipseKurogane);
+    // 8.5. Super phantoms (holo ghosts / shadow clones) + bespoke foreground super VFX
+    if (superA) {
+      this.drawSuperPhantoms(ctx, state.fighters[0], superA);
+      this.drawSuperLayer(ctx, state.fighters[0], superA, true);
+    }
+    if (superB) {
+      this.drawSuperPhantoms(ctx, state.fighters[1], superB);
+      this.drawSuperLayer(ctx, state.fighters[1], superB, true);
     }
 
     // 9. Pixelated ground dust puffs (combat.ts + renderer dash/slide/landing dust)
@@ -1871,6 +2010,11 @@ export class ArcadeRenderer {
       this.drawThemedParticles(ctx, '#ffb020', '#ff4d6d');
     } else {
       this.drawThemedParticles(ctx, '#ff2a4b', '#ff7b54');
+    }
+
+    // 11.5. Super impact frames (inverted flash / manga ink / white-hot), world space
+    if (this.superImpactTimer[0] > 0 || this.superImpactTimer[1] > 0) {
+      this.drawSuperImpactFrame(ctx, state);
     }
 
     // 12. Training mode Hitbox / Hurtbox / Pushbox / Throw Range debug overlay (world space)
@@ -2448,36 +2592,13 @@ export class ArcadeRenderer {
           }
           return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
         }
-        // Kinetic multi-frame cyber slash animation for Yumi's super
-        if (fighter.fighterId === 'yumi' && fighter.currentMove === 'super') {
-          if (fighter.moveFrame < move.startup) {
-            return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
-          }
-          if (fighter.moveFrame < move.startup + move.active) {
-            const cycle = Math.floor((fighter.moveFrame - move.startup) / 5) % 3;
-            if (cycle === 0) return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
-            if (cycle === 1) return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
-            return { sheet: 'specials', frameIndex: 1, offsetY: 0 };
-          }
-          return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
+        // Choreographed multi-phase super poses for every fighter (superAnim.ts)
+        const superFrame = this.getSuperFrame(fighter);
+        if (superFrame) {
+          return { sheet: superFrame.sheet, frameIndex: superFrame.frameIndex, offsetY: 0 };
         }
 
-        // Kinetic omnislash animation for Kage's Phantom Mirage super
-        if (fighter.fighterId === 'kage' && fighter.currentMove === 'super') {
-          if (fighter.moveFrame < move.startup) {
-            return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
-          }
-          if (fighter.moveFrame < move.startup + move.active) {
-            const cycle = Math.floor((fighter.moveFrame - move.startup) / 4) % 4;
-            if (cycle === 0) return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
-            if (cycle === 1) return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
-            if (cycle === 2) return { sheet: 'specials', frameIndex: 0, offsetY: 0 };
-            return { sheet: 'attacks', frameIndex: 2, offsetY: 0 };
-          }
-          return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
-        }
-
-        // Kinetic Muay Thai multi-hit animations for RAJA (Cyclone Elbow, EX Barrage & Nine-Limb Fury)
+        // Kinetic Muay Thai multi-hit animations for RAJA (Cyclone Elbow & EX Barrage)
         if (fighter.fighterId === 'raja') {
           if (fighter.currentMove === 'special2' || fighter.currentMove === 'exSpecial2') {
             if (fighter.moveFrame < move.startup) {
@@ -2494,29 +2615,6 @@ export class ArcadeRenderer {
             }
             return { sheet: 'attacks', frameIndex: 2, offsetY: 0 };
           }
-          if (fighter.currentMove === 'super') {
-            if (fighter.moveFrame < move.startup) {
-              return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
-            }
-            if (fighter.moveFrame < 11) return { sheet: 'attacks', frameIndex: 0, offsetY: 0 };
-            if (fighter.moveFrame < 16) return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
-            if (fighter.moveFrame < 21) return { sheet: 'attacks', frameIndex: 2, offsetY: 0 };
-            if (fighter.moveFrame < 28) return { sheet: 'specials', frameIndex: 1, offsetY: 0 };
-            if (fighter.moveFrame < 40) return { sheet: 'specials', frameIndex: 0, offsetY: 0 };
-            return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
-          }
-        }
-
-        // Kinetic Odachi animations for KUROGANE (Eclipse Judgment super)
-        if (fighter.fighterId === 'kurogane' && fighter.currentMove === 'super') {
-          if (fighter.moveFrame < move.startup) {
-            return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
-          }
-          if (fighter.moveFrame < 13) return { sheet: 'specials', frameIndex: 1, offsetY: 0 };
-          if (fighter.moveFrame < 19) return { sheet: 'specials', frameIndex: 0, offsetY: 0 };
-          if (fighter.moveFrame < 26) return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
-          if (fighter.moveFrame < 36) return { sheet: 'specials', frameIndex: 3, offsetY: 0 };
-          return { sheet: 'specials', frameIndex: 1, offsetY: 0 };
         }
 
         if (move.anim.windupFrame && fighter.moveFrame < Math.max(2, move.startup - 2)) {
@@ -2847,8 +2945,22 @@ export class ArcadeRenderer {
       ctx.globalAlpha = 0.72;
     }
 
+    const superFrame = this.getSuperFrame(fighter);
+    const superImpactHeat =
+      superFrame && this.superImpactTimer[fighter.playerIndex] > 0
+        ? this.superImpactTimer[fighter.playerIndex] / Math.max(1, this.superImpactDuration[fighter.playerIndex])
+        : 0;
+
     ctx.save();
     ctx.scale(fighter.facing, 1);
+    // Choreographed super afterimage ghosts (articulated earlier poses trailing the body)
+    if (superFrame && superFrame.ghostCount > 0) {
+      this.drawSuperGhosts(ctx, fighter, superFrame, proc);
+    }
+    // Attacker impact tremble during super hitstop freeze-frames
+    if (superFrame && state.hitstopFrames > 0 && superFrame.stage !== 'flash') {
+      ctx.translate(this.animTick % 2 === 0 ? 2 : -2, 0);
+    }
     // Apply dynamic procedural pose easing (anticipation pullback, lunge snap, squash/stretch, dash lean, hit recoil tilt)
     if (proc.offsetX !== 0 || proc.offsetY !== 0) {
       ctx.translate(Math.round(proc.offsetX), Math.round(proc.offsetY));
@@ -2865,6 +2977,10 @@ export class ArcadeRenderer {
     ctx.imageSmoothingEnabled = false;
 
     if (sheetImg) {
+      // Super energy rim: palette-colored silhouette outline pulsing with the aura
+      if (superFrame && superFrame.choreo) {
+        this.drawSuperEnergyRim(ctx, sheetImg, pose.frameIndex, superFrame);
+      }
       // Glowing gold pixel outline behind fighter during EX specials
       if (isExActive) {
         const goldSilhouette = this.createTintedFrame(
@@ -3037,6 +3153,25 @@ export class ArcadeRenderer {
         );
       }
 
+      // White-hot body flash on super impact frames
+      if (superImpactHeat > 0 && superFrame && superFrame.choreo) {
+        const hot = this.createTintedFrame(sheetImg, pose.frameIndex, superFrame.choreo.palette.hot, 0.9);
+        ctx.save();
+        ctx.globalAlpha = 0.85 * superImpactHeat;
+        ctx.drawImage(
+          hot,
+          0,
+          0,
+          SPRITE_FRAME_SIZE,
+          SPRITE_FRAME_SIZE,
+          -ANCHOR_X,
+          -ANCHOR_Y,
+          SPRITE_DRAW_SIZE,
+          SPRITE_DRAW_SIZE,
+        );
+        ctx.restore();
+      }
+
       // Guard hexagonal energy shield in front of blocking fighter
       if (isBlocking) {
         this.drawGuardBarrier(
@@ -3047,7 +3182,13 @@ export class ArcadeRenderer {
       }
 
       // Fighter-specific anime smear arcs & weapon trails on every attack active frame (ZERO shadowBlur)
-      if (fighter.state === 'attack' && rawMoveId && state.superFlashFrames === 0) {
+      // (Supers use their bespoke choreographed VFX layers instead.)
+      if (
+        fighter.state === 'attack' &&
+        rawMoveId &&
+        rawMoveId !== 'super' &&
+        state.superFlashFrames === 0
+      ) {
         this.drawFighterAttackSmear(ctx, fighter, activeMove, rawMoveId, isExActive);
       }
 
@@ -3066,13 +3207,11 @@ export class ArcadeRenderer {
         );
       }
 
-      // Raja golden flame aura & skyward flaming tiger knee burst (zero shadowBlur)
+      // Raja golden Tiger Knee flame arc (zero shadowBlur)
       if (
         fighter.fighterId === 'raja' &&
         fighter.state === 'attack' &&
-        (rawMoveId === 'special1' ||
-          rawMoveId === 'exSpecial1' ||
-          rawMoveId === 'super')
+        (rawMoveId === 'special1' || rawMoveId === 'exSpecial1')
       ) {
         this.drawRajaFlameAuraAndKneeBurst(ctx, fighter);
       }
@@ -3768,6 +3907,340 @@ export class ArcadeRenderer {
     ctx.restore();
   }
 
+  // ---------------------------------------------------------------------------
+  // Super attack choreography rendering (driven by superAnim.ts / superVfx.ts)
+  // ---------------------------------------------------------------------------
+
+  /** Draws a tinted sprite frame at the current transform origin (feet anchor). */
+  private blitTinted(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    frameIndex: number,
+    color: string,
+    tintAlpha: number,
+    dx = 0,
+    dy = 0,
+  ): void {
+    const tinted = this.createTintedFrame(img, frameIndex, color, tintAlpha);
+    ctx.drawImage(
+      tinted,
+      0,
+      0,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+      -ANCHOR_X + dx,
+      -ANCHOR_Y + dy,
+      SPRITE_DRAW_SIZE,
+      SPRITE_DRAW_SIZE,
+    );
+  }
+
+  /**
+   * Choreographed afterimage ghosts trailing the super body (articulated earlier poses,
+   * alternating palette, stepped opacity). Context is in facing-scaled fighter space.
+   */
+  private drawSuperGhosts(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    sf: SuperAnimFrame,
+    proc: ProceduralPoseTransform,
+  ): void {
+    const choreo = sf.choreo;
+    if (!choreo) return;
+    const sheets = this.sheets[fighter.fighterId];
+    for (let k = sf.ghostCount; k >= 1; k--) {
+      const g = sampleSuperGhost(sf, k, this.superGhost);
+      if (g.alpha <= 0.03) continue;
+      const img = sheets[g.sheet];
+      if (!img) continue;
+      ctx.save();
+      ctx.translate(Math.round(proc.offsetX + g.offsetX), Math.round(proc.offsetY + g.offsetY));
+      if (proc.rotate !== 0) ctx.rotate(proc.rotate);
+      // Ghosts lean a touch harder than the body for a motion-smear read.
+      ctx.transform(1, 0, proc.skewX * 1.2 - 0.02 * k, 1, 0, 0);
+      ctx.scale(proc.scaleX * (1 + k * 0.025), proc.scaleY);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = (Math.ceil(g.alpha * 4) / 4) * 0.72;
+      this.blitTinted(
+        ctx,
+        img,
+        g.frameIndex,
+        g.colorIndex === 0 ? choreo.palette.primary : choreo.palette.secondary,
+        0.9,
+      );
+      ctx.restore();
+    }
+  }
+
+  /** Pulsing palette-colored silhouette rim around the super body (zero shadowBlur). */
+  private drawSuperEnergyRim(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    frameIndex: number,
+    sf: SuperAnimFrame,
+  ): void {
+    const choreo = sf.choreo;
+    if (!choreo || sf.aura <= 0.05) return;
+    const pulse = 0.82 + Math.sin(this.animTick * 0.7) * 0.18;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    if (sf.stage === 'finisher' || sf.stage === 'flash') {
+      ctx.globalAlpha = 0.38 * sf.aura * pulse;
+      const outer = this.createTintedFrame(img, frameIndex, choreo.palette.secondary, 1);
+      for (let i = 0; i < 4; i++) {
+        const ox = i === 0 ? -7 : i === 1 ? 7 : 0;
+        const oy = i === 2 ? -7 : i === 3 ? 7 : 0;
+        ctx.drawImage(
+          outer,
+          0,
+          0,
+          SPRITE_FRAME_SIZE,
+          SPRITE_FRAME_SIZE,
+          -ANCHOR_X + ox,
+          -ANCHOR_Y + oy,
+          SPRITE_DRAW_SIZE,
+          SPRITE_DRAW_SIZE,
+        );
+      }
+    }
+    ctx.globalAlpha = 0.62 * sf.aura * pulse;
+    const inner = this.createTintedFrame(img, frameIndex, choreo.palette.primary, 1);
+    for (let i = 0; i < 4; i++) {
+      const ox = i === 0 ? -3 : i === 1 ? 3 : 0;
+      const oy = i === 2 ? -3 : i === 3 ? 3 : 0;
+      ctx.drawImage(
+        inner,
+        0,
+        0,
+        SPRITE_FRAME_SIZE,
+        SPRITE_FRAME_SIZE,
+        -ANCHOR_X + ox,
+        -ANCHOR_Y + oy,
+        SPRITE_DRAW_SIZE,
+        SPRITE_DRAW_SIZE,
+      );
+    }
+    ctx.restore();
+  }
+
+  /** Back (behind fighters) or front (after projectiles) bespoke super VFX layer. */
+  private drawSuperLayer(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    sf: SuperAnimFrame,
+    front: boolean,
+  ): void {
+    const scene = this.superVfxScene;
+    scene.tick = this.animTick;
+    scene.fighterX = fighter.x;
+    scene.fighterY = fighter.y;
+    scene.boundsLeft = -this.viewOffsetX - STAGE_DRAW_PAD;
+    scene.boundsWidth = STAGE_WIDTH + (this.viewOffsetX + STAGE_DRAW_PAD) * 2;
+    if (front) drawSuperFrontVfx(ctx, sf, scene);
+    else drawSuperBackVfx(ctx, sf, scene);
+  }
+
+  /**
+   * Sprite-based super phantoms: Yumi's holographic ghost silhouettes at each slash vertex and
+   * Kage's articulated shadow clones dashing through the target from opposite angles.
+   */
+  private drawSuperPhantoms(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    sf: SuperAnimFrame,
+  ): void {
+    const choreo = sf.choreo;
+    if (!choreo || (fighter.fighterId !== 'yumi' && fighter.fighterId !== 'kage')) return;
+    const sheets = this.sheets[fighter.fighterId];
+    const seg = this.superSegment;
+    const p = choreo.palette;
+    ctx.save();
+    ctx.translate(Math.round(fighter.x), Math.round(fighter.y));
+    ctx.scale(fighter.facing, 1);
+    ctx.imageSmoothingEnabled = false;
+
+    if (fighter.fighterId === 'yumi') {
+      for (let s = 0; s < choreo.strikes.length; s++) {
+        const st = choreo.strikes[s];
+        const age = sf.timeline - st.frame;
+        if (age < 0 || age >= st.life) continue;
+        // Alternate dash-slash (specials 0) and cross-slash (attacks 1) holo silhouettes.
+        const img = sheets[s % 2 === 0 ? 'specials' : 'attacks'];
+        if (!img) continue;
+        yumiSlashSegment(sf, s, seg);
+        const fade = 1 - age / st.life;
+        const dir = Math.cos(st.angle) >= 0 ? 1 : -1;
+        for (let v = 0; v < 2; v++) {
+          // Ghost at the start vertex lingers; the end-vertex ghost flashes in as the cut lands.
+          if (v === 1 && age < 1) continue;
+          const vx = v === 0 ? seg.x1 : seg.x2;
+          const vy = clamp((v === 0 ? seg.y1 : seg.y2) + 120, -170, 0);
+          ctx.save();
+          ctx.translate(Math.round(vx), Math.round(vy));
+          ctx.scale(v === 0 ? dir : -dir, 1);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = (v === 0 ? 0.62 : 0.5) * fade;
+          this.blitTinted(ctx, img, s % 2 === 0 ? 0 : 1, v === 0 ? p.primary : p.secondary, 0.92);
+          ctx.restore();
+        }
+      }
+    } else {
+      // Kage: four clones, each with its own articulated pose and dash angle.
+      for (let s = 0; s < 4; s++) {
+        const st = choreo.strikes[s];
+        const age = sf.timeline - st.frame;
+        const waiting = sf.timeline >= 4 && age < 0;
+        if (!waiting && (age < 0 || age >= st.life)) continue;
+        const pose = KAGE_CLONE_POSES[s];
+        const img = sheets[pose.sheet];
+        if (!img) continue;
+        kageClonePath(sf, s, seg);
+        const travel = waiting ? 0 : Math.min(1, (age + 1) / 3);
+        const eased = 1 - (1 - travel) * (1 - travel);
+        const cx = seg.x1 + (seg.x2 - seg.x1) * eased;
+        const cy = clamp(seg.y1 + (seg.y2 - seg.y1) * eased + 120, -200, 0);
+        const dir = seg.x2 >= seg.x1 ? 1 : -1;
+        const fade = waiting ? 0.3 + (this.animTick % 6 < 3 ? 0.08 : 0) : 0.8 * (1 - age / st.life);
+        ctx.save();
+        ctx.translate(Math.round(cx), Math.round(cy));
+        ctx.scale(dir, 1);
+        if (!waiting) ctx.transform(1, 0, -0.22, 1, 0, 0);
+        ctx.globalAlpha = fade * 0.85;
+        this.blitTinted(ctx, img, pose.frameIndex, p.shadow, 0.88);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = fade;
+        this.blitTinted(ctx, img, pose.frameIndex, s % 2 === 0 ? p.primary : p.secondary, 0.7, -3, 0);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Solid-color silhouette of a fighter in its current pose + body transform (impact frames). */
+  private drawFighterSilhouette(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    color: string,
+    alpha: number,
+  ): void {
+    const pose = this.resolveFighterPose(fighter);
+    const img = this.sheets[fighter.fighterId][pose.sheet];
+    if (!img) return;
+    const proc = this.computeProceduralPoseTransform(
+      fighter,
+      this.getActiveMoveDef(fighter),
+      this.getRawMoveId(fighter),
+    );
+    ctx.save();
+    ctx.translate(Math.round(fighter.x), Math.round(fighter.y) + pose.offsetY);
+    ctx.scale(fighter.facing, 1);
+    ctx.translate(Math.round(proc.offsetX), Math.round(proc.offsetY));
+    if (proc.rotate !== 0) ctx.rotate(proc.rotate);
+    if (proc.skewX !== 0) ctx.transform(1, 0, proc.skewX, 1, 0, 0);
+    ctx.scale(proc.scaleX, proc.scaleY);
+    ctx.globalAlpha = alpha;
+    ctx.imageSmoothingEnabled = false;
+    this.blitTinted(ctx, img, pose.frameIndex, color, 1);
+    ctx.restore();
+  }
+
+  /** Thick radial wedge rays (anime impact burst / manga speed lines). */
+  private fillImpactRays(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    count: number,
+    rIn: number,
+    rOut: number,
+    halfAngle: number,
+    color: string,
+    alpha: number,
+    seed: number,
+  ): void {
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i < count; i++) {
+      const h = ((seed + i * 2654435761) >>> 0) / 4294967296;
+      const ang = (i / count) * Math.PI * 2 + h * 0.35;
+      const r0 = rIn * (0.7 + h * 0.6);
+      const r1 = rOut * (0.65 + h * 0.35);
+      const w = halfAngle * (0.5 + h);
+      ctx.moveTo(cx + Math.cos(ang - w) * r0, cy + Math.sin(ang - w) * r0);
+      ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+      ctx.lineTo(cx + Math.cos(ang + w) * r0, cy + Math.sin(ang + w) * r0);
+      ctx.closePath();
+    }
+    ctx.fill();
+  }
+
+  /**
+   * Brief full-screen super impact frames:
+   * - white: white-hot flash with radiating streaks
+   * - flash: inverted frame — near-black screen, white silhouettes, palette burst rays
+   * - ink:   manga frame — paper-white screen, black silhouettes, ink speed lines, crimson cut
+   */
+  private drawSuperImpactFrame(ctx: CanvasRenderingContext2D, state: GameState): void {
+    const left = -this.viewOffsetX - STAGE_DRAW_PAD;
+    const top = -STAGE_DRAW_PAD;
+    const width = STAGE_WIDTH + (this.viewOffsetX + STAGE_DRAW_PAD) * 2;
+    const height = STAGE_HEIGHT + STAGE_DRAW_PAD * 2;
+
+    for (let i = 0; i < 2; i++) {
+      const timer = this.superImpactTimer[i];
+      if (timer <= 0) continue;
+      const owner = state.fighters[i];
+      const other = state.fighters[i === 0 ? 1 : 0];
+      const palette = getSuperChoreography(owner.fighterId).palette;
+      const duration = Math.max(1, this.superImpactDuration[i]);
+      // Full strength on the first frame, then a stepped fade.
+      const life = timer >= duration ? 1 : Math.ceil((timer / duration) * 3) / 3;
+      const a = clamp(this.superImpactStrength[i] * life, 0, 1);
+      if (a <= 0.02) continue;
+      const style = this.superImpactStyle[i];
+      const ix = owner.x + owner.facing * 96;
+      const iy = owner.y - 138;
+      const seed = (this.superImpactKey[i] + 1) * 7919 + i * 104729;
+
+      ctx.save();
+      if (style === 'white') {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.5 * a;
+        ctx.fillStyle = palette.hot;
+        ctx.fillRect(left, top, width, height);
+        this.fillImpactRays(ctx, ix, iy, 20, 40, 900, 0.03, palette.primary, 0.55 * a, seed);
+      } else if (style === 'flash') {
+        ctx.globalAlpha = 0.86 * a;
+        ctx.fillStyle = '#05030a';
+        ctx.fillRect(left, top, width, height);
+        ctx.globalCompositeOperation = 'lighter';
+        this.fillImpactRays(ctx, ix, iy, 18, 60, 1000, 0.07, palette.primary, 0.75 * a, seed);
+        this.fillImpactRays(ctx, ix, iy, 14, 40, 800, 0.04, palette.secondary, 0.75 * a, seed + 3);
+        ctx.globalCompositeOperation = 'source-over';
+        this.drawFighterSilhouette(ctx, other, '#ffffff', a);
+        this.drawFighterSilhouette(ctx, owner, palette.hot, a);
+      } else {
+        ctx.globalAlpha = 0.93 * a;
+        ctx.fillStyle = '#f2ede2';
+        ctx.fillRect(left, top, width, height);
+        this.fillImpactRays(ctx, ix, iy, 34, 120, 1100, 0.022, '#0b0a0c', 0.85 * a, seed);
+        // Crimson diagonal cut slicing through the frame.
+        ctx.globalAlpha = 0.92 * a;
+        ctx.fillStyle = palette.primary;
+        ctx.beginPath();
+        ctx.moveTo(ix - 520, iy + 170);
+        ctx.lineTo(ix + 520, iy - 190);
+        ctx.lineTo(ix + 520, iy - 168);
+        ctx.lineTo(ix - 520, iy + 186);
+        ctx.closePath();
+        ctx.fill();
+        this.drawFighterSilhouette(ctx, other, '#050505', a);
+        this.drawFighterSilhouette(ctx, owner, '#050505', a);
+      }
+      ctx.restore();
+    }
+  }
+
   private drawGuardBarrier(
     ctx: CanvasRenderingContext2D,
     crouching: boolean,
@@ -3855,33 +4328,10 @@ export class ArcadeRenderer {
   ): void {
     const moveId = fighter.currentMove;
     const f = fighter.moveFrame;
-    const isSuper = moveId === 'super';
     const isEx = moveId === 'exSpecial1';
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-
-    // Golden-crimson Muay Thai flame aura licking upward during super
-    if (isSuper && f <= 44) {
-      const auraIntensity = f >= 26 && f <= 40 ? 1.25 : 0.9;
-      for (let i = 0; i < 7; i++) {
-        const phase = this.animTick * 0.32 + i * 1.1;
-        const ox = -38 + i * 13 + Math.sin(phase) * 5;
-        const baseH = (58 + (i % 3) * 26 + Math.sin(phase * 1.4) * 16) * auraIntensity;
-        ctx.fillStyle =
-          i % 3 === 0
-            ? 'rgba(255, 244, 175, 0.58)'
-            : i % 2 === 0
-              ? 'rgba(255, 165, 0, 0.52)'
-              : 'rgba(230, 46, 61, 0.46)';
-        ctx.beginPath();
-        ctx.moveTo(ox - 12, -8);
-        ctx.lineTo(ox, -16 - baseH);
-        ctx.lineTo(ox + 12, -8);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
 
     // Golden Tiger Knee curved impact arc (Tiger Knee Crush / EX Tiger Knee)
     if ((moveId === 'special1' || moveId === 'exSpecial1') && f >= 5 && f <= 19) {
@@ -3912,45 +4362,6 @@ export class ArcadeRenderer {
         ctx.moveTo(28, sy);
         ctx.lineTo(28 - slen, sy + 10);
         ctx.stroke();
-      }
-    }
-
-    // Skyward Flaming Tiger Knee climactic burst during Nine-Limb Fury (frames 27..40)
-    if (isSuper && f >= 27 && f <= 40) {
-      const t = (f - 27) / 13;
-      const coneH = 148 + Math.sin(t * Math.PI) * 44;
-
-      // Blazing crimson-amber upward flame pillar cone
-      ctx.fillStyle = 'rgba(230, 46, 61, 0.38)';
-      ctx.beginPath();
-      ctx.moveTo(-24, -12);
-      ctx.lineTo(44, -coneH - 36);
-      ctx.lineTo(94, -18);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(255, 168, 0, 0.56)';
-      ctx.beginPath();
-      ctx.moveTo(-6, -24);
-      ctx.lineTo(46, -coneH - 22);
-      ctx.lineTo(78, -28);
-      ctx.closePath();
-      ctx.fill();
-
-      // White-gold skyward tiger knee arc
-      ctx.fillStyle = '#fff8cf';
-      ctx.beginPath();
-      ctx.arc(42, -104, 68, -Math.PI * 0.78, Math.PI * 0.16);
-      ctx.arc(28, -94, 48, Math.PI * 0.1, -Math.PI * 0.72, true);
-      ctx.closePath();
-      ctx.fill();
-
-      // Rising pixel flame embers
-      for (let i = 0; i < 8; i++) {
-        const ex = -16 + ((f * 13 + i * 21) % 104);
-        const ey = -34 - ((f * 11 + i * 27) % 140);
-        ctx.fillStyle = i % 2 === 0 ? '#fff4b8' : '#ff9500';
-        ctx.fillRect(Math.round(ex), Math.round(ey), 5, 5);
       }
     }
 
@@ -4022,177 +4433,6 @@ export class ArcadeRenderer {
       ctx.arc(50, -80, isEx ? 62 : 52, Math.PI * 0.36, -Math.PI * 0.36, true);
       ctx.closePath();
       ctx.fill();
-    }
-
-    ctx.restore();
-  }
-
-  private drawKuroganeEclipseBackdrop(
-    ctx: CanvasRenderingContext2D,
-    fighter: FighterState,
-  ): void {
-    const f = fighter.moveFrame;
-    const fadeIn = Math.min(1, (f - 4) / 4);
-    const fadeOut = f > 33 ? Math.max(0, 1 - (f - 33) / 7) : 1;
-    const intensity = clamp(fadeIn * fadeOut, 0, 1);
-    if (intensity <= 0.02) return;
-
-    const bounds = this.getWorldBounds();
-    ctx.save();
-    // Dramatic crimson-obsidian eclipse sky darkening (zero shadowBlur / zero ctx.filter, edge-to-edge)
-    ctx.fillStyle = `rgba(10, 2, 12, ${(intensity * 0.76).toFixed(3)})`;
-    ctx.fillRect(
-      bounds.left,
-      -STAGE_DRAW_PAD,
-      bounds.width,
-      STAGE_HEIGHT + STAGE_DRAW_PAD * 2,
-    );
-
-    // Towering crimson eclipse sun disc in upper sky with blazing gold-crimson corona
-    const sunX = STAGE_WIDTH / 2;
-    const sunY = 172;
-    const sunR = 76 + (f >= 26 ? 12 : 0);
-
-    ctx.globalCompositeOperation = 'lighter';
-    const corona = ctx.createRadialGradient(sunX, sunY, sunR * 0.78, sunX, sunY, sunR * 2.2);
-    corona.addColorStop(0, `rgba(255, 224, 102, ${(intensity * 0.72).toFixed(3)})`);
-    corona.addColorStop(0.28, `rgba(255, 30, 66, ${(intensity * 0.56).toFixed(3)})`);
-    corona.addColorStop(1, 'rgba(180, 0, 32, 0)');
-    ctx.fillStyle = corona;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, sunR * 2.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Dark obsidian eclipse core
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = `rgba(6, 2, 10, ${(intensity * 0.94).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, sunR * 0.86, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp crimson-gold eclipse corona ring
-    ctx.strokeStyle = `rgba(255, 42, 74, ${(intensity * 0.92).toFixed(3)})`;
-    ctx.lineWidth = 4.5;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, sunR * 0.89, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = `rgba(255, 226, 130, ${(intensity * 0.85).toFixed(3)})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, sunR * 0.94, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.restore();
-  }
-
-  private drawKuroganeEclipseSlashes(
-    ctx: CanvasRenderingContext2D,
-    fighter: FighterState,
-  ): void {
-    const f = fighter.moveFrame;
-    if (f < 7 || f > 38) return;
-
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-
-    const bounds = this.getWorldBounds();
-    const leftX = bounds.left;
-    const rightX = bounds.right;
-
-    // 3 full-arena dimension iai-cut lines firing at frames 7, 13, 19 + climactic Eclipse burst at 26..36
-    const cuts = [
-      { start: 7, y1: GROUND_Y - 94, y2: GROUND_Y - 76, color: '#ff1e42', width: 22 },
-      { start: 13, y1: GROUND_Y - 156, y2: GROUND_Y - 26, color: '#ff3b6b', width: 20 },
-      { start: 19, y1: GROUND_Y - 32, y2: GROUND_Y - 164, color: '#f5b700', width: 20 },
-      { start: 26, y1: GROUND_Y - 88, y2: GROUND_Y - 88, color: '#ff1e42', width: 44 },
-    ];
-
-    for (let c = 0; c < cuts.length; c++) {
-      const cut = cuts[c];
-      if (f < cut.start) continue;
-      const age = f - cut.start;
-      const life = c === 3 ? 12 : 16;
-      if (age > life) continue;
-      const alpha = Math.max(0, 1 - age / life);
-
-      // Wide crimson outer slash glow (layered stroke, zero shadowBlur)
-      ctx.strokeStyle = cut.color;
-      ctx.globalAlpha = alpha * 0.45;
-      ctx.lineWidth = cut.width * (0.65 + (1 - alpha) * 0.5);
-      ctx.beginPath();
-      ctx.moveTo(leftX, cut.y1);
-      ctx.lineTo(rightX, cut.y2);
-      ctx.stroke();
-
-      // Blazing mid-crimson blade beam
-      ctx.strokeStyle = c === 2 ? '#ffd700' : '#ff4d6d';
-      ctx.globalAlpha = alpha * 0.82;
-      ctx.lineWidth = cut.width * 0.42;
-      ctx.beginPath();
-      ctx.moveTo(leftX, cut.y1);
-      ctx.lineTo(rightX, cut.y2);
-      ctx.stroke();
-
-      // Razor white-hot core cut
-      ctx.strokeStyle = '#ffffff';
-      ctx.globalAlpha = alpha;
-      ctx.lineWidth = Math.max(2, cut.width * 0.16);
-      ctx.beginPath();
-      ctx.moveTo(leftX, cut.y1);
-      ctx.lineTo(rightX, cut.y2);
-      ctx.stroke();
-
-      // Jagged crimson & gold lightning crackling along the full-arena cut
-      const segs = 14;
-      ctx.strokeStyle = c % 2 === 0 ? '#ff4d6d' : '#ffd700';
-      ctx.globalAlpha = alpha * 0.9;
-      ctx.lineWidth = c === 3 ? 3.5 : 2.5;
-      ctx.beginPath();
-      for (let s = 0; s <= segs; s++) {
-        const u = s / segs;
-        const lx = leftX + (rightX - leftX) * u;
-        const baseY = cut.y1 + (cut.y2 - cut.y1) * u;
-        const jag =
-          s === 0 || s === segs
-            ? 0
-            : Math.sin(s * 3.7 + f * 1.9 + c * 2.1) * (c === 3 ? 34 : 18);
-        if (s === 0) ctx.moveTo(lx, baseY + jag);
-        else ctx.lineTo(lx, baseY + jag);
-      }
-      ctx.stroke();
-    }
-
-    // Climactic vertical crimson lightning pillars across the arena on Judgment burst (frames 26..35)
-    if (f >= 26 && f <= 35) {
-      const boltAlpha = Math.max(0, 1 - (f - 26) / 9);
-      const boltXs = [160, 340, 520, 700, 840];
-      for (let b = 0; b < boltXs.length; b++) {
-        const bx0 = boltXs[b];
-        ctx.strokeStyle = b % 2 === 0 ? '#ff1e42' : '#ffd700';
-        ctx.globalAlpha = boltAlpha * 0.72;
-        ctx.lineWidth = 6;
-        ctx.beginPath();
-        ctx.moveTo(bx0, 12);
-        for (let k = 1; k <= 7; k++) {
-          const jx = bx0 + Math.sin(f * 2.3 + b * 1.7 + k * 2.9) * 18;
-          const jy = 12 + (k / 7) * (GROUND_Y - 12);
-          ctx.lineTo(jx, jy);
-        }
-        ctx.stroke();
-
-        ctx.strokeStyle = '#ffffff';
-        ctx.globalAlpha = boltAlpha * 0.95;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(bx0, 12);
-        for (let k = 1; k <= 7; k++) {
-          const jx = bx0 + Math.sin(f * 2.3 + b * 1.7 + k * 2.9) * 18;
-          const jy = 12 + (k / 7) * (GROUND_Y - 12);
-          ctx.lineTo(jx, jy);
-        }
-        ctx.stroke();
-      }
     }
 
     ctx.restore();
@@ -5431,7 +5671,13 @@ export class ArcadeRenderer {
 
     const elapsed = Math.max(0, 28 - state.superFlashFrames);
     const slide = Math.min(1, elapsed / 6);
-    const slideOffset = (1 - slide) * (owner.playerIndex === 0 ? -280 : 280);
+    // Whip the banner off-screen for the final flash frames so the full-body power-up
+    // choreography (auras, rings, reticles, eclipses) reads unobstructed before the release.
+    const exit = clamp((elapsed - 17) / 6, 0, 1);
+    if (exit >= 1) return;
+    const side = owner.playerIndex === 0 ? 1 : -1;
+    const slideOffset =
+      (1 - slide) * -side * 280 + exit * exit * side * (this.canvasWidth + 320);
 
     const bandY = 172;
     const bandH = 118;
@@ -5478,6 +5724,17 @@ export class ArcadeRenderer {
       const lx = ((this.animTick * 56 + i * 131) % (cw + 240)) - 240;
       ctx.fillRect(lx, ly, 240, i % 3 === 0 ? 3 : 2);
     }
+    // Bespoke per-fighter cut-in energy motif (flames, holo-grid, cracks, stars, talismans, ...)
+    drawSuperCutInMotif(
+      ctx,
+      owner.fighterId,
+      getSuperChoreography(owner.fighterId).palette,
+      -24,
+      bandY - 14,
+      cw + 48,
+      bandH + 28,
+      elapsed,
+    );
     ctx.restore();
 
     // Crisp pixel-art fighter portrait cut-in (positioned inside core safe zone)
