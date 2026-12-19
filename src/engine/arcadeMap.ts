@@ -19,27 +19,21 @@ export const MAP_NODE_LABELS: Record<StageId, string> = {
   astral_observatory: 'OBSERVATORY',
   midnight_bamboo_shrine: 'SHRINE',
   bangkok_neon_ring: 'BANGKOK',
-  monorail: 'MONORAIL',
-  glacier_lab: 'GLACIER LAB',
-  sky_garden: 'SKY GARDEN',
   crimson_citadel: 'CITADEL',
 };
 
 /**
- * Positions are tuned so that the ladder routes of all ten fighters (home stage, the other
- * stages in roster order, then the final boss) stay cleanly separated and readable.
+ * Positions are tuned so that the ladder routes of all seven fighters (home stage, the other
+ * stages in roster order, then the final boss) cross each other as little as possible.
  */
 export const MAP_NODE_POSITIONS: Record<StageId, MapPoint> = {
-  neon_rooftop: { x: 0.88, y: 0.88 },
-  shibuya_skyrail: { x: 0.86, y: 0.5 },
-  ironclad_foundry: { x: 0.9, y: 0.12 },
-  astral_observatory: { x: 0.64, y: 0.74 },
-  midnight_bamboo_shrine: { x: 0.62, y: 0.14 },
-  bangkok_neon_ring: { x: 0.6, y: 0.44 },
-  monorail: { x: 0.36, y: 0.86 },
-  glacier_lab: { x: 0.34, y: 0.16 },
-  sky_garden: { x: 0.34, y: 0.5 },
-  crimson_citadel: { x: 0.1, y: 0.66 },
+  neon_rooftop: { x: 0.79, y: 0.88 },
+  shibuya_skyrail: { x: 0.72, y: 0.48 },
+  ironclad_foundry: { x: 0.92, y: 0.1 },
+  astral_observatory: { x: 0.5, y: 0.57 },
+  midnight_bamboo_shrine: { x: 0.53, y: 0.12 },
+  bangkok_neon_ring: { x: 0.28, y: 0.62 },
+  crimson_citadel: { x: 0.08, y: 0.76 },
 };
 
 export interface ArcadeLeg {

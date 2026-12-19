@@ -35,17 +35,7 @@ export const HITSTOP_BY_STRENGTH: Record<MoveStrength, number> = {
   super: 12,
 };
 
-export type FighterId =
-  | 'kael'
-  | 'yumi'
-  | 'gaius'
-  | 'nyx'
-  | 'kage'
-  | 'raja'
-  | 'vex'
-  | 'soren'
-  | 'mira'
-  | 'kurogane';
+export type FighterId = 'kael' | 'yumi' | 'gaius' | 'nyx' | 'kage' | 'raja' | 'kurogane';
 export type StageId =
   | 'neon_rooftop'
   | 'shibuya_skyrail'
@@ -53,9 +43,6 @@ export type StageId =
   | 'astral_observatory'
   | 'midnight_bamboo_shrine'
   | 'bangkok_neon_ring'
-  | 'monorail'
-  | 'glacier_lab'
-  | 'sky_garden'
   | 'crimson_citadel';
 /** Recorded looping stage BGM tracks in public/audio/music/. */
 export type StageMusicTrack = 'neo-tokyo' | 'shibuya';
@@ -67,9 +54,6 @@ export type FighterArchetype =
   | 'ZONER'
   | 'NINJA'
   | 'MUAY THAI'
-  | 'TRICKSTER'
-  | 'WARDEN'
-  | 'VALKYRIE'
   | 'BOSS';
 export type PlayerIndex = 0 | 1;
 export type Facing = 1 | -1;
@@ -168,16 +152,7 @@ export type ProjectileVisualType =
   | 'exArcMine'
   | 'orbitalSingularity'
   | 'crimsonCrescent'
-  | 'exCrimsonHorizon'
-  | 'voltArc'
-  | 'exVoltArc'
-  | 'voltOverdrive'
-  | 'frostLance'
-  | 'exFrostLance'
-  | 'glacierSpire'
-  | 'solarChakram'
-  | 'exSolarChakram'
-  | 'solarNova';
+  | 'exCrimsonHorizon';
 
 export type CombatCalloutText =
   | 'FIRST ATTACK!'
