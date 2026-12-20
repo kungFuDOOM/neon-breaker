@@ -48,7 +48,29 @@ const bt = (n: number): number => T_DROP + n * BEAT;
 const T_KO = bt(40);
 const T_LOGO = bt(42);
 const T_END = bt(52);
-const TOTAL_FRAMES = Math.round(T_END * OUT_FPS);
+
+/**
+ * Which edit to build: 'launch' (the 27s hype cut on neo-tokyo.mp3) or 'gameplay'
+ * (the ~51s follow-up on shibuya.mp3 built from longer fight takes and split screens).
+ */
+type CutId = 'launch' | 'gameplay';
+const CUT: CutId = new URLSearchParams(location.search).get('cut') === 'gameplay' ? 'gameplay' : 'launch';
+
+// Gameplay cut: shibuya.mp3 at ~91.8 BPM (bar = 2.6144s). Bar-aligned music points:
+const G_BEAT = 2.6144 / 4;
+const G_BUILD = 120.85; // 2-bar build into the big section
+const G_DROP = G_BUILD + 2 * 2.6144; // 126.08
+const G_SPLICE_TO = 86.86; // second high-energy section used after the splice
+const G_OUTRO = 152.22; // quiet outro under the logo
+const G_T_DROP = G_DROP - G_BUILD;
+const gb = (n: number): number => G_T_DROP + n * G_BEAT;
+const G_T_SPLICE = gb(40);
+const G_T_KO = gb(56);
+const G_T_LOGO = G_T_KO + 1.5 * G_BEAT;
+const G_T_END = G_T_LOGO + 8.6;
+
+const DURATION = CUT === 'gameplay' ? G_T_END : T_END;
+const TOTAL_FRAMES = Math.round(DURATION * OUT_FPS);
 const AUDIO_RATE = 48000;
 
 const BASE = import.meta.env.BASE_URL;
@@ -160,7 +182,7 @@ type AnnouncerKey =
   | 'you_win';
 
 let audioNow = 0;
-const actx = new OfflineAudioContext(2, Math.ceil((T_END + 1.5) * AUDIO_RATE), AUDIO_RATE);
+const actx = new OfflineAudioContext(2, Math.ceil((DURATION + 1.5) * AUDIO_RATE), AUDIO_RATE);
 const realDestination = actx.destination;
 const masterIn = actx.createGain();
 const limiter = actx.createDynamicsCompressor();
@@ -224,13 +246,14 @@ async function initAudio(): Promise<void> {
   await Promise.all(
     keys.map(async (k) => announcerBuffers.set(k, await decode(`${BASE}audio/announcer/${k}.mp3`))),
   );
-  musicBuffer = await decode(`${BASE}audio/music/neo-tokyo.mp3`);
+  musicBuffer = await decode(`${BASE}audio/music/${CUT === 'gameplay' ? 'shibuya' : 'neo-tokyo'}.mp3`);
 
   const t0 = performance.now();
   while (gameAudioAny.sfxBuffers.size < SFX_CLIP_KEYS.length && performance.now() - t0 < 15000) {
     await new Promise((r) => setTimeout(r, 50));
   }
-  scheduleMusic();
+  if (CUT === 'gameplay') scheduleGameplayMusic();
+  else scheduleMusic();
 }
 
 let lastAnnounce = -10;
@@ -350,6 +373,50 @@ function scheduleMusic(): void {
   subBoom(T_LOGO, 1.0, 120, 26, 2.2);
 }
 
+function scheduleGameplayMusic(): void {
+  if (!musicBuffer) return;
+  musicFilter.frequency.value = 20000;
+  const play = (at: number, offset: number, stopAt: number) => {
+    const src = actx.createBufferSource();
+    src.buffer = musicBuffer;
+    src.connect(musicGain);
+    src.start(at, offset);
+    src.stop(stopAt);
+  };
+  // Build -> big section -> (splice on the Final Boss hit) -> second section -> hard stop on the K.O.
+  play(0, G_BUILD, G_T_SPLICE + 0.03);
+  play(G_T_SPLICE, G_SPLICE_TO, G_T_KO + 0.06);
+  play(G_T_LOGO, G_OUTRO, G_T_END + 1);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL * 0.8, 0);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL * 0.8, G_T_DROP - 0.05);
+  musicGain.gain.linearRampToValueAtTime(MUSIC_LEVEL, G_T_DROP);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL, G_T_KO - 0.01);
+  musicGain.gain.linearRampToValueAtTime(0, G_T_KO + 0.05);
+  musicGain.gain.setValueAtTime(0, G_T_LOGO - 0.01);
+  musicGain.gain.linearRampToValueAtTime(MUSIC_LEVEL * 1.25, G_T_LOGO + 0.02);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL * 1.25, G_T_END - 2.6);
+  musicGain.gain.linearRampToValueAtTime(0, G_T_END);
+
+  announce('round1', 0.12, 1.1);
+  stinger('ko_impact', G_T_DROP, { gain: 0.9 });
+  subBoom(G_T_DROP, 0.9, 110, 30, 1.4);
+  // Split-screen panel slams
+  for (const n of [8, 10, 32, 34, 36]) {
+    stinger('hit_heavy', gb(n), { gain: 0.55, rate: 0.9 });
+    subBoom(gb(n), 0.45, 90, 34, 0.6);
+  }
+  riser(G_T_SPLICE - 1.3, G_T_SPLICE, 0.16);
+  stinger('super_flash', G_T_SPLICE, { gain: 0.95, rate: 0.8 });
+  stinger('ko_impact', G_T_SPLICE, { gain: 0.8 });
+  subBoom(G_T_SPLICE, 0.9, 70, 26, 1.6);
+  stinger('ko_impact', G_T_KO, { gain: 1.0, rate: 0.8 });
+  subBoom(G_T_KO, 1.0, 80, 24, 2.6);
+  riser(G_T_LOGO - 0.9, G_T_LOGO, 0.16);
+  stinger('ko_impact', G_T_LOGO, { gain: 1.0 });
+  stinger('ex_flash', G_T_LOGO, { gain: 0.9 });
+  subBoom(G_T_LOGO, 1.0, 120, 26, 2.2);
+}
+
 /** Beats (from the drop) that get a full-screen word slam. */
 const WORD_BEATS = [6, 11, 14, 17];
 
@@ -372,6 +439,8 @@ interface MatchCfg {
   meter?: [number, number];
   forceSuper?: PlayerIndex;
   idle?: boolean;
+  /** Start on the real "ROUND 1 -> FIGHT!" intro instead of mid-fight. */
+  intro?: boolean;
 }
 
 class Match {
@@ -381,7 +450,7 @@ class Match {
     private cfg: MatchCfg,
     seed: number,
   ) {
-    this.state = createGameState(cfg.p1, cfg.p2, { skipIntro: true, mode: 'vsCpu', stageId: cfg.stage });
+    this.state = createGameState(cfg.p1, cfg.p2, { skipIntro: !cfg.intro, mode: 'vsCpu', stageId: cfg.stage });
     const [d0, d1] = cfg.diff ?? ['hard', 'hard'];
     this.ai = [createAiState(d0, (seed * 2654435761) >>> 0), createAiState(d1, (seed * 40503 + 977) >>> 0)];
     for (const i of [0, 1] as const) {
@@ -420,8 +489,8 @@ interface Found {
 }
 
 function searchMoment(cfg: MatchCfg, want: Want, seedBase: number, minFrame = 40): Found | null {
-  const MAX_FRAMES = 1500;
-  for (let k = 0; k < 60; k++) {
+  const MAX_FRAMES = Math.max(1500, minFrame + 900);
+  for (let k = 0; k < 120; k++) {
     const seed = seedBase + k * 7919;
     const m = new Match(cfg, seed);
     let comboStart = [-1, -1];
@@ -443,6 +512,9 @@ function searchMoment(cfg: MatchCfg, want: Want, seedBase: number, minFrame = 40
       if (pendingSuper && (want.kind === 'superHit' || want.kind === 'superKo')) {
         const victim = s.fighters[1 - pendingSuper.owner];
         const age = f - pendingSuper.frame;
+        if (want.kind === 'superKo' && pendingSuper.owner === want.owner && f >= minFrame) {
+          if (victim.health <= 0 && age < 260) return { seed, frame: f };
+        }
         if (pendingSuper.owner === want.owner && pendingSuper.frame >= minFrame) {
           if (want.kind === 'superKo' && victim.health <= 0 && age < 260) {
             return { seed, frame: f };
@@ -652,7 +724,25 @@ interface CardShot extends ShotBase {
   draw: (tl: number, dur: number) => void;
 }
 
-type Shot = GameShot | CardShot;
+interface SplitPanel {
+  match: MatchCfg;
+  seed: number;
+  want?: Want;
+  /** Seconds into the shot the searched moment should land on. */
+  eventIn?: number;
+  /** Seconds into the shot this panel slams in. */
+  appearIn?: number;
+  zoom?: number;
+}
+
+interface SplitShot extends ShotBase {
+  kind: 'split';
+  layout: 'diag2' | 'tri3';
+  panels: SplitPanel[];
+  overlay?: (tl: number, dur: number) => void;
+}
+
+type Shot = GameShot | CardShot | SplitShot;
 
 interface LiveGame {
   match: Match;
@@ -1231,6 +1321,249 @@ function buildShots(): Shot[] {
   return shots;
 }
 
+// ---- Gameplay cut ------------------------------------------------------------
+
+/** Small lower-left chapter tag: keeps the screen for the gameplay. */
+function chapterTag(num: number, text: string, color: string, tl: number, dur: number, y = H - 268): void {
+  const inT = easeOutExpo(clamp01(tl / 0.25));
+  const outT = clamp01((tl - (dur - 0.2)) / 0.2);
+  const x = lerp(-700, 58, inT) - outT * 800;
+  fx.save();
+  fx.translate(x, y);
+  fx.transform(1, 0, -0.3, 1, 0, 0);
+  fx.fillStyle = 'rgba(3,5,12,0.78)';
+  fx.fillRect(0, 0, 620, 92);
+  fx.fillStyle = color;
+  fx.fillRect(0, 0, 12, 92);
+  fx.fillRect(0, 88, 620 * inT, 4);
+  fx.restore();
+  fx.save();
+  setFont(22, 400, MONO);
+  spaced(4);
+  fx.fillStyle = color;
+  fx.textBaseline = 'middle';
+  fx.fillText(`${String(num).padStart(2, '0')} //`, x + 40, y + 47);
+  fx.restore();
+  headline(text, x + 150, y + 47, 60, { align: 'left', fill: '#ffffff', skew: -0.12, spacing: 2 });
+}
+
+function koSlam(k: number): void {
+  flash('#ffffff', 0.95 - clamp01(k / 0.12));
+  fx.save();
+  fx.globalAlpha = clamp01(k / 0.3) * 0.5;
+  fx.fillStyle = '#000';
+  fx.fillRect(0, 0, W, H);
+  fx.restore();
+  const g = fx.createLinearGradient(0, H / 2 - 170, 0, H / 2 + 170);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.5, '#ff6b6b');
+  g.addColorStop(1, '#b3001b');
+  headline('K.O.', W / 2, H / 2, 380, {
+    fill: g,
+    scale: lerp(2.0, 1, easeOutExpo(clamp01(k / 0.15))) + k * 0.05,
+    split: lerp(30, 5, clamp01(k / 0.3)),
+    stroke: '#2a0008',
+    glow: 'rgba(255,0,40,0.9)',
+    spacing: 20,
+  });
+  letterbox(easeOutExpo(clamp01(k / 0.4)));
+}
+
+function gGame(n0: number, n1: number, extra: Omit<GameShot, 'kind' | 'start' | 'end'>): GameShot {
+  return { kind: 'game', start: gb(n0), end: gb(n1), ...extra };
+}
+
+function buildGameplayShots(): Shot[] {
+  const shots: Shot[] = [];
+  const grit = () => {
+    vignette(0.4);
+    scanlines(0.05);
+  };
+
+  // ---- Cold open: the real ROUND 1 -> FIGHT! intro on Shibuya, rolling into the first exchange ----
+  shots.push({
+    kind: 'game',
+    start: 0,
+    end: gb(0),
+    match: { p1: 'kael', p2: 'yumi', stage: 'shibuya_skyrail', intro: true, meter: [40, 40] },
+    seed: 5,
+    warmup: 0,
+    speed: (tl) => (tl < 2.2 ? 0.8 : 1),
+    hud: true,
+    sfx: true,
+    announcer: ['fight', 'counter'],
+    cam: { zoom: (tl) => 1.12 - Math.min(0.12, tl * 0.035), focus: 'mid' },
+    overlay: (tl) => {
+      grit();
+      flash('#000000', 1 - clamp01(tl / 0.35));
+    },
+  });
+
+  // ---- 01 Combos: long take on the drop ----
+  shots.push(
+    gGame(0, 8, {
+      match: { p1: 'gaius', p2: 'kage', stage: 'ironclad_foundry', meter: [60, 60] },
+      seed: 1201,
+      want: { kind: 'combo', min: 4 },
+      eventAt: gb(0) + 0.15,
+      hud: true,
+      sfx: true,
+      announcer: ['counter'],
+      cutFlash: true,
+      cam: { zoom: (tl) => 1.12 + tl * 0.01, focus: 'mid' },
+      overlay: (tl, dur) => {
+        grit();
+        chapterTag(1, 'GATLING COMBOS', '#00e5ff', tl - 0.4, dur - 0.4);
+      },
+    }),
+  );
+
+  // ---- 02 Split screen: two fights at once ----
+  shots.push({
+    kind: 'split',
+    start: gb(8),
+    end: gb(16),
+    layout: 'diag2',
+    panels: [
+      { match: { p1: 'yumi', p2: 'nyx', stage: 'astral_observatory', meter: [50, 50] }, seed: 1301, want: { kind: 'combo', min: 3 }, eventIn: 0.35, appearIn: 0, zoom: 1.15 },
+      { match: { p1: 'raja', p2: 'kael', stage: 'bangkok_neon_ring', meter: [50, 50] }, seed: 1311, want: { kind: 'combo', min: 3 }, eventIn: 1.6, appearIn: 2 * G_BEAT, zoom: 1.15 },
+    ],
+    overlay: (tl, dur) => chapterTag(2, '7 FIGHTERS · 7 STAGES', '#c06bff', tl - 0.5, dur - 0.5, 60),
+  });
+
+  // ---- 03 Perfect Parry ----
+  shots.push(
+    gGame(16, 20, {
+      match: { p1: 'kage', p2: 'nyx', stage: 'midnight_bamboo_shrine', meter: [40, 40] },
+      seed: 31,
+      want: { kind: 'callout', text: 'PARRY!' },
+      eventAt: gb(16) + 0.6,
+      speed: (tl) => (tl > 0.55 && tl < 1.25 ? 0.35 : 1),
+      hud: true,
+      sfx: true,
+      cutFlash: true,
+      cam: { zoom: (tl) => (tl > 0.55 ? 1.0 + easeOutExpo(clamp01((tl - 0.55) / 0.3)) * 0.22 : 1.0), focus: 'mid' },
+      overlay: (tl, dur) => {
+        grit();
+        chapterTag(3, 'PERFECT PARRY', '#5cf2b8', tl - 0.2, dur - 0.2);
+      },
+    }),
+  );
+
+  // ---- 04 EX Overdrive ----
+  shots.push(
+    gGame(20, 24, {
+      match: { p1: 'raja', p2: 'gaius', stage: 'bangkok_neon_ring', meter: [100, 30], diff: ['hard', 'normal'] },
+      seed: 1401,
+      want: { kind: 'callout', text: 'EX!' },
+      eventAt: gb(20) + 0.5,
+      hud: true,
+      sfx: true,
+      cutFlash: true,
+      cam: { zoom: (tl) => 1.18 + tl * 0.02, focus: 'mid' },
+      overlay: (tl, dur) => {
+        grit();
+        chapterTag(4, 'EX OVERDRIVE', '#ffb52e', tl - 0.15, dur - 0.15);
+      },
+    }),
+  );
+
+  // ---- 05 Combo into super: one unbroken take ----
+  shots.push(
+    gGame(24, 32, {
+      match: { p1: 'yumi', p2: 'gaius', stage: 'shibuya_skyrail', meter: [MAX_SUPER_METER, 20], forceSuper: 0, diff: ['hard', 'easy'] },
+      seed: 1501,
+      want: { kind: 'superHit', owner: 0, minDamage: 150 },
+      eventAt: gb(24) + 2.0,
+      hud: true,
+      sfx: true,
+      announcer: ['super', 'counter'],
+      cutFlash: true,
+      cam: { zoom: (tl) => (tl < 2.0 ? 1.12 : 1.12 + easeOutExpo(clamp01((tl - 2.0) / 0.4)) * 0.1), focus: 'mid' },
+      overlay: (tl, dur) => {
+        grit();
+        chapterTag(5, 'COMBO INTO SUPER', '#ff3b5c', tl - 0.2, Math.min(dur - 0.2, 1.7));
+        if (tl > 2.05) superPlate('yumi', tl - 2.05, dur - 2.05);
+      },
+    }),
+  );
+
+  // ---- 06 Supers: three panels slam in on the beat ----
+  shots.push({
+    kind: 'split',
+    start: gb(32),
+    end: gb(40),
+    layout: 'tri3',
+    panels: [
+      { match: { p1: 'nyx', p2: 'raja', stage: 'astral_observatory', meter: [MAX_SUPER_METER, 0], forceSuper: 0, diff: ['hard', 'easy'] }, seed: 1601, want: { kind: 'superHit', owner: 0, minDamage: 120 }, eventIn: 0.05, appearIn: 0, zoom: 1.0 },
+      { match: { p1: 'kage', p2: 'yumi', stage: 'midnight_bamboo_shrine', meter: [MAX_SUPER_METER, 0], forceSuper: 0, diff: ['hard', 'easy'] }, seed: 1611, want: { kind: 'superHit', owner: 0, minDamage: 120 }, eventIn: 2 * G_BEAT + 0.05, appearIn: 2 * G_BEAT, zoom: 1.0 },
+      { match: { p1: 'kael', p2: 'nyx', stage: 'neon_rooftop', meter: [MAX_SUPER_METER, 0], forceSuper: 0, diff: ['hard', 'easy'] }, seed: 1621, want: { kind: 'superHit', owner: 0, minDamage: 120 }, eventIn: 4 * G_BEAT + 0.05, appearIn: 4 * G_BEAT, zoom: 1.0 },
+    ],
+    overlay: (tl, dur) => chapterTag(6, 'CINEMATIC SUPERS', '#ff2a4d', tl - 0.1, dur - 0.1, 60),
+  });
+
+  // ---- Final Boss: warning card on the music splice, then one long take to the K.O. ----
+  shots.push({ kind: 'card', start: gb(40), end: gb(44), draw: rosterCard('kurogane', 6, 7, true) });
+  shots.push({
+    kind: 'game',
+    start: gb(44),
+    end: G_T_LOGO,
+    match: {
+      p1: 'kael',
+      p2: 'kurogane',
+      stage: 'crimson_citadel',
+      hp: [420, 900],
+      meter: [40, 55],
+      forceSuper: 1,
+      diff: ['hard', 'hard'],
+    },
+    seed: 1701,
+    want: { kind: 'superKo', owner: 1 },
+    eventAt: G_T_KO,
+    hideBanner: true,
+    speed: (tl, dur) => {
+      const ko = G_T_KO - gb(44);
+      if (tl < ko - 0.05) return 1;
+      return tl < dur - 0.4 ? 0.3 : 0.15;
+    },
+    hud: true,
+    boss: true,
+    sfx: true,
+    announcer: ['super', 'ko', 'counter'],
+    cutFlash: true,
+    cam: {
+      zoom: (tl) => {
+        const ko = G_T_KO - gb(44);
+        return tl < ko ? 1.1 : 1.1 + easeOutExpo(clamp01((tl - ko) / 0.5)) * 0.3;
+      },
+      focus: 'mid',
+    },
+    overlay: (tl) => {
+      grit();
+      if (tl < 2.2) chapterTag(7, 'FINAL BOSS · KUROGANE', '#ff2a3d', tl - 0.3, 1.9);
+      const ko = G_T_KO - gb(44);
+      if (tl >= ko) koSlam(tl - ko);
+    },
+  });
+
+  // ---- Logo over the Shibuya standoff ----
+  shots.push({
+    kind: 'game',
+    start: G_T_LOGO,
+    end: G_T_END,
+    match: { p1: 'yumi', p2: 'gaius', stage: 'shibuya_skyrail', idle: true },
+    seed: 3,
+    warmup: 60,
+    hud: false,
+    cam: { zoom: (tl) => 1.1 + tl * 0.02, focus: 'mid', anchorY: 0.62 },
+    overlay: (tl, dur) => {
+      logoCard(tl, dur);
+      scanlines(0.05);
+    },
+  });
+  return shots;
+}
+
 // ---------------------------------------------------------------------------
 // Frame driver
 // ---------------------------------------------------------------------------
@@ -1264,9 +1597,10 @@ function resolveShot(shot: GameShot): { seed: number; startFrame: number } {
   if (cached) return cached;
   let out = { seed: shot.seed, startFrame: shot.warmup ?? 0 };
   if (shot.want) {
-    const found = searchMoment(shot.match, shot.want, shot.seed);
+    const before = ticksBetween(shot, shot.start, shot.eventAt ?? shot.start + 0.4);
+    // The gameplay cut insists the moment lands exactly on its beat (no clamped early start).
+    const found = searchMoment(shot.match, shot.want, shot.seed, CUT === 'gameplay' ? Math.max(40, before + 1) : 40);
     if (found) {
-      const before = ticksBetween(shot, shot.start, shot.eventAt ?? shot.start + 0.4);
       out = { seed: found.seed, startFrame: Math.max(0, found.frame + 1 - before) };
     } else {
       console.warn('[trailer] no moment found for shot at', shot.start.toFixed(2), shot.want);
@@ -1278,10 +1612,207 @@ function resolveShot(shot: GameShot): { seed: number; startFrame: number } {
 
 const portraitImgs = new Map<string, HTMLImageElement>();
 
+// ---- Split-screen panels: each panel is its own match + renderer ----------------
+
+interface LivePanel {
+  cfg: SplitPanel;
+  match: Match;
+  r: ArcadeRenderer;
+  canvas: HTMLCanvasElement;
+  camX: number;
+  camY: number;
+  punch: number;
+  prevHitstop: number;
+}
+const panelPool: Array<{ r: ArcadeRenderer; canvas: HTMLCanvasElement }> = [];
+let livePanels: LivePanel[] = [];
+const resolvedPanels = new Map<SplitPanel, { seed: number; startFrame: number }>();
+
+function panelRenderer(i: number): { r: ArcadeRenderer; canvas: HTMLCanvasElement } {
+  while (panelPool.length <= i) {
+    const canvas = document.createElement('canvas');
+    const r = new ArcadeRenderer(canvas);
+    r.setViewportAspect(16 / 9);
+    panelPool.push({ r, canvas });
+  }
+  return panelPool[i];
+}
+
+function resolvePanel(p: SplitPanel): { seed: number; startFrame: number } {
+  const cached = resolvedPanels.get(p);
+  if (cached) return cached;
+  let out = { seed: p.seed, startFrame: 60 };
+  if (p.want) {
+    const before = Math.ceil((p.eventIn ?? 0.3) * OUT_FPS);
+    const found = searchMoment(p.match, p.want, p.seed, Math.max(40, before + 1));
+    if (found) out = { seed: found.seed, startFrame: found.frame + 1 - before };
+    else console.warn('[trailer] no moment found for panel', p.match.p1, p.want);
+  }
+  resolvedPanels.set(p, out);
+  return out;
+}
+
+type Pt = [number, number];
+function panelPolys(layout: SplitShot['layout']): { poly: Pt[]; center: Pt }[] {
+  if (layout === 'diag2') {
+    return [
+      { poly: [[0, 0], [W * 0.6, 0], [W * 0.4, H], [0, H]], center: [W * 0.27, H * 0.52] },
+      { poly: [[W * 0.6, 0], [W, 0], [W, H], [W * 0.4, H]], center: [W * 0.73, H * 0.52] },
+    ];
+  }
+  const top = [0, W * 0.355, W * 0.689, W];
+  const bot = [0, W * 0.311, W * 0.645, W];
+  return [0, 1, 2].map((k) => ({
+    poly: [[top[k], 0], [top[k + 1], 0], [bot[k + 1], H], [bot[k], H]] as Pt[],
+    center: [(top[k] + top[k + 1] + bot[k] + bot[k + 1]) / 4, H * 0.54] as Pt,
+  }));
+}
+
+function tracePoly(poly: Pt[]): void {
+  fx.beginPath();
+  fx.moveTo(poly[0][0], poly[0][1]);
+  for (let k = 1; k < poly.length; k++) fx.lineTo(poly[k][0], poly[k][1]);
+  fx.closePath();
+}
+
+function drawSplit(shot: SplitShot, tl: number, dur: number): void {
+  fx.fillStyle = '#05060c';
+  fx.fillRect(0, 0, W, H);
+  const geo = panelPolys(shot.layout);
+  livePanels.forEach((lp, k) => {
+    const g = geo[k];
+    const appear = lp.cfg.appearIn ?? 0;
+    const st = lp.match.state;
+    lp.r.render(st);
+    fx.save();
+    tracePoly(g.poly);
+    fx.clip();
+    if (tl < appear) {
+      // waiting panel: dark hazard stripes
+      fx.fillStyle = '#0a0c18';
+      fx.fillRect(0, 0, W, H);
+      fx.globalAlpha = 0.35;
+      fx.fillStyle = '#1b2040';
+      for (let x = -H; x < W; x += 60) {
+        fx.beginPath();
+        fx.moveTo(x, H);
+        fx.lineTo(x + H, 0);
+        fx.lineTo(x + H + 26, 0);
+        fx.lineTo(x + 26, H);
+        fx.fill();
+      }
+      fx.restore();
+      return;
+    }
+    const k01 = clamp01((tl - appear) / 0.16);
+    const slide = (1 - easeOutExpo(k01)) * (k % 2 === 0 ? -1 : 1) * 260;
+    const rr = lp.r as unknown as { camZoom: number; camCenterX: number; camCenterY: number };
+    const wx = (st.fighters[0].x + st.fighters[1].x) / 2;
+    const wy = Math.min(st.fighters[0].y, st.fighters[1].y) - 110;
+    const cx = (wx - rr.camCenterX) * rr.camZoom + 480;
+    const cy = (wy - rr.camCenterY) * rr.camZoom + 270;
+    if (lp.camX < 0) {
+      lp.camX = cx;
+      lp.camY = cy;
+    } else {
+      lp.camX = lerp(lp.camX, cx, 0.12);
+      lp.camY = lerp(lp.camY, cy, 0.12);
+    }
+    const punch = lp.punch;
+    lp.punch *= 0.8;
+    const sc = 2 * (lp.cfg.zoom ?? 1) * (1 + punch);
+    let dx = g.center[0] - lp.camX * sc + slide;
+    let dy = g.center[1] - lp.camY * sc;
+    dx = Math.max(W - 960 * sc, Math.min(0, dx));
+    dy = Math.max(H - 540 * sc, Math.min(0, dy));
+    if (punch > 0.004) {
+      dx += (hash(Math.floor(tl * 600) + k * 9) - 0.5) * punch * 300;
+      dy += (hash(Math.floor(tl * 600) + k * 9 + 5) - 0.5) * punch * 200;
+    }
+    fx.imageSmoothingEnabled = false;
+    fx.drawImage(lp.canvas, dx, dy, 960 * sc, 540 * sc);
+    // per-panel fighter label
+    const d0 = getFighterDef(lp.cfg.match.p1);
+    const d1 = getFighterDef(lp.cfg.match.p2);
+    const isSuper = lp.cfg.want?.kind === 'superHit';
+    const by = H - 96;
+    const label = isSuper ? (d0.moves.super?.name?.toUpperCase() ?? d0.name) : `${d0.name} VS ${d1.name}`;
+    const gradV = fx.createLinearGradient(0, H - 260, 0, H);
+    gradV.addColorStop(0, 'rgba(0,0,0,0)');
+    gradV.addColorStop(1, 'rgba(0,0,0,0.75)');
+    fx.fillStyle = gradV;
+    fx.fillRect(0, H - 260, W, 260);
+    headline(label, g.center[0] - (shot.layout === 'tri3' ? 30 : 0), by, shot.layout === 'tri3' ? 50 : 58, {
+      fill: '#ffffff',
+      glow: d0.accentColor,
+      skew: -0.15,
+      alpha: k01,
+    });
+    if (isSuper) {
+      fx.save();
+      setFont(20, 400, MONO);
+      spaced(4);
+      fx.textAlign = 'center';
+      fx.fillStyle = d0.accentColor;
+      fx.globalAlpha = k01;
+      fx.fillText(d0.name, g.center[0] - 24, by - 54);
+      fx.restore();
+    }
+    flash('#ffffff', 0.9 - k01 * 0.9);
+    fx.restore();
+  });
+  // panel borders
+  fx.save();
+  fx.strokeStyle = '#ffffff';
+  fx.lineWidth = 9;
+  fx.shadowColor = 'rgba(0,229,255,0.9)';
+  fx.shadowBlur = 18;
+  for (const g of geo) {
+    tracePoly(g.poly);
+    fx.stroke();
+  }
+  fx.restore();
+  vignette(0.35);
+  scanlines(0.05);
+  shot.overlay?.(tl, dur);
+  flash('#ffffff', 0.85 - clamp01(tl / 0.09) * 0.85);
+}
+
+function stepPanels(): void {
+  for (const lp of livePanels) {
+    const prev = gameAudio.captureSnapshot(lp.match.state);
+    lp.match.step();
+    if (gameSfxOn) gameAudio.handleStepEvents(prev, lp.match.state);
+    lp.r.ingestSimulationTick(lp.match.state);
+    const hs = lp.match.state.hitstopFrames;
+    if (hs > 0 && lp.prevHitstop === 0) lp.punch = Math.max(lp.punch, Math.min(0.08, 0.007 * hs + 0.015));
+    lp.prevHitstop = hs;
+  }
+}
+
 async function enterShot(shot: Shot): Promise<void> {
   current = shot;
   live = null;
   gameSfxOn = false;
+  livePanels = [];
+  if (shot.kind === 'split') {
+    document.body.classList.add('no-hud');
+    shot.panels.forEach((p, k) => {
+      const { seed, startFrame } = resolvePanel(p);
+      const { r, canvas } = panelRenderer(k);
+      const match = new Match(p.match, seed);
+      r.resetTransientVfx();
+      for (let i = 0; i < startFrame; i++) {
+        match.step();
+        r.ingestSimulationTick(match.state);
+      }
+      livePanels.push({ cfg: p, match, r, canvas, camX: -1, camY: -1, punch: 0, prevHitstop: 0 });
+    });
+    allowedAnnouncer = new Set();
+    gameSfxOn = true;
+    gameAudio.setSfxEnabled(true);
+    return;
+  }
   if (shot.kind !== 'game') {
     document.body.classList.add('no-hud');
     return;
@@ -1357,6 +1888,14 @@ async function renderFrame(i: number): Promise<void> {
   fx.clearRect(0, 0, W, H);
   fx.globalAlpha = 1;
   fx.globalCompositeOperation = 'source-over';
+
+  if (shot.kind === 'split') {
+    gameCanvas.style.transform = 'none';
+    stepPanels();
+    drawSplit(shot, tl, dur);
+    statusEl.textContent = `${i}/${TOTAL_FRAMES}  t=${t.toFixed(2)}`;
+    return;
+  }
 
   if (shot.kind === 'card') {
     gameCanvas.style.transform = 'none';
@@ -1452,9 +1991,15 @@ async function init(): Promise<void> {
   await document.fonts.load(`900 100px ${FONT}`);
   await document.fonts.load(`700 30px ${MONO}`);
   await initAudio();
-  shots = buildShots();
+  shots = CUT === 'gameplay' ? buildGameplayShots() : buildShots();
+  if (CUT === 'gameplay') {
+    for (let k = 0; k < 3; k++) await panelRenderer(k).r.preloadAll();
+  }
   statusEl.textContent = 'searching moments…';
-  for (const s of shots) if (s.kind === 'game') resolveShot(s);
+  for (const s of shots) {
+    if (s.kind === 'game') resolveShot(s);
+    if (s.kind === 'split') s.panels.forEach((p) => resolvePanel(p));
+  }
   statusEl.textContent = 'ready';
 }
 
@@ -1463,7 +2008,8 @@ const ready = init();
 const api = {
   fps: OUT_FPS,
   totalFrames: TOTAL_FRAMES,
-  duration: T_END,
+  duration: DURATION,
+  cut: CUT,
   ready: () => ready.then(() => true),
   renderFrame,
   renderAudioWav,
@@ -1472,7 +2018,7 @@ const api = {
       start: +s.start.toFixed(3),
       end: +s.end.toFixed(3),
       kind: s.kind,
-      resolved: s.kind === 'game' ? resolved.get(s) : undefined,
+      resolved: s.kind === 'game' ? resolved.get(s) : s.kind === 'split' ? s.panels.map((p) => resolvedPanels.get(p)) : undefined,
     })),
 };
 (window as unknown as { trailer: typeof api }).trailer = api;

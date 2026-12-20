@@ -3,6 +3,7 @@
  * Renders the NEON BREAKER trailer (trailer.html) to an MP4.
  *
  *   npm run trailer                      # full 1080p60 render -> trailer-out/neon-breaker-trailer.mp4
+ *   npm run trailer -- --cut gameplay    # the gameplay follow-up -> trailer-out/neon-breaker-gameplay-trailer.mp4
  *   npm run trailer -- --from 22 --to 30 # render a time range only (seconds) for quick checks
  *   npm run trailer -- --stills 2        # dump a JPEG every 2s into trailer-out/stills (no video)
  *
@@ -30,11 +31,12 @@ const arg = (name, def) => {
 const from = Number(arg('from', 0));
 const to = arg('to') !== undefined ? Number(arg('to')) : undefined;
 const stillsEvery = arg('stills') !== undefined ? Number(arg('stills')) : 0;
-const outFile = resolve(arg('out', join(outDir, 'neon-breaker-trailer.mp4')));
+const cut = arg('cut', 'launch');
+const outFile = resolve(arg('out', join(outDir, cut === 'gameplay' ? 'neon-breaker-gameplay-trailer.mp4' : 'neon-breaker-trailer.mp4')));
 
 const server = await createServer({ root, server: { port: 5199, strictPort: false }, logLevel: 'error' });
 await server.listen();
-const url = `${server.resolvedUrls.local[0]}trailer.html?capture`;
+const url = `${server.resolvedUrls.local[0]}trailer.html?capture&cut=${encodeURIComponent(cut)}`;
 
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
@@ -56,7 +58,8 @@ const last = Math.min(totalFrames, to !== undefined ? Math.ceil(to * fps) : tota
 const shouldCapture = (i) => i >= first && i < last && (!stillsEvery || i % Math.round(stillsEvery * fps) === 0);
 
 let ff = null;
-const videoTmp = join(outDir, 'video.tmp.mp4');
+const tmpTag = cut === 'gameplay' ? '.gameplay' : '';
+const videoTmp = join(outDir, `video${tmpTag}.tmp.mp4`);
 if (!stillsEvery) {
   ff = spawn(
     'ffmpeg',
@@ -65,7 +68,7 @@ if (!stillsEvery) {
     { stdio: ['pipe', 'inherit', 'inherit'] },
   );
 }
-if (stillsEvery) mkdirSync(join(outDir, 'stills'), { recursive: true });
+if (stillsEvery) mkdirSync(join(outDir, `stills${tmpTag}`), { recursive: true });
 
 const t0 = Date.now();
 for (let i = 0; i < last; i++) {
@@ -73,7 +76,7 @@ for (let i = 0; i < last; i++) {
   if (!shouldCapture(i)) continue;
   const jpg = await page.screenshot({ type: 'jpeg', quality: 95 });
   if (stillsEvery) {
-    writeFileSync(join(outDir, 'stills', `t${(i / fps).toFixed(2).padStart(6, '0')}.jpg`), jpg);
+    writeFileSync(join(outDir, `stills${tmpTag}`, `t${(i / fps).toFixed(2).padStart(6, '0')}.jpg`), jpg);
   } else if (!ff.stdin.write(jpg)) {
     await new Promise((r) => ff.stdin.once('drain', r));
   }
@@ -89,7 +92,7 @@ if (ff) {
   await new Promise((r) => ff.on('close', r));
   console.log('rendering audio…');
   const b64 = await page.evaluate(() => window.trailer.renderAudioWav());
-  const wav = join(outDir, 'audio.tmp.wav');
+  const wav = join(outDir, `audio${tmpTag}.tmp.wav`);
   writeFileSync(wav, Buffer.from(b64, 'base64'));
   const startSec = (first / fps).toFixed(4);
   const lenSec = ((last - first) / fps).toFixed(4);
