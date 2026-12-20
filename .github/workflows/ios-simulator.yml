@@ -14,6 +14,9 @@ concurrency:
 jobs:
   build:
     runs-on: macos-latest
+    env:
+      # Optional repo variable; bundled into the app's web build by ios/scripts/bundle-web.sh.
+      VITE_MULTIPLAYER_WS_URL: ${{ vars.VITE_MULTIPLAYER_WS_URL }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

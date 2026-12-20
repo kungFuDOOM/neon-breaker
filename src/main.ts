@@ -2,6 +2,7 @@ import './style.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from './engine/ai';
 import { SPRITE_ASSET_VERSION } from './engine/assetVersion';
 import { ArcadeAudio } from './engine/audio';
+import type { FightConfig, OnlineHost } from './multiplayer/host';
 import { pulseCombatHaptics, pulseHaptic } from './engine/haptics';
 import { installZoomLock } from './engine/zoomLock';
 import { createGameState, getArcadeStageForOpponent, rematch, stepGame } from './engine/combat';
@@ -20,6 +21,7 @@ import {
   FighterId,
   FPS,
   GameState,
+  InputState,
   MAX_SUPER_METER,
   StageId,
 } from './engine/types';
@@ -132,6 +134,11 @@ class NeonBreakerApp {
   /** Active Arcade map travel cutscene (between a ladder win and the next fight). */
   private travel: ArcadeMapScene | null = null;
 
+  /** Online multiplayer UI (lazy-loaded; null while offline play is the only thing running). */
+  private onlineHub: { dispose(): void } | null = null;
+  private onlineFight: FightConfig | null = null;
+  private shellEl!: HTMLElement;
+
   private accumulatorMs = 0;
   private lastTimestamp = 0;
 
@@ -148,6 +155,7 @@ class NeonBreakerApp {
     const stickKnobEl = requireEl<HTMLElement>('touch-stick-knob');
     const buttonsZoneEl = requireEl<HTMLElement>('touch-buttons-zone');
 
+    this.shellEl = shellEl;
     this.audio = new ArcadeAudio();
     this.renderer = new ArcadeRenderer(canvas);
 
@@ -194,6 +202,7 @@ class NeonBreakerApp {
         this.refreshAttractStageState();
         this.syncUi();
       },
+      onOpenOnline: () => this.openOnline(),
       onBackToTitle: () => {
         this.cancelTravel();
         this.audio.unlock();
@@ -373,7 +382,7 @@ class NeonBreakerApp {
         }
         return;
       }
-      if (this.showMoveList) return;
+      if (this.showMoveList || this.onlineHub) return;
       if (this.screen === 'title' && this.preloadReady && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
         this.audio.unlock();
@@ -795,6 +804,7 @@ class NeonBreakerApp {
 
   private buildUiSnapshot(): UiConfigSnapshot {
     const showMatchEnd =
+      !this.onlineFight &&
       this.screen === 'playing' &&
       !this.travel &&
       !this.showMoveList &&
@@ -842,6 +852,7 @@ class NeonBreakerApp {
     return {
       screen: this.screen,
       mode: this.mode,
+      onlineTags: this.onlineFight?.tags,
       difficulty: this.difficulty,
       p1Fighter: this.p1Fighter,
       p2Fighter: this.p2Fighter,
@@ -1142,6 +1153,10 @@ class NeonBreakerApp {
   }
 
   private handleGamepadMenuAction(action: GamepadMenuAction): boolean {
+    if (this.onlineHub) {
+      if (action === 'start' && this.onlineFight) this.onlineFight.onEscape();
+      return true;
+    }
     if (this.travel) {
       if (action === 'confirm' || action === 'start') this.travel.skip();
       else if (action === 'back') this.returnToSelect();
@@ -1317,7 +1332,97 @@ class NeonBreakerApp {
     return false;
   }
 
+  // ---------- Online multiplayer (lazy) ----------
+  private openOnline(): void {
+    if (!this.preloadReady || this.onlineHub) return;
+    this.audio.unlock();
+    this.audio.playUiConfirm();
+    pulseHaptic('select');
+    this.input.clearAllInputs();
+    this.onlineHub = { dispose: () => {} }; // reserve while the chunk loads
+    import('./multiplayer')
+      .then((mod) => {
+        if (!this.onlineHub) return;
+        this.onlineHub = mod.openOnline(this.createOnlineHost());
+      })
+      .catch(() => {
+        this.onlineHub = null;
+        this.showOnlineLoadError();
+      });
+  }
+
+  private showOnlineLoadError(): void {
+    const box = document.createElement('div');
+    box.setAttribute('role', 'alert');
+    box.style.cssText =
+      'position:absolute;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:rgba(4,6,14,.94);color:#f4f7ff;font:700 clamp(18px,3.4vw,26px) Impact,sans-serif;letter-spacing:.06em;text-align:center;padding:24px';
+    box.innerHTML = '<div>ONLINE IS UNAVAILABLE RIGHT NOW</div><div style="font:600 clamp(14px,2.6vw,18px) sans-serif;color:#9aa7c7">Offline modes still work.</div>';
+    const btn = document.createElement('button');
+    btn.textContent = 'BACK TO MENU';
+    btn.style.cssText =
+      'font:700 clamp(16px,3vw,22px) Impact,sans-serif;padding:12px 28px;border-radius:10px;border:2px solid #00e5ff;background:#0b1430;color:#fff;cursor:pointer';
+    btn.addEventListener('click', () => box.remove());
+    box.appendChild(btn);
+    this.shellEl.appendChild(box);
+  }
+
+  private createOnlineHost(): OnlineHost {
+    return {
+      root: this.shellEl,
+      audio: this.audio,
+      sampleLocalInput: () => this.input.samplePlayer1(),
+      beginFight: (cfg) => {
+        this.audio.unlock();
+        this.audio.resetClutch();
+        this.audio.startBgm();
+        this.onlineFight = cfg;
+        this.state = cfg.state;
+        this.stageId = cfg.state.stageId;
+        this.mode = 'vsCpu';
+        this.input.setMode('vsCpu');
+        this.input.clearAllInputs();
+        this.showMoveList = false;
+        this.matchEndFrames = 0;
+        this.screen = 'playing';
+        this.shellEl.classList.add('online-fight');
+        this.renderer.resetTransientVfx();
+        this.hud.resetDrainBars();
+        this.audio.playAnnouncerRound(this.state);
+        this.syncUi();
+        this.scheduleViewportAspectSync();
+      },
+      stepWith: (inputs) => this.advance(inputs, this.onlineFight?.slot ?? 0),
+      endFight: () => this.endOnlineFight(),
+      exit: () => {
+        this.endOnlineFight();
+        this.onlineHub = null;
+        this.syncUi();
+      },
+    };
+  }
+
+  private endOnlineFight(): void {
+    if (!this.onlineFight) return;
+    this.onlineFight = null;
+    this.shellEl.classList.remove('online-fight');
+    this.input.clearAllInputs();
+    this.audio.resetClutch();
+    this.audio.setMusicScene('menu');
+    this.mode = 'arcade';
+    this.input.setMode('arcade');
+    this.screen = 'title';
+    this.matchEndFrames = 0;
+    this.refreshAttractStageState();
+    this.hud.resetDrainBars();
+    this.syncUi();
+  }
+
   private handlePauseToggle(): void {
+    if (this.onlineFight) {
+      this.onlineFight.onEscape();
+      return;
+    }
+    if (this.onlineHub) return;
     if (this.travel) return;
     if (this.showMoveList) {
       this.closeMoveList();
@@ -1356,6 +1461,11 @@ class NeonBreakerApp {
       return;
     }
 
+    if (this.onlineFight && this.screen === 'playing') {
+      this.onlineFight.tick();
+      return;
+    }
+
     if (this.screen === 'paused' || this.showMoveList) {
       return;
     }
@@ -1368,11 +1478,16 @@ class NeonBreakerApp {
           ? computeAiInput(this.state, 1, this.aiState)
           : createEmptyInput();
 
+    this.advance([p1Input, p2Input]);
+  }
+
+  /** One engine step plus audio / haptics / render hooks (shared by offline and online fights). */
+  private advance(inputs: [InputState, InputState], superSlot: 0 | 1 = 0): void {
     const prevAudio = this.audio.captureSnapshot(this.state);
     const prevCombo0 = this.state.fighters[0].comboCount;
     const prevCombo1 = this.state.fighters[1].comboCount;
     const prevPhase = this.state.phase;
-    stepGame(this.state, [p1Input, p2Input]);
+    stepGame(this.state, inputs);
     this.audio.handleStepEvents(prevAudio, this.state);
     pulseCombatHaptics({
       prevCombo0,
@@ -1385,7 +1500,7 @@ class NeonBreakerApp {
     this.renderer.ingestSimulationTick(this.state);
 
     // Show / glow the contextual touch SUPER button only while P1 meter is full
-    this.input.setSuperReady(this.state.fighters[0].superMeter >= MAX_SUPER_METER);
+    this.input.setSuperReady(this.state.fighters[superSlot].superMeter >= MAX_SUPER_METER);
 
     if (this.state.phase === 'matchEnd') {
       this.matchEndFrames += 1;

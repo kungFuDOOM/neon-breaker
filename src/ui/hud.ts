@@ -23,6 +23,8 @@ export interface PreviewCanvasRefs {
 
 export interface HudCallbacks {
   onEnterModeSelect: (mode: GameMode) => void;
+  /** Opens the (lazily loaded) Online multiplayer hub. */
+  onOpenOnline: () => void;
   onBackToTitle: () => void;
   onSelectMode: (mode: GameMode) => void;
   onSelectDifficulty: (diff: AiDifficulty) => void;
@@ -82,6 +84,8 @@ export interface UiConfigSnapshot {
   showMatchEndModal: boolean;
   matchEndTitle: string;
   matchEndSubtitle: string;
+  /** Set only during an online match: HUD name tags for [P1, P2]. */
+  onlineTags?: [string, string];
 }
 
 const SPLASH_MODES: Array<{
@@ -698,12 +702,15 @@ export class ArcadeHud {
       this.hudLayer.classList.toggle('boss-match', isFinalBoss);
     }
 
-    if (this.lastP1Tag !== 'P1') {
-      this.lastP1Tag = 'P1';
-      this.p1TagEl.textContent = 'P1';
+    const p1Label = config.onlineTags?.[0] ?? 'P1';
+    if (this.lastP1Tag !== p1Label) {
+      this.lastP1Tag = p1Label;
+      this.p1TagEl.textContent = p1Label;
     }
     const p2Tag =
-      config.mode === 'local2p'
+      config.onlineTags
+        ? config.onlineTags[1]
+        : config.mode === 'local2p'
         ? 'P2'
         : isTraining
           ? 'DUMMY'
@@ -1038,6 +1045,15 @@ export class ArcadeHud {
       `,
     ).join('');
 
+    const onlineButtonHtml = `
+        <button type="button" class="splash-mode-btn splash-online-btn" data-splash-action="online">
+          <span class="splash-mode-inner">
+            <span class="splash-mode-title">ONLINE</span>
+            <span class="splash-mode-sub">PLAY A FRIEND · FIND A MATCH</span>
+          </span>
+        </button>
+      `;
+
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop splash-backdrop">
         <div id="splash-screen" class="splash-screen ${config.preloadReady ? 'is-ready' : ''}">
@@ -1107,6 +1123,7 @@ export class ArcadeHud {
             <div class="splash-mode-panel">
               <div class="splash-mode-grid">
                 ${modeButtonsHtml}
+                ${onlineButtonHtml}
               </div>
               <div class="splash-press-hint">
                 CHOOSE A MODE TO ENTER CHARACTER SELECT · PRESS <strong>ENTER</strong> FOR ARCADE
@@ -1133,6 +1150,9 @@ export class ArcadeHud {
       });
     });
 
+    this.overlayLayer
+      .querySelector('[data-splash-action="online"]')
+      ?.addEventListener('click', () => this.cb.onOpenOnline());
     this.overlayLayer
       .querySelector('[data-splash-action="moves"]')
       ?.addEventListener('click', () => this.cb.onOpenMoveList(0));

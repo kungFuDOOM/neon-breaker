@@ -6312,3 +6312,11 @@ html.ios-native .util-btn {
     text-overflow: unset;
   }
 }
+
+/* Title screen: Online entry spans the full mode grid (offline mode buttons are unchanged). */
+.splash-mode-grid .splash-online-btn {
+  grid-column: 1 / -1;
+  padding-top: clamp(8px, 1.2vh, 12px);
+  padding-bottom: clamp(8px, 1.2vh, 12px);
+  border-color: rgba(255, 212, 71, 0.75);
+}
