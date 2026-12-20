@@ -8,7 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		061483A046D97D66ED567F68 /* www in Resources */ = {isa = PBXBuildFile; fileRef = EEF5B4E56B8C551EDD471486 /* www */; };
+		59564496E21438206C38AACD /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3E974EB10FE01DF940859958 /* PrivacyInfo.xcprivacy */; };
 		8043F4D57E2B34D6DD21AD1E /* BundleSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BA9B98FD7CB9C0ED76BC092 /* BundleSchemeHandler.swift */; };
+		8562D5A12AF84346707A69C3 /* AudioSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674E346FC77B79717BB822A5 /* AudioSessionController.swift */; };
 		99417DD4BFE8E4ACE99079CA /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45659679EAEE088CC7FA6791 /* SceneDelegate.swift */; };
 		A22FE6F7D347D391E5EE5377 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0911F18162E298C5E7827F20 /* AppDelegate.swift */; };
 		AEC739C6BB62C432088D3294 /* HapticBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4423421BFEE505EAF2A01580 /* HapticBridge.swift */; };
@@ -19,9 +21,11 @@
 /* Begin PBXFileReference section */
 		0911F18162E298C5E7827F20 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		0BA9B98FD7CB9C0ED76BC092 /* BundleSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BundleSchemeHandler.swift; sourceTree = "<group>"; };
+		3E974EB10FE01DF940859958 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		4423421BFEE505EAF2A01580 /* HapticBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticBridge.swift; sourceTree = "<group>"; };
 		45659679EAEE088CC7FA6791 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		4D124D18F71AB41E79283828 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		674E346FC77B79717BB822A5 /* AudioSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionController.swift; sourceTree = "<group>"; };
 		898E611E8D0786BF16120671 /* GameViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameViewController.swift; sourceTree = "<group>"; };
 		E6C6DADDD35C850DCCF7483F /* NeonBreaker.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NeonBreaker.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		EEF5B4E56B8C551EDD471486 /* www */ = {isa = PBXFileReference; lastKnownFileType = folder; name = www; path = NeonBreaker/www; sourceTree = SOURCE_ROOT; };
@@ -41,9 +45,11 @@
 			children = (
 				0911F18162E298C5E7827F20 /* AppDelegate.swift */,
 				4D124D18F71AB41E79283828 /* Assets.xcassets */,
+				674E346FC77B79717BB822A5 /* AudioSessionController.swift */,
 				0BA9B98FD7CB9C0ED76BC092 /* BundleSchemeHandler.swift */,
 				898E611E8D0786BF16120671 /* GameViewController.swift */,
 				4423421BFEE505EAF2A01580 /* HapticBridge.swift */,
+				3E974EB10FE01DF940859958 /* PrivacyInfo.xcprivacy */,
 				45659679EAEE088CC7FA6791 /* SceneDelegate.swift */,
 				EEF5B4E56B8C551EDD471486 /* www */,
 			);
@@ -120,6 +126,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D91BCA749AD857561D7D33BC /* Assets.xcassets in Resources */,
+				59564496E21438206C38AACD /* PrivacyInfo.xcprivacy in Resources */,
 				061483A046D97D66ED567F68 /* www in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -154,6 +161,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A22FE6F7D347D391E5EE5377 /* AppDelegate.swift in Sources */,
+				8562D5A12AF84346707A69C3 /* AudioSessionController.swift in Sources */,
 				8043F4D57E2B34D6DD21AD1E /* BundleSchemeHandler.swift in Sources */,
 				BC5B40696E3C1FEDB0CDA274 /* GameViewController.swift in Sources */,
 				AEC739C6BB62C432088D3294 /* HapticBridge.swift in Sources */,
