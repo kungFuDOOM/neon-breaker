@@ -21,7 +21,7 @@ SQLite tables (lobby DO): `queue`, `rooms`. Nothing about players or finished ma
 - `GET /ws/lobby` – WebSocket: hello, quick-match queue, room codes
 - `GET /ws/match/<room>` – WebSocket: one match (ticket issued by the lobby)
 
-Browser origins allowed: `https://kungfudoom.github.io`, the iOS WKWebView scheme `nbapp://game`,
+Browser origins allowed: `https://kungfudoom.github.io`, `https://neonbreaker.xyz`, `https://www.neonbreaker.xyz`, the iOS WKWebView scheme `nbapp://game`,
 `capacitor://localhost`, `ionic://localhost`, `http(s)://localhost|127.0.0.1[:port]`, and the literal `null`
 origin / no origin (native clients). Add more with the `EXTRA_ALLOWED_ORIGINS` var in `wrangler.toml`.
 
