@@ -1,8 +1,10 @@
-// Browser origin allow-list. Covers GitHub Pages, the iOS WKWebView custom scheme (nbapp://game, see
+// Browser origin allow-list. Covers GitHub Pages, the neonbreaker.xyz custom domain, the iOS WKWebView custom scheme (nbapp://game, see
 // ios/NeonBreaker/BundleSchemeHandler.swift), Capacitor-style origins, and localhost for development.
 
 export const STATIC_ALLOWED_ORIGINS = [
   'https://kungfudoom.github.io',
+  'https://neonbreaker.xyz',
+  'https://www.neonbreaker.xyz',
   'nbapp://game',
   'capacitor://localhost',
   'ionic://localhost',
