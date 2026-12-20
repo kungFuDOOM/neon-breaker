@@ -9,3 +9,9 @@ ios/DerivedData/
 **/xcuserdata/
 **/*.xcuserstate
 **/.DS_Store
+
+# Cloudflare worker
+worker/node_modules/
+worker/.wrangler/
+worker/.dev.vars
+.wrangler/

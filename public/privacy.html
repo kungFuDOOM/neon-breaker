@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#04060e" />
     <meta
       name="description"
-      content="NEON BREAKER privacy policy: an offline game by KungFuDOOM that collects, stores, and shares zero personal data."
+      content="NEON BREAKER privacy policy: offline play collects nothing; optional online multiplayer uses room codes and a live relay of game inputs. No accounts, no player profiles, no ads, no tracking."
     />
     <title>Privacy Policy | NEON BREAKER</title>
     <link rel="canonical" href="https://kungfudoom.github.io/neon-breaker/privacy.html" />
@@ -108,10 +108,12 @@
       </header>
       <main>
         <h1>Privacy Policy</h1>
-        <p class="meta">KungFuDOOM · Effective 20 December 2026</p>
+        <p class="meta">KungFuDOOM · Effective 20 December 2026 · Updated for social online multiplayer</p>
         <p class="callout">
-          NEON BREAKER is an offline game. It collects, stores, and shares
-          <strong>zero personal data</strong>, analytics, or third-party tracking.
+          NEON BREAKER has <strong>no accounts, no ads, no analytics, and no tracking</strong>.
+          Offline play (Arcade, Versus CPU, Local 2P, Training) collects and sends
+          <strong>nothing</strong>. The optional <strong>Online</strong> mode uses temporary
+          room codes and a live relay of game inputs, described below.
         </p>
         <h2>Who we are</h2>
         <p>
@@ -120,6 +122,52 @@
           <a href="https://kungfudoom.github.io/neon-breaker/">kungfudoom.github.io/neon-breaker</a>
           and the native iOS app.
         </p>
+        <h2>Offline play</h2>
+        <p>
+          Fights run on your device. The iOS app loads the game from files bundled
+          inside the app, and Arcade, Versus CPU, Local 2P, and Training work
+          without a network connection and without sending any data anywhere.
+        </p>
+        <h2>Online multiplayer (optional)</h2>
+        <p>
+          Online mode only runs when you open <strong>Online</strong> from the title
+          menu. When you do, the game connects over an encrypted WebSocket (wss) to
+          a multiplayer server run by KungFuDOOM on Cloudflare (Workers and Durable
+          Objects). Online play is casual: there are no accounts, no player profiles,
+          no ratings, and no leaderboard. To make a match work, the server handles
+          only this temporary data:
+        </p>
+        <ul>
+          <li>
+            <strong>Matchmaking and room codes</strong>: when you tap Find a Match you
+            wait in a short-lived queue, and when you Make a Room the server holds a
+            5-character room code for up to 10 minutes. These are tied only to your
+            open connection, not to any identity, and are deleted when the match
+            starts, you cancel, you disconnect, or they expire.
+          </li>
+          <li>
+            <strong>Match state</strong>: while a match is open the server keeps
+            its fighter and stage picks, round results, and rematch choices so both
+            players stay in sync. It is deleted shortly after the match ends.
+          </li>
+          <li>
+            <strong>Live game inputs</strong>: your controller inputs are relayed to
+            your opponent in real time. They are not stored.
+          </li>
+        </ul>
+        <p>
+          The server does not keep a persistent player ID, a handle, a match history,
+          or any record of who played whom. Like any internet service, Cloudflare
+          processes your IP address and basic connection metadata to deliver the
+          connection. The game does not use your IP address to identify you and does
+          not store it in the multiplayer database.
+        </p>
+        <p>
+          Online data is used only to run matchmaking and matches. It is not sold, not
+          shared with advertisers, not used for tracking across other apps or
+          websites, and not linked to your real-world identity, because we never ask
+          for one.
+        </p>
         <h2>Data we do not collect</h2>
         <ul>
           <li>No names, email addresses, phone numbers, or account sign-in</li>
@@ -127,31 +175,27 @@
           <li>No cookies used for tracking, profiling, or ads</li>
           <li>No sale, rental, or sharing of personal information</li>
           <li>No third-party tracking pixels or social login</li>
+          <li>No voice or text chat between players</li>
         </ul>
-        <h2>How the game runs</h2>
-        <p>
-          Fights run on your device. The iOS app loads the game from files bundled
-          inside the app and does not need a network connection to play. The
-          browser version is a static site. Neither version creates a user
-          account or sends gameplay telemetry to KungFuDOOM.
-        </p>
         <h2>Local device storage</h2>
         <p>
-          The game may keep in-session state such as the current match, selected
-          fighter, and audio toggles in memory while you play. That state stays
-          on your device and is not transmitted to KungFuDOOM.
+          The game stores on your device (browser local storage, or the iOS app's web
+          storage) settings such as audio and control preferences and your last online
+          fighter pick. None of it is sent to the multiplayer server. Clearing site
+          data or deleting the app removes it.
         </p>
         <h2>Children</h2>
         <p>
           NEON BREAKER does not knowingly collect personal information from
-          anyone, including children. Because the game collects no personal data,
-          there is no child profile to create or delete.
+          anyone, including children. There are no accounts, no names, and no chat,
+          and the game never asks for a real name, email address, or contact details.
         </p>
         <h2>Your choices</h2>
         <p>
-          You can stop using the game at any time by closing the browser tab or
-          deleting the iOS app. There is no account to close and no personal
-          dataset to export.
+          You can play entirely offline and never connect. You can stop using the game
+          at any time by closing the browser tab or deleting the iOS app. Because the
+          server keeps no player profile or history, there is no online record to
+          delete.
         </p>
         <h2>Contact</h2>
         <p>
@@ -165,7 +209,7 @@
           effective date above.
         </p>
       </main>
-      <footer>NEON BREAKER · KungFuDOOM · Offline arcade fighter</footer>
+      <footer>NEON BREAKER · KungFuDOOM · Arcade fighter</footer>
     </div>
   </body>
 </html>

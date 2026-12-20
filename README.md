@@ -26,6 +26,26 @@ npm run preview
 
 `privacy.html` and `support.html` live in `public/` and are copied into the GitHub Pages build.
 
+## Online multiplayer
+
+Offline modes are untouched and need no server. **ONLINE** on the title screen opens an optional 1v1 hub:
+**Make a Room** (share a 5-character code), **Join with Code**, and **Find a Match** (quick match).
+It is casual and anonymous: no accounts, ratings, or stored player data. If a player's game freezes or is
+backgrounded for ~15 s mid-fight, they forfeit instead of stalling the opponent.
+
+The backend is a Cloudflare Worker with SQLite-backed Durable Objects in [`worker/`](worker/README.md)
+(Free plan compatible). Quick deploy:
+
+```bash
+cd worker && npm install && npx wrangler login && npx wrangler deploy
+# note the https://<name>.<subdomain>.workers.dev URL, then build the game with
+VITE_MULTIPLAYER_WS_URL=wss://<name>.<subdomain>.workers.dev npm run build
+```
+
+For GitHub Pages and the iOS workflows set the repo variable `VITE_MULTIPLAYER_WS_URL`. Without it the game
+builds normally and Online shows "unavailable". Local dev: `npx wrangler dev` in `worker/`, then open
+`http://localhost:5173/?ws=ws://localhost:8787`. The multiplayer client is lazy-loaded, so offline startup is unchanged.
+
 ## iOS app
 
 The native app lives in [`ios/`](ios/). It is a fullscreen `WKWebView` shell that loads the Vite game from bundled files, so a fight does not need a network connection or a local dev server.

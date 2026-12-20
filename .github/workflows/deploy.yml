@@ -34,7 +34,18 @@ jobs:
       - name: Run tests
         run: npm test -- --run
 
+      - name: Test multiplayer worker
+        run: |
+          cd worker
+          npm ci
+          npm run typecheck
+          npm test
+
       - name: Build production bundle
+        env:
+          # Optional repo variable (Settings > Secrets and variables > Actions > Variables).
+          # Unset => the Online hub shows "unavailable" and all offline modes work as before.
+          VITE_MULTIPLAYER_WS_URL: ${{ vars.VITE_MULTIPLAYER_WS_URL }}
         run: npm run build
 
       - name: Upload Pages artifact

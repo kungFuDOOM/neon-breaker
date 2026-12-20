@@ -1,0 +1,23 @@
+name = "neon-breaker-multiplayer"
+main = "src/index.ts"
+compatibility_date = "2025-06-01"
+
+# Optional extra allowed browser origins (comma separated), e.g. a custom domain for the web build.
+[vars]
+EXTRA_ALLOWED_ORIGINS = ""
+
+[[durable_objects.bindings]]
+name = "LOBBY"
+class_name = "LobbyDO"
+
+[[durable_objects.bindings]]
+name = "MATCH"
+class_name = "MatchDO"
+
+# SQLite-backed Durable Objects (required on the Workers Free plan). Never use `new_classes`.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LobbyDO", "MatchDO"]
+
+[observability]
+enabled = true
