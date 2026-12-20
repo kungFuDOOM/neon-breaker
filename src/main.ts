@@ -2,6 +2,7 @@ import './style.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from './engine/ai';
 import { SPRITE_ASSET_VERSION } from './engine/assetVersion';
 import { ArcadeAudio } from './engine/audio';
+import { pulseCombatHaptics, pulseHaptic } from './engine/haptics';
 import { installZoomLock } from './engine/zoomLock';
 import { createGameState, getArcadeStageForOpponent, rematch, stepGame } from './engine/combat';
 import {
@@ -184,6 +185,7 @@ class NeonBreakerApp {
         if (!this.preloadReady) return;
         this.audio.unlock();
         this.audio.playUiConfirm();
+        pulseHaptic('select');
         this.mode = m;
         this.input.setMode(m);
         this.activeSelectSlot = 0;
@@ -1367,8 +1369,19 @@ class NeonBreakerApp {
           : createEmptyInput();
 
     const prevAudio = this.audio.captureSnapshot(this.state);
+    const prevCombo0 = this.state.fighters[0].comboCount;
+    const prevCombo1 = this.state.fighters[1].comboCount;
+    const prevPhase = this.state.phase;
     stepGame(this.state, [p1Input, p2Input]);
     this.audio.handleStepEvents(prevAudio, this.state);
+    pulseCombatHaptics({
+      prevCombo0,
+      prevCombo1,
+      combo0: this.state.fighters[0].comboCount,
+      combo1: this.state.fighters[1].comboCount,
+      prevPhase,
+      phase: this.state.phase,
+    });
     this.renderer.ingestSimulationTick(this.state);
 
     // Show / glow the contextual touch SUPER button only while P1 meter is full

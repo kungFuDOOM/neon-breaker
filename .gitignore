@@ -3,3 +3,9 @@ dist/
 *.log
 screenshots/
 pixel_chars/
+ios/NeonBreaker/www/
+ios/build/
+ios/DerivedData/
+**/xcuserdata/
+**/*.xcuserstate
+**/.DS_Store
