@@ -1,3 +1,4 @@
+import { pulseHaptic } from './haptics';
 import { createEmptyInput, GameMode, InputState } from './types';
 
 export type { GameMode };
@@ -574,6 +575,7 @@ export class InputManager {
         this.activeButtonPointers.set(e.pointerId, { action, el: btn });
         this.touchButtons[action] = true;
         this.touchButtonsLatched[action] = true;
+        pulseHaptic(action === 'super' ? 'medium' : 'light');
       });
 
       const releaseBtn = (e: PointerEvent) => {

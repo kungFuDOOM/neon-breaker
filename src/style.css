@@ -6242,6 +6242,55 @@ body {
   }
 }
 
+/* Native iOS shell: keep the browser layout intact, enlarge touch targets on phones. */
+html.ios-native,
+html.ios-native body {
+  height: 100%;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+html.ios-native .util-btn {
+  min-height: 32px;
+  min-width: 36px;
+  padding: 6px 10px;
+}
+
+@media (max-height: 500px) {
+  html.ios-native .touch-btn {
+    width: 54px;
+    height: 54px;
+  }
+
+  html.ios-native .touch-btn-label {
+    font-size: 16px;
+  }
+
+  html.ios-native .touch-btn-sub {
+    font-size: 8px;
+  }
+
+  html.ios-native .touch-stick-base {
+    width: 108px;
+    height: 108px;
+    margin-left: -54px;
+    margin-top: -54px;
+  }
+
+  html.ios-native .touch-stick-knob {
+    width: 46px;
+    height: 46px;
+    margin-left: -23px;
+    margin-top: -23px;
+  }
+
+  html.ios-native .util-btn {
+    min-height: 28px;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+}
+
 @media (orientation: portrait) and (max-width: 900px) {
   .cs-stage-pills {
     grid-template-columns: repeat(2, minmax(0, 1fr));
