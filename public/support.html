@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#04060e" />
+    <meta
+      name="description"
+      content="NEON BREAKER support: controls, FAQ, and bug reports for the KungFuDOOM arcade fighter."
+    />
+    <title>Support | NEON BREAKER</title>
+    <link rel="canonical" href="https://kungfudoom.github.io/neon-breaker/support.html" />
+    <link rel="icon" type="image/png" sizes="64x64" href="./favicon.png" />
+    <style>
+      :root {
+        --bg: #04060e;
+        --panel: rgba(9, 13, 30, 0.94);
+        --cyan: #00e5ff;
+        --crimson: #ff2e4c;
+        --gold: #ffd447;
+        --text: #f4f7ff;
+        --dim: #9aa7c7;
+        --border: rgba(0, 229, 255, 0.28);
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        min-height: 100%;
+        background:
+          radial-gradient(1200px 600px at 10% -10%, rgba(255, 46, 76, 0.18), transparent 55%),
+          radial-gradient(900px 500px at 110% 0%, rgba(0, 229, 255, 0.16), transparent 50%),
+          var(--bg);
+        color: var(--text);
+        font-family: "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;
+        line-height: 1.55;
+      }
+      a { color: var(--cyan); }
+      a:hover { color: var(--gold); }
+      .wrap {
+        width: min(760px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 28px 0 48px;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 20px;
+      }
+      .brand {
+        font-family: Impact, "Arial Narrow", sans-serif;
+        letter-spacing: 0.08em;
+        font-size: clamp(1.8rem, 6vw, 2.6rem);
+        margin: 0;
+        background: linear-gradient(180deg, #7df9ff 0%, #00e5ff 40%, #ff2e4c 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      nav { display: flex; gap: 14px; font-size: 0.95rem; }
+      main {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        box-shadow: 0 0 24px rgba(0, 229, 255, 0.12);
+        border-radius: 16px;
+        padding: 22px 20px 8px;
+      }
+      h1 { margin: 0 0 8px; font-size: 1.35rem; letter-spacing: 0.04em; }
+      .meta { color: var(--dim); margin: 0 0 18px; font-size: 0.95rem; }
+      h2 {
+        color: var(--cyan);
+        font-size: 1.05rem;
+        margin: 22px 0 8px;
+        letter-spacing: 0.03em;
+      }
+      p, li, td, th { color: #e6ecff; }
+      ul { padding-left: 1.2rem; }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 8px 0 12px;
+        font-size: 0.95rem;
+      }
+      th, td {
+        text-align: left;
+        padding: 8px 6px;
+        border-bottom: 1px solid rgba(130, 165, 230, 0.2);
+        vertical-align: top;
+      }
+      th { color: var(--gold); font-weight: 700; }
+      .kbd {
+        display: inline-block;
+        padding: 1px 6px;
+        border: 1px solid rgba(0, 229, 255, 0.4);
+        border-radius: 4px;
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 0.85em;
+        color: var(--cyan);
+      }
+      .cta {
+        display: inline-block;
+        margin: 8px 0 16px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: linear-gradient(180deg, #ff5a26, #ff2e4c);
+        color: #fff;
+        text-decoration: none;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      footer {
+        margin-top: 18px;
+        color: var(--dim);
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <p class="brand">NEON BREAKER</p>
+        <nav>
+          <a href="./">Play</a>
+          <a href="./privacy.html">Privacy</a>
+        </nav>
+      </header>
+      <main>
+        <h1>Support</h1>
+        <p class="meta">KungFuDOOM · NEON BREAKER arcade fighter</p>
+        <p>
+          Play in the browser at
+          <a href="https://kungfudoom.github.io/neon-breaker/">kungfudoom.github.io/neon-breaker</a>
+          or in the native iOS app. For bugs, crashes, or gameplay issues, open a
+          ticket on GitHub Issues.
+        </p>
+        <a class="cta" href="https://github.com/kungFuDOOM/neon-breaker/issues">Report a bug on GitHub Issues</a>
+
+        <h2>Quick controls</h2>
+        <table>
+          <thead>
+            <tr><th>Action</th><th>Keyboard (standard)</th><th>Touch / iOS</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Move / jump / crouch</td><td><span class="kbd">WASD</span> or arrows</td><td>Left virtual stick</td></tr>
+            <tr><td>Light / Heavy / Kick</td><td><span class="kbd">J</span> <span class="kbd">K</span> <span class="kbd">L</span></td><td>X / Y / A</td></tr>
+            <tr><td>Special 1 / 2 / Super</td><td><span class="kbd">U</span> <span class="kbd">I</span> <span class="kbd">O</span></td><td>B for special; SUPER when the meter is full</td></tr>
+            <tr><td>Throw</td><td><span class="kbd">Y</span> or <span class="kbd">V</span></td><td>X + A together</td></tr>
+            <tr><td>EX follow-up</td><td><span class="kbd">H</span> or <span class="kbd">G</span></td><td>Y + B together</td></tr>
+            <tr><td>Dash / Parry</td><td>Double-tap forward or back / hold forward</td><td>Flick the stick / hold toward the opponent</td></tr>
+            <tr><td>Pause / Move list</td><td><span class="kbd">Esc</span></td><td>Pause from the fight HUD</td></tr>
+          </tbody>
+        </table>
+        <p>
+          Classic keyboard layout uses arrows plus <span class="kbd">Z</span>
+          <span class="kbd">X</span> <span class="kbd">C</span> and
+          <span class="kbd">A</span> <span class="kbd">S</span> <span class="kbd">D</span>.
+          Local 2P uses WASD for player 1 and arrows + JKL for player 2. Xbox-style
+          controllers work in the browser when the pad is connected.
+        </p>
+
+        <h2>FAQ</h2>
+        <ul>
+          <li>
+            <strong>Does the iOS app need internet?</strong>
+            No. NEON BREAKER is offline. The app loads the fight from files inside the bundle.
+          </li>
+          <li>
+            <strong>Why is there no sound?</strong>
+            Tap or click once to unlock audio, then check SFX / BGM on the title screen.
+            On iPhone, the hardware mute switch silences game audio.
+          </li>
+          <li>
+            <strong>The fight looks cropped on a phone.</strong>
+            Rotate to landscape for the full arcade stage. Portrait still works for menus and fights.
+          </li>
+          <li>
+            <strong>How do I report a crash?</strong>
+            Open
+            <a href="https://github.com/kungFuDOOM/neon-breaker/issues">github.com/kungFuDOOM/neon-breaker/issues</a>
+            with the device or browser, iOS or OS version, and what you were doing when it failed.
+          </li>
+          <li>
+            <strong>Where is the privacy policy?</strong>
+            Read <a href="./privacy.html">privacy.html</a>. NEON BREAKER collects no personal data.
+          </li>
+        </ul>
+
+        <h2>Contact</h2>
+        <p>
+          KungFuDOOM handles NEON BREAKER support through
+          <a href="https://github.com/kungFuDOOM/neon-breaker/issues">GitHub Issues</a>
+          only.
+        </p>
+      </main>
+      <footer>NEON BREAKER · KungFuDOOM · <a href="./privacy.html">Privacy Policy</a></footer>
+    </div>
+  </body>
+</html>

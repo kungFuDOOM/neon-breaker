@@ -2108,8 +2108,14 @@ export class ArcadeAudio {
         void this.ctx.suspend();
       }
     };
-    const resumeAll = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const resumeAll = (force = false) => {
+      if (
+        !force &&
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
       this.suspendedByLifecycle = false;
       if (this.ctx && this.unlocked && this.ctx.state !== 'running') {
         void this.ctx.resume().then(() => this.refreshMusicPlayback());
@@ -2122,7 +2128,9 @@ export class ArcadeAudio {
       else resumeAll();
     });
     window.addEventListener('pagehide', suspendAll);
-    window.addEventListener('pageshow', resumeAll);
+    window.addEventListener('pageshow', () => resumeAll());
     window.addEventListener('freeze', suspendAll);
+    window.addEventListener('neonbreaker-suspend-audio', suspendAll);
+    window.addEventListener('neonbreaker-resume-audio', () => resumeAll(true));
   }
 }

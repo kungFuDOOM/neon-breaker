@@ -15,4 +15,24 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     window.makeKeyAndVisible()
     self.window = window
   }
+
+  func sceneWillResignActive(_ scene: UIScene) {
+    gameViewController?.handleAppBackgrounded()
+  }
+
+  func sceneDidEnterBackground(_ scene: UIScene) {
+    gameViewController?.handleAppBackgrounded()
+  }
+
+  func sceneWillEnterForeground(_ scene: UIScene) {
+    gameViewController?.handleAppForegrounded()
+  }
+
+  func sceneDidBecomeActive(_ scene: UIScene) {
+    gameViewController?.handleAppForegrounded()
+  }
+
+  private var gameViewController: GameViewController? {
+    window?.rootViewController as? GameViewController
+  }
 }

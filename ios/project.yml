@@ -21,8 +21,11 @@ targets:
           - www
           - www/**
           - Info.plist
+          - PrivacyInfo.xcprivacy
           - Assets.xcassets
           - Assets.xcassets/**
+      - path: NeonBreaker/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: NeonBreaker/www
         type: folder
         buildPhase: resources

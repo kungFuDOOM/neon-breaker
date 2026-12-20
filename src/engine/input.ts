@@ -493,6 +493,10 @@ export class InputManager {
         this.clearAllInputs();
       }
     });
+
+    window.addEventListener('neonbreaker-suspend-audio', () => {
+      this.clearAllInputs();
+    });
   }
 
   private bindTouchControls(): void {
