@@ -1,7 +1,7 @@
 import type { FighterId } from './types';
 
 /** Time each featured pair stays on the title screen. */
-export const TITLE_ROTATION_INTERVAL_MS = 15000;
+export const TITLE_ROTATION_INTERVAL_MS = 5000;
 
 export interface TitlePair {
   readonly left: FighterId;

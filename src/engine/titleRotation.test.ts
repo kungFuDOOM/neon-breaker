@@ -7,8 +7,8 @@ import {
 } from './titleRotation';
 
 describe('titleRotation', () => {
-  it('uses a 15 second interval', () => {
-    expect(TITLE_ROTATION_INTERVAL_MS).toBe(15000);
+  it('uses a 5 second interval', () => {
+    expect(TITLE_ROTATION_INTERVAL_MS).toBe(5000);
   });
 
   it('starts on kael vs yumi', () => {
