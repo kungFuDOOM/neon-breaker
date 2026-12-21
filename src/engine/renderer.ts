@@ -8,7 +8,26 @@ import {
 import { SPRITE_ASSET_VERSION } from './assetVersion';
 import { getFighterDef, ROSTER_ORDER } from './fighters';
 import { resolveStageId as normalizeStageId, STAGE_LIST, STAGE_ORDER } from './stages';
-import { dashBackwardFrameIndex, dashForwardFrameIndex, walkFrameIndex } from './walkAnim';
+import {
+  dashBackwardFrameIndex,
+  dashForwardFrameIndex,
+  walkFrameIndex,
+  walkStepPhase,
+} from './walkAnim';
+import {
+  computeAttackRecoveryPose,
+  computeCrouchExitTransform,
+  computeDashTransform,
+  computeHitstopShake,
+  computeKnockdownSettleTransform,
+  computeSmearArcWindow,
+  computeSpecialStatePose,
+  computeTurnaroundTransform,
+  computeWakeupTransform,
+  computeWalkBob,
+  getFootAnchorOffsetY,
+  getStageAtmosphereProfile,
+} from './animPolish';
 import {
   drawVictoryEmoteVfx,
   getGroundedKnockdownFrameIndex,
@@ -298,6 +317,14 @@ export class ArcadeRenderer {
   private prevFlashTimer: [number, number] = [0, 0];
   private hitFlashPeakFrames: [number, number] = [0, 0];
   private prevFighterState: [FighterState['state'], FighterState['state']] = ['idle', 'idle'];
+  private prevFacing: [Facing, Facing] = [1, -1];
+  private turnaroundFrames: [number, number] = [0, 0];
+  private wakeupFrames: [number, number] = [0, 0];
+  private knockdownLandFrames: [number, number] = [0, 0];
+  private crouchExitFrames: [number, number] = [0, 0];
+  private prevWalkStepBucket: [number, number] = [-1, -1];
+  private lastHitStrength: MoveStrength = 'heavy';
+  private hitstopPeakFrames = 0;
 
   private lastBannerKey = '';
   private bannerAnimFrame = 0;
@@ -793,6 +820,14 @@ export class ArcadeRenderer {
     this.prevFlashTimer = [0, 0];
     this.hitFlashPeakFrames = [0, 0];
     this.prevFighterState = ['idle', 'idle'];
+    this.prevFacing = [1, -1];
+    this.turnaroundFrames = [0, 0];
+    this.wakeupFrames = [0, 0];
+    this.knockdownLandFrames = [0, 0];
+    this.crouchExitFrames = [0, 0];
+    this.prevWalkStepBucket = [-1, -1];
+    this.lastHitStrength = 'heavy';
+    this.hitstopPeakFrames = 0;
     this.superFlashRemaining = [0, 0];
     this.superImpactKey = [-1, -1];
     this.superImpactTimer = [0, 0];
@@ -1103,39 +1138,44 @@ export class ArcadeRenderer {
       return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
     }
 
-    // 2. Guard brace recoil on block
+    // 2. Guard brace recoil on block (with clean crouch-guard squash so feet stay on GROUND_Y)
     if (fighter.state === 'blockStand' || fighter.state === 'blockCrouch') {
       const brace = fighter.blockstunFrames > 0 ? clamp(fighter.blockstunFrames / 12, 0.25, 1) : 0;
       const hitDir =
         (fighter as FighterState & { lastHitDir?: number }).lastHitDir ?? -fighter.facing;
       const localKnockDir = hitDir * fighter.facing;
-      skewX = -localKnockDir * 0.06 * brace;
-      offsetX = localKnockDir * 4 * brace;
-      scaleX = 1 + 0.04 * brace;
-      scaleY = 1 - 0.04 * brace;
+      skewX = -localKnockDir * 0.065 * brace;
+      offsetX = localKnockDir * 4.5 * brace;
+      scaleX = 1 + 0.045 * brace;
+      scaleY = 1 - 0.045 * brace;
+      if (fighter.state === 'blockCrouch') {
+        scaleX *= 1.11;
+        scaleY *= 0.85;
+      }
       return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
     }
 
-    // 3. Dash forward / backward lean
+    // 3. Dynamic multi-phase dash forward / backward lean & hop arc
     if (fighter.state === 'dashForward') {
-      return {
-        offsetX: 6,
-        offsetY: 0,
-        scaleX: 1.07,
-        scaleY: 0.94,
-        skewX: -0.17,
-        rotate: 0,
-      };
+      return computeDashTransform(
+        'forward',
+        fighter.stateFrame,
+        fighter.dashFrames,
+        Boolean(fighter.isBurstDash),
+      );
     }
     if (fighter.state === 'dashBackward') {
-      return {
-        offsetX: -5,
-        offsetY: -3,
-        scaleX: 1.05,
-        scaleY: 0.95,
-        skewX: 0.14,
-        rotate: 0,
-      };
+      return computeDashTransform('backward', fighter.stateFrame, fighter.dashFrames, false);
+    }
+
+    // 3b. Tactical states: parry brace, throw reach, thrown struggle, throw-tech separation
+    if (
+      fighter.state === 'parry' ||
+      fighter.state === 'throwAttempt' ||
+      fighter.state === 'thrown' ||
+      fighter.state === 'throwTech'
+    ) {
+      return computeSpecialStatePose(fighter.state, fighter.stateFrame, this.animTick);
     }
 
     // 4a. Choreographed multi-phase super body animation (superAnim.ts)
@@ -1239,13 +1279,16 @@ export class ArcadeRenderer {
           scaleY = 1 - 0.04 * mult * snap;
         }
       } else {
-        // Smooth recovery settle back to neutral
+        // Smooth recovery settle carrying launcher/overhead/sweep offsets naturally back to neutral
         const recProg = clamp((mf - (startup + active)) / Math.max(1, total - (startup + active)), 0, 1);
-        const ease = (1 - recProg) * (1 - recProg);
-        offsetX = 4 * mult * ease;
-        skewX = -0.04 * mult * ease;
-        scaleX = 1 + 0.025 * mult * ease;
-        scaleY = 1 - 0.015 * mult * ease;
+        const kind = isLauncher
+          ? 'launcher'
+          : isOverhead
+            ? 'overhead'
+            : isSweep
+              ? 'sweep'
+              : 'standard';
+        return computeAttackRecoveryPose(recProg, mult, kind);
       }
       return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
     }
@@ -1270,26 +1313,60 @@ export class ArcadeRenderer {
       return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
     }
 
-    // 6. Grounded states: idle breathing, walk lean, crouch settle
+    // 6. Grounded knockdown / KO floor-slam bounce settle
+    if (fighter.state === 'knockdown' || fighter.state === 'ko') {
+      if (this.knockdownLandFrames[idx] > 0) {
+        const kd = computeKnockdownSettleTransform(this.knockdownLandFrames[idx], 8);
+        offsetY += kd.offsetY;
+        scaleX *= kd.scaleX;
+        scaleY *= kd.scaleY;
+      }
+      return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
+    }
+
+    // 7. Grounded neutral states: idle breathing, rhythmic walk stride bob, crouch settle
     if (fighter.state === 'idle') {
       const breath = Math.sin(this.animTick * 0.105 + idx * 1.7);
       scaleY = 1 + breath * 0.02;
       scaleX = 1 - breath * 0.014;
-    } else if (fighter.state === 'walkForward') {
-      skewX = -0.05;
-    } else if (fighter.state === 'walkBackward') {
-      skewX = 0.035;
+    } else if (fighter.state === 'walkForward' || fighter.state === 'walkBackward') {
+      const def = getFighterDef(fighter.fighterId);
+      const dir = fighter.state === 'walkForward' ? 'forward' : 'backward';
+      const speed = dir === 'forward' ? def.walkForwardSpeed : def.walkBackwardSpeed;
+      const phase = walkStepPhase(dir, fighter.stateFrame, speed);
+      const bob = computeWalkBob(dir, phase);
+      offsetY += bob.offsetY;
+      skewX += bob.skewX;
+      scaleY *= bob.scaleY;
     } else if (fighter.state === 'crouch' && fighter.stateFrame < 5) {
       const c = 1 - fighter.stateFrame / 5;
-      scaleY = 1 - 0.07 * c;
-      scaleX = 1 + 0.06 * c;
+      scaleY = 1 - 0.075 * c;
+      scaleX = 1 + 0.065 * c;
     }
 
-    // 7. Apply landing squash-and-stretch on grounded states
+    // 8. Grounded procedural transition overlays (landing squash, wakeup rise, crouch exit, turnaround snap)
     if (this.landingSquashFrames[idx] > 0) {
       const lt = this.landingSquashFrames[idx] / 8;
       scaleY *= 1 - 0.13 * lt;
       scaleX *= 1 + 0.12 * lt;
+    }
+    if (this.wakeupFrames[idx] > 0) {
+      const wu = computeWakeupTransform(this.wakeupFrames[idx], 8);
+      offsetY += wu.offsetY;
+      scaleX *= wu.scaleX;
+      scaleY *= wu.scaleY;
+      skewX += wu.skewX;
+    }
+    if (this.crouchExitFrames[idx] > 0 && fighter.state !== 'crouch') {
+      const ce = computeCrouchExitTransform(this.crouchExitFrames[idx], 4);
+      scaleX *= ce.scaleX;
+      scaleY *= ce.scaleY;
+    }
+    if (this.turnaroundFrames[idx] > 0) {
+      const turn = computeTurnaroundTransform(this.turnaroundFrames[idx], 5);
+      scaleX *= turn.scaleX;
+      scaleY *= turn.scaleY;
+      skewX += turn.skewX;
     }
 
     return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
@@ -1379,10 +1456,23 @@ export class ArcadeRenderer {
     );
     this.activeComboIntensity = getComboIntensity(maxLiveCombo);
 
+    // Track hitstop envelope peak for strength-scaled decaying recoil vibration
+    if (state.hitstopFrames > this.hitstopPeakFrames) {
+      this.hitstopPeakFrames = state.hitstopFrames;
+    } else if (state.hitstopFrames === 0) {
+      this.hitstopPeakFrames = 0;
+    }
+
     // Ingest sparkEvents (falling back to vfxEvents if sparkEvents is empty)
     const incomingEvents =
       state.sparkEvents.length > 0 ? state.sparkEvents : state.vfxEvents;
     for (const ev of incomingEvents) {
+      if (
+        (ev.type === 'hitSpark' || ev.type === 'blockSpark' || ev.type === 'parrySpark') &&
+        ev.strength
+      ) {
+        this.lastHitStrength = ev.strength;
+      }
       // The super cut-in banner already announces the super's name.
       if (
         ev.type === 'moveCallout' &&
@@ -1430,57 +1520,126 @@ export class ArcadeRenderer {
       const def = getFighterDef(f.fighterId);
       const rawMoveId = this.getRawMoveId(f);
       const activeMove = this.getActiveMoveDef(f);
+      const prevState = this.prevFighterState[i];
 
-      // Decrement squash/stretch timers
+      // Decrement procedural transition timers
       if (this.landingSquashFrames[i] > 0) this.landingSquashFrames[i] -= 1;
       if (this.takeoffStretchFrames[i] > 0) this.takeoffStretchFrames[i] -= 1;
+      if (this.turnaroundFrames[i] > 0) this.turnaroundFrames[i] -= 1;
+      if (this.wakeupFrames[i] > 0) this.wakeupFrames[i] -= 1;
+      if (this.knockdownLandFrames[i] > 0) this.knockdownLandFrames[i] -= 1;
+      if (this.crouchExitFrames[i] > 0) this.crouchExitFrames[i] -= 1;
 
-      // Detect jump takeoff & landing for squash/stretch + crisp pixel dust puffs
+      // Turnaround facing flip detection
+      if (this.prevFacing[i] !== f.facing && f.grounded) {
+        this.turnaroundFrames[i] = 5;
+      }
+      this.prevFacing[i] = f.facing;
+
+      // Wakeup rise detection (knockdown -> active standing/neutral)
+      if (prevState === 'knockdown' && f.state !== 'knockdown' && f.state !== 'ko' && f.grounded) {
+        this.wakeupFrames[i] = 8;
+        this.spawnLocalDust(f.x - 14, GROUND_Y - 2, -2.0, -0.7, 5, 11);
+        this.spawnLocalDust(f.x + 14, GROUND_Y - 2, 2.0, -0.7, 5, 11);
+      }
+
+      // Crouch -> Stand rise stretch detection
+      if (
+        (prevState === 'crouch' || prevState === 'blockCrouch') &&
+        f.state !== 'crouch' &&
+        f.state !== 'blockCrouch' &&
+        f.grounded
+      ) {
+        this.crouchExitFrames[i] = 4;
+      }
+
+      // Detect jump takeoff & landing (distinguishing heavy knockdown slam vs crisp jump landing)
       const wasGrounded = this.prevGrounded[i];
       if (wasGrounded && !f.grounded && f.vy < -2) {
         this.takeoffStretchFrames[i] = 7;
         this.spawnLocalDust(f.x - 14, GROUND_Y - 2, -2.4, -0.9, 6, 12);
         this.spawnLocalDust(f.x + 14, GROUND_Y - 2, 2.4, -0.9, 6, 12);
       } else if (!wasGrounded && f.grounded) {
-        this.landingSquashFrames[i] = 8;
-        this.spawnLocalDust(f.x - 18, GROUND_Y - 2, -3.2, -0.7, 7, 14);
-        this.spawnLocalDust(f.x + 18, GROUND_Y - 2, 3.2, -0.7, 7, 14);
-        this.spawnLocalDust(f.x, GROUND_Y - 1, 0, -0.5, 5, 10);
+        if (f.state === 'knockdown' || f.state === 'ko') {
+          // Heavy ground-slam impact burst & bounce settle
+          this.knockdownLandFrames[i] = 8;
+          this.spawnLocalDust(f.x - 28, GROUND_Y - 2, -4.4, -1.2, 8, 16);
+          this.spawnLocalDust(f.x + 28, GROUND_Y - 2, 4.4, -1.2, 8, 16);
+          this.spawnLocalDust(f.x - 10, GROUND_Y - 1, -2.2, -0.9, 6, 13);
+          this.spawnLocalDust(f.x + 10, GROUND_Y - 1, 2.2, -0.9, 6, 13);
+          this.sparks.push({
+            type: 'dust',
+            x: f.x,
+            y: GROUND_Y,
+            facing: f.facing,
+            strength: 'heavy',
+            color: '#d8e8ff',
+            label: '',
+            age: 0,
+            maxAge: 16,
+            seed: (this.animTick * 2654435761) >>> 0,
+          });
+        } else {
+          this.landingSquashFrames[i] = 8;
+          this.spawnLocalDust(f.x - 18, GROUND_Y - 2, -3.2, -0.7, 7, 14);
+          this.spawnLocalDust(f.x + 18, GROUND_Y - 2, 3.2, -0.7, 7, 14);
+          this.spawnLocalDust(f.x, GROUND_Y - 1, 0, -0.5, 5, 10);
+        }
       }
       this.prevGrounded[i] = f.grounded;
 
-      // Dash & friction slide pixel dust puffs
+      // Dash kickoff, brake skid, walk foot-plant micro-dust, and friction slide dust
       if (f.grounded && (f.state === 'dashForward' || f.state === 'dashBackward')) {
-        if (f.stateFrame === 1 || f.stateFrame % 3 === 0) {
-          const kickDir = f.state === 'dashForward' ? -f.facing : f.facing;
+        const kickDir = f.state === 'dashForward' ? -f.facing : f.facing;
+        if (f.stateFrame === 1) {
+          // Crisp dual takeoff dust burst
+          this.spawnLocalDust(f.x + kickDir * 14, GROUND_Y - 3, kickDir * 3.4, -1.0, 7, 14, def.secondaryColor);
+          this.spawnLocalDust(f.x + kickDir * 8, GROUND_Y - 2, kickDir * 1.9, -0.6, 5, 11);
+        } else if (f.state === 'dashForward' && f.dashFrames === 2) {
+          // Crisp forward-dash brake skid puff
+          this.spawnLocalDust(f.x + f.facing * 18, GROUND_Y - 2, f.facing * 2.5, -0.8, 6, 12);
+        } else if (f.stateFrame % 4 === 0) {
           this.spawnLocalDust(
             f.x + kickDir * 14,
             GROUND_Y - 3,
-            kickDir * (2.6 + (this.animTick % 3) * 0.5),
-            -0.8,
-            6 + (this.animTick % 3),
-            13,
+            kickDir * (2.4 + (this.animTick % 3) * 0.45),
+            -0.75,
+            5 + (this.animTick % 3),
+            12,
             def.secondaryColor,
           );
         }
-      } else if (
-        f.grounded &&
-        Math.abs(f.vx) > 3.4 &&
-        (f.state === 'hitstun' ||
-          f.state === 'blockStand' ||
-          f.state === 'blockCrouch' ||
-          f.state === 'knockdown')
-      ) {
-        if (this.animTick % 3 === 0) {
-          const slideDir = f.vx >= 0 ? -1 : 1;
-          this.spawnLocalDust(
-            f.x + slideDir * 16,
-            GROUND_Y - 2,
-            slideDir * 1.8,
-            -0.65,
-            5 + (this.animTick % 3),
-            12,
-          );
+        this.prevWalkStepBucket[i] = -1;
+      } else if (f.grounded && (f.state === 'walkForward' || f.state === 'walkBackward')) {
+        const dir = f.state === 'walkForward' ? 'forward' : 'backward';
+        const speed = dir === 'forward' ? def.walkForwardSpeed : def.walkBackwardSpeed;
+        const stepPhase = walkStepPhase(dir, f.stateFrame, speed);
+        if (this.prevWalkStepBucket[i] >= 0 && stepPhase < this.prevWalkStepBucket[i]) {
+          const kickDir = dir === 'forward' ? -f.facing : f.facing;
+          this.spawnLocalDust(f.x + kickDir * 10, GROUND_Y - 2, kickDir * 1.1, -0.4, 3.5, 8);
+        }
+        this.prevWalkStepBucket[i] = stepPhase;
+      } else {
+        this.prevWalkStepBucket[i] = -1;
+        if (
+          f.grounded &&
+          Math.abs(f.vx) > 3.4 &&
+          (f.state === 'hitstun' ||
+            f.state === 'blockStand' ||
+            f.state === 'blockCrouch' ||
+            f.state === 'knockdown')
+        ) {
+          if (this.animTick % 3 === 0) {
+            const slideDir = f.vx >= 0 ? -1 : 1;
+            this.spawnLocalDust(
+              f.x + slideDir * 16,
+              GROUND_Y - 2,
+              slideDir * 1.8,
+              -0.65,
+              5 + (this.animTick % 3),
+              12,
+            );
+          }
         }
       }
 
@@ -1494,7 +1653,7 @@ export class ArcadeRenderer {
         isHitState &&
         f.flashTimer > 0 &&
         (f.flashTimer > this.prevFlashTimer[i] ||
-          (this.prevFighterState[i] !== f.state && f.flashTimer >= 4));
+          (prevState !== f.state && f.flashTimer >= 4));
       if (freshHitFlash) {
         this.hitFlashPeakFrames[i] = 2;
       } else if (this.hitFlashPeakFrames[i] > 0) {
@@ -1523,11 +1682,12 @@ export class ArcadeRenderer {
           rawMoveId === 'airSpecial2' ||
           isExMove);
       const isAirAttack = f.state === 'attack' && !f.grounded;
+      const shouldSampleDash =
+        isDash && (isBurstDash ? this.animTick % 2 === 0 : f.stateFrame > 0 && f.stateFrame % 2 === 1 && f.dashFrames > 2);
 
       if (
         state.superFlashFrames === 0 &&
-        (isDash || isSpecialMove || isAirAttack || isSuperMove) &&
-        this.animTick % 2 === 0
+        (shouldSampleDash || (!isDash && (isSpecialMove || isAirAttack || isSuperMove) && this.animTick % 2 === 0))
       ) {
         const pose = this.resolveFighterPose(f);
         const proc = this.computeProceduralPoseTransform(f, activeMove, rawMoveId);
@@ -1545,17 +1705,17 @@ export class ArcadeRenderer {
                   ? def.accentColor
                   : def.secondaryColor;
         const trailAlpha = isBurstDash
-          ? 0.7
+          ? 0.72
           : isSuperMove
             ? 0.72
             : isExMove
               ? 0.66
               : isDash
-                ? 0.52
+                ? 0.56
                 : isAirAttack
                   ? 0.48
                   : 0.56;
-        const trailLife = isSuperMove ? 13 : isBurstDash || isExMove ? 11 : isDash ? 8 : 9;
+        const trailLife = isSuperMove ? 13 : isBurstDash || isExMove ? 11 : isDash ? 9 : 9;
         this.pushRingAfterimage(
           f,
           pose.sheet,
@@ -1637,11 +1797,13 @@ export class ArcadeRenderer {
     const spanRight = STAGE_WIDTH + this.viewOffsetX + 24;
     const spanWidth = spanRight - spanLeft;
 
-    if (stageId === 'neon_rooftop' || stageId === 'midnight_bamboo_shrine') {
-      // Distant lightning cadence
+    const stageAtmo = getStageAtmosphereProfile(stageId);
+
+    if (stageAtmo.particleMode === 'rain') {
+      // Distant lightning cadence (stronger on Neon Rooftop, softer atmospheric flashes on Shrine)
       if (this.lightningAlpha > 0) {
         this.lightningAlpha = Math.max(0, this.lightningAlpha - 0.065);
-      } else {
+      } else if (stageId === 'neon_rooftop') {
         this.lightningCooldown -= 1;
         if (this.lightningCooldown <= 0) {
           this.lightningAlpha = 0.72;
@@ -1654,10 +1816,10 @@ export class ArcadeRenderer {
         }
       }
 
-      // Rain & wet rooftop splash ripples across full ultrawide span
+      // Rain & wet floor splash ripples across full ultrawide span
       for (const r of this.rain) {
-        r.x -= 1.8 * weatherSpeed;
-        r.y += r.speedY * weatherSpeed;
+        r.x += stageAtmo.driftVx * weatherSpeed;
+        r.y += r.speedY * stageAtmo.driftVy * weatherSpeed;
         if (r.y > STAGE_HEIGHT) {
           r.y = -r.length;
           r.x = spanLeft + (((r.x - spanLeft) + 93) % spanWidth);
@@ -1680,40 +1842,49 @@ export class ArcadeRenderer {
         rip.alpha = (1 - rip.radius / rip.maxRadius) * 0.28;
       }
     } else {
-      // Stage 2: SHIBUYA SKYRAIL cyber-bullet-train & drifting sunset embers across full ultrawide span
-      if (this.trainBeam.active) {
-        this.trainBeam.x += this.trainBeam.dir * this.trainBeam.speed * weatherSpeed;
-        if (
-          (this.trainBeam.dir === 1 &&
-            this.trainBeam.x > STAGE_WIDTH + this.viewOffsetX + this.trainBeam.length) ||
-          (this.trainBeam.dir === -1 &&
-            this.trainBeam.x < -this.viewOffsetX - this.trainBeam.length)
-        ) {
-          this.trainBeam.active = false;
-          this.trainBeam.cooldown = 165 + ((this.animTick * 37) % 130);
-        }
-      } else {
-        this.trainBeam.cooldown -= 1;
-        if (this.trainBeam.cooldown <= 0) {
-          this.trainBeam.active = true;
-          this.trainBeam.dir = this.trainBeam.dir === 1 ? -1 : 1;
-          this.trainBeam.speed = 32 + ((this.animTick * 13) % 14);
-          this.trainBeam.length = 380 + ((this.animTick * 29) % 160);
-          this.trainBeam.y = 304 + ((this.animTick * 7) % 14);
-          this.trainBeam.x =
-            this.trainBeam.dir === 1
-              ? -this.viewOffsetX - this.trainBeam.length
-              : STAGE_WIDTH + this.viewOffsetX + this.trainBeam.length;
+      // Shibuya Skyrail cyber-bullet-train ONLY runs on Shibuya Skyrail
+      if (stageId === 'shibuya_skyrail') {
+        if (this.trainBeam.active) {
+          this.trainBeam.x += this.trainBeam.dir * this.trainBeam.speed * weatherSpeed;
+          if (
+            (this.trainBeam.dir === 1 &&
+              this.trainBeam.x > STAGE_WIDTH + this.viewOffsetX + this.trainBeam.length) ||
+            (this.trainBeam.dir === -1 &&
+              this.trainBeam.x < -this.viewOffsetX - this.trainBeam.length)
+          ) {
+            this.trainBeam.active = false;
+            this.trainBeam.cooldown = 165 + ((this.animTick * 37) % 130);
+          }
+        } else {
+          this.trainBeam.cooldown -= 1;
+          if (this.trainBeam.cooldown <= 0) {
+            this.trainBeam.active = true;
+            this.trainBeam.dir = this.trainBeam.dir === 1 ? -1 : 1;
+            this.trainBeam.speed = 32 + ((this.animTick * 13) % 14);
+            this.trainBeam.length = 380 + ((this.animTick * 29) % 160);
+            this.trainBeam.y = 304 + ((this.animTick * 7) % 14);
+            this.trainBeam.x =
+              this.trainBeam.dir === 1
+                ? -this.viewOffsetX - this.trainBeam.length
+                : STAGE_WIDTH + this.viewOffsetX + this.trainBeam.length;
+          }
         }
       }
 
+      // Per-stage particle motion (rising forge sparks, drifting starlight, warm ring sparks, drifting crimson ash)
       for (const e of this.embers) {
-        e.x += (e.vx + Math.sin(this.animTick * 0.04 + e.phase) * 0.25) * weatherSpeed;
-        e.y += e.vy * weatherSpeed;
+        const sway = Math.sin(this.animTick * 0.045 + e.phase) * stageAtmo.swayAmp;
+        const speedMag = 0.65 + (e.size * 0.14);
+        e.x += (stageAtmo.driftVx * speedMag + sway) * weatherSpeed;
+        e.y += stageAtmo.driftVy * speedMag * weatherSpeed;
         if (e.x < spanLeft) e.x = spanRight;
-        if (e.y < 16) {
+        else if (e.x > spanRight) e.x = spanLeft;
+        if (stageAtmo.driftVy < 0 && e.y < 16) {
           e.y = GROUND_Y - 10;
           e.x = spanLeft + (((e.x - spanLeft) + 173) % spanWidth);
+        } else if (stageAtmo.driftVy > 0 && e.y > GROUND_Y + 8) {
+          e.y = 18;
+          e.x = spanLeft + (((e.x - spanLeft) + 191) % spanWidth);
         }
       }
     }
@@ -2383,69 +2554,128 @@ export class ArcadeRenderer {
   private drawStageBackdropAmbience(ctx: CanvasRenderingContext2D, stageId: StageId): void {
     const bounds = this.getWorldBounds();
     const pulse = 0.5 + 0.5 * Math.sin(this.animTick * 0.045);
+    const slowSway = Math.sin(this.animTick * 0.018);
     const reactiveBoost = this.neonFlickerTimer > 0 ? (this.neonFlickerTimer / 26) * 0.16 : 0;
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
     if (stageId === 'ironclad_foundry') {
-      const glowAlpha = 0.09 + pulse * 0.05 + reactiveBoost;
+      const glowAlpha = 0.095 + pulse * 0.055 + reactiveBoost;
       const vatXs = [210, 480, 750];
-      for (const vx of vatXs) {
-        const grad = ctx.createRadialGradient(vx, 340, 12, vx, 340, 160);
-        grad.addColorStop(0, `rgba(255, 130, 32, ${glowAlpha.toFixed(3)})`);
-        grad.addColorStop(0.6, `rgba(255, 72, 16, ${(glowAlpha * 0.4).toFixed(3)})`);
+      for (let i = 0; i < vatXs.length; i++) {
+        const vx = vatXs[i];
+        const grad = ctx.createRadialGradient(vx, 340, 12, vx, 340, 165);
+        grad.addColorStop(0, `rgba(255, 138, 38, ${glowAlpha.toFixed(3)})`);
+        grad.addColorStop(0.58, `rgba(255, 72, 16, ${(glowAlpha * 0.42).toFixed(3)})`);
         grad.addColorStop(1, 'rgba(255, 72, 16, 0)');
         ctx.fillStyle = grad;
-        ctx.fillRect(vx - 160, 180, 320, 260);
+        ctx.fillRect(vx - 165, 175, 330, 270);
+
+        // Subtle rising forge heat shafts
+        ctx.globalAlpha = 0.045 + pulse * 0.025 + reactiveBoost * 0.25;
+        ctx.fillStyle = '#ff9838';
+        const drift = Math.sin(this.animTick * 0.03 + i * 2.1) * 8;
+        ctx.beginPath();
+        ctx.moveTo(vx - 34, GROUND_Y - 14);
+        ctx.lineTo(vx - 54 + drift, 120);
+        ctx.lineTo(vx + 54 + drift, 120);
+        ctx.lineTo(vx + 34, GROUND_Y - 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
       }
     } else if (stageId === 'astral_observatory') {
-      const glowAlpha = 0.08 + pulse * 0.05 + reactiveBoost;
-      const skyGrad = ctx.createRadialGradient(STAGE_WIDTH / 2, 145, 24, STAGE_WIDTH / 2, 145, 260);
+      const glowAlpha = 0.085 + pulse * 0.055 + reactiveBoost;
+      const skyGrad = ctx.createRadialGradient(STAGE_WIDTH / 2, 145, 24, STAGE_WIDTH / 2, 145, 270);
       skyGrad.addColorStop(0, `rgba(125, 211, 252, ${glowAlpha.toFixed(3)})`);
       skyGrad.addColorStop(0.55, `rgba(168, 85, 247, ${(glowAlpha * 0.55).toFixed(3)})`);
       skyGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
       ctx.fillStyle = skyGrad;
-      ctx.fillRect(STAGE_WIDTH / 2 - 260, -20, 520, 340);
+      ctx.fillRect(STAGE_WIDTH / 2 - 270, -20, 540, 350);
+
+      // Gentle celestial dome light rays sweeping softly across upper arena
+      ctx.globalAlpha = 0.04 + pulse * 0.022 + reactiveBoost * 0.2;
+      ctx.fillStyle = '#7dd3fc';
+      for (let i = -1; i <= 1; i++) {
+        const topX = STAGE_WIDTH / 2 + i * 110 + slowSway * 16;
+        const botX = STAGE_WIDTH / 2 + i * 210 + slowSway * 26;
+        ctx.beginPath();
+        ctx.moveTo(topX - 24, -10);
+        ctx.lineTo(topX + 24, -10);
+        ctx.lineTo(botX + 64, GROUND_Y);
+        ctx.lineTo(botX - 64, GROUND_Y);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     } else if (stageId === 'midnight_bamboo_shrine') {
       ctx.globalCompositeOperation = 'source-over';
       const mistDrift = Math.sin(this.animTick * 0.015) * 28;
       const mistGrad = ctx.createLinearGradient(0, 315, 0, GROUND_Y + 4);
       mistGrad.addColorStop(0, 'rgba(120, 220, 195, 0)');
-      mistGrad.addColorStop(0.55, 'rgba(130, 235, 205, 0.075)');
+      mistGrad.addColorStop(0.55, 'rgba(130, 235, 205, 0.08)');
       mistGrad.addColorStop(1, 'rgba(90, 190, 165, 0)');
       ctx.fillStyle = mistGrad;
       ctx.fillRect(bounds.left + mistDrift, 315, bounds.width, GROUND_Y - 311);
 
       ctx.globalCompositeOperation = 'lighter';
-      const lanternAlpha = 0.07 + pulse * 0.04 + reactiveBoost;
+      const lanternAlpha = 0.075 + pulse * 0.045 + reactiveBoost;
       const lanterns = [110, 285, 675, 850];
-      for (const lx of lanterns) {
-        const g = ctx.createRadialGradient(lx, 285, 6, lx, 285, 76);
+      for (let i = 0; i < lanterns.length; i++) {
+        const lx = lanterns[i] + Math.sin(this.animTick * 0.028 + i * 1.6) * 3;
+        const g = ctx.createRadialGradient(lx, 285, 6, lx, 285, 80);
         g.addColorStop(0, `rgba(52, 232, 158, ${lanternAlpha.toFixed(3)})`);
+        g.addColorStop(0.6, `rgba(255, 190, 92, ${(lanternAlpha * 0.32).toFixed(3)})`);
         g.addColorStop(1, 'rgba(52, 232, 158, 0)');
         ctx.fillStyle = g;
-        ctx.fillRect(lx - 76, 209, 152, 152);
+        ctx.fillRect(lx - 80, 205, 160, 160);
       }
     } else if (stageId === 'bangkok_neon_ring') {
-      const beamAlpha = 0.07 + pulse * 0.035 + reactiveBoost;
+      const beamAlpha = 0.075 + pulse * 0.04 + reactiveBoost;
       const floodXs = [180, 780];
-      for (const fx of floodXs) {
+      for (let i = 0; i < floodXs.length; i++) {
+        const fx = floodXs[i];
         const g = ctx.createRadialGradient(fx, 48, 10, fx, 120, 240);
-        g.addColorStop(0, `rgba(255, 210, 100, ${beamAlpha.toFixed(3)})`);
+        g.addColorStop(0, `rgba(255, 214, 108, ${beamAlpha.toFixed(3)})`);
         g.addColorStop(0.5, `rgba(255, 92, 118, ${(beamAlpha * 0.45).toFixed(3)})`);
         g.addColorStop(1, 'rgba(255, 92, 118, 0)');
         ctx.fillStyle = g;
         ctx.fillRect(fx - 240, -20, 480, 320);
+
+        // Angled stadium floodlight cones converging onto the Muay Thai ring center
+        const sway = (i === 0 ? 1 : -1) * slowSway * 18;
+        ctx.globalAlpha = 0.042 + pulse * 0.018 + reactiveBoost * 0.25;
+        ctx.fillStyle = '#ffd573';
+        ctx.beginPath();
+        ctx.moveTo(fx - 18, -10);
+        ctx.lineTo(fx + 18, -10);
+        ctx.lineTo(STAGE_WIDTH / 2 + (i === 0 ? 120 : 180) + sway, GROUND_Y);
+        ctx.lineTo(STAGE_WIDTH / 2 + (i === 0 ? -180 : -120) + sway, GROUND_Y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
       }
     } else if (stageId === 'crimson_citadel') {
-      const moonAlpha = 0.1 + pulse * 0.06 + reactiveBoost;
-      const moonGrad = ctx.createRadialGradient(STAGE_WIDTH / 2, 108, 28, STAGE_WIDTH / 2, 108, 240);
+      const moonAlpha = 0.11 + pulse * 0.06 + reactiveBoost;
+      const moonGrad = ctx.createRadialGradient(STAGE_WIDTH / 2, 108, 28, STAGE_WIDTH / 2, 108, 250);
       moonGrad.addColorStop(0, `rgba(255, 42, 68, ${moonAlpha.toFixed(3)})`);
-      moonGrad.addColorStop(0.55, `rgba(180, 12, 36, ${(moonAlpha * 0.45).toFixed(3)})`);
+      moonGrad.addColorStop(0.55, `rgba(180, 12, 36, ${(moonAlpha * 0.48).toFixed(3)})`);
       moonGrad.addColorStop(1, 'rgba(180, 12, 36, 0)');
       ctx.fillStyle = moonGrad;
-      ctx.fillRect(STAGE_WIDTH / 2 - 240, -20, 480, 310);
+      ctx.fillRect(STAGE_WIDTH / 2 - 250, -20, 500, 320);
+
+      // Subtle crimson moonbeam shaft descending onto center stage
+      ctx.globalAlpha = 0.045 + pulse * 0.025 + reactiveBoost * 0.22;
+      ctx.fillStyle = '#ff2a4d';
+      ctx.beginPath();
+      ctx.moveTo(STAGE_WIDTH / 2 - 46, 86);
+      ctx.lineTo(STAGE_WIDTH / 2 + 46, 86);
+      ctx.lineTo(STAGE_WIDTH / 2 + 168 + slowSway * 14, GROUND_Y);
+      ctx.lineTo(STAGE_WIDTH / 2 - 168 + slowSway * 14, GROUND_Y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
     }
 
     ctx.restore();
@@ -2588,6 +2818,24 @@ export class ArcadeRenderer {
   private resolveFighterPose(
     fighter: FighterState,
   ): { sheet: SpriteSheetKey; frameIndex: number; offsetY: number } {
+    const pose = this.resolveRawFighterPose(fighter);
+    const isKnockdownOrKo = fighter.state === 'knockdown' || fighter.state === 'ko';
+    const footAdjust = getFootAnchorOffsetY(
+      fighter.fighterId,
+      pose.sheet,
+      pose.frameIndex,
+      fighter.grounded,
+      isKnockdownOrKo,
+    );
+    if (footAdjust !== 0) {
+      return { sheet: pose.sheet, frameIndex: pose.frameIndex, offsetY: pose.offsetY + footAdjust };
+    }
+    return pose;
+  }
+
+  private resolveRawFighterPose(
+    fighter: FighterState,
+  ): { sheet: SpriteSheetKey; frameIndex: number; offsetY: number } {
     const def = getFighterDef(fighter.fighterId);
     const walkSheet = this.sheets[fighter.fighterId]?.walk ?? null;
     const walkFrames = walkSheet ? this.getSheetFrameCount(walkSheet) : undefined;
@@ -2621,7 +2869,7 @@ export class ArcadeRenderer {
         return {
           sheet: 'walk',
           frameIndex: dashBackwardFrameIndex(walkFrames),
-          offsetY: -6,
+          offsetY: 0,
         };
       case 'parry':
         return { sheet: 'reactions', frameIndex: 0, offsetY: 0 };
@@ -2639,7 +2887,7 @@ export class ArcadeRenderer {
       case 'blockStand':
         return { sheet: 'reactions', frameIndex: 0, offsetY: 0 };
       case 'blockCrouch':
-        return { sheet: 'reactions', frameIndex: 0, offsetY: 16 };
+        return { sheet: 'reactions', frameIndex: 0, offsetY: 2 };
       case 'hitstun':
         return { sheet: 'reactions', frameIndex: 1, offsetY: 0 };
       case 'knockdown':
@@ -2727,7 +2975,10 @@ export class ArcadeRenderer {
     state: GameState,
     stageId: StageId,
   ): void {
-    const altitude = Math.max(0, GROUND_Y - fighter.y);
+    const rawMoveId = this.getRawMoveId(fighter);
+    const activeMove = this.getActiveMoveDef(fighter);
+    const proc = this.computeProceduralPoseTransform(fighter, activeMove, rawMoveId);
+    const altitude = Math.max(0, GROUND_Y - (fighter.y + proc.offsetY));
     const victoryShadowFactor =
       fighter.state === 'victory'
         ? sampleVictoryEmote(fighter.fighterId, fighter.stateFrame).hideGroundShadowFactor
@@ -2737,28 +2988,36 @@ export class ArcadeRenderer {
     const widthMult =
       fighter.state === 'knockdown' || fighter.state === 'ko'
         ? fighter.grounded
-          ? 1.38
+          ? 1.42
           : 0.92
         : fighter.state === 'dashForward' || fighter.state === 'dashBackward'
-          ? 1.18
+          ? 1.2
           : fighter.state === 'crouch' || fighter.state === 'blockCrouch'
-            ? 1.12
-            : 1.0;
-    const fx = Math.round(fighter.x);
+            ? 1.14
+            : clamp(proc.scaleX, 0.9, 1.14);
+    const fx = Math.round(fighter.x + proc.offsetX * fighter.facing * 0.6);
     const def = getFighterDef(fighter.fighterId);
-    const activeMove = this.getActiveMoveDef(fighter);
-    const isExActive = Boolean(activeMove?.isEx);
+    const isExActive =
+      Boolean(activeMove?.isEx) ||
+      rawMoveId === 'exSpecial1' ||
+      rawMoveId === 'exSpecial2' ||
+      rawMoveId === 'exFollowup';
+    const isSuperActive =
+      (fighter.state === 'attack' && rawMoveId === 'super') ||
+      (state.superFlashFrames > 0 && state.superFlashOwner === fighter.playerIndex);
+    const hasFullMeter = fighter.superMeter >= MAX_SUPER_METER;
+    const stageAtmo = getStageAtmosphereProfile(stageId);
     const bounds = this.getWorldBounds();
 
-    // Contact shadow on floor (outer soft penumbra + crisp dark core)
+    // Contact shadow on floor (wide soft penumbra + grounded mid shadow + crisp dark contact core)
     ctx.save();
-    ctx.fillStyle = `rgba(2, 4, 12, ${(0.34 * heightScale).toFixed(3)})`;
+    ctx.fillStyle = `rgba(2, 4, 12, ${(0.28 * heightScale).toFixed(3)})`;
     ctx.beginPath();
     ctx.ellipse(
       fx,
       GROUND_Y + 3,
-      72 * heightScale * widthMult,
-      15 * heightScale,
+      78 * heightScale * widthMult,
+      16 * heightScale,
       0,
       0,
       Math.PI * 2,
@@ -2778,22 +3037,55 @@ export class ArcadeRenderer {
     );
     ctx.fill();
 
-    // Ground ring glow when EX special is active, super meter is full, or during super
-    if (
-      isExActive ||
-      fighter.superMeter >= MAX_SUPER_METER ||
-      (fighter.state === 'attack' && this.getRawMoveId(fighter) === 'super')
-    ) {
-      const pulse = 0.36 + Math.sin(this.animTick * 0.25) * 0.16;
-      ctx.strokeStyle = isExActive ? '#ffd700' : def.accentColor;
+    // Subtle ambient stage-light ground bounce under the fighter when near floor
+    if (altitude < 95 && state.superFlashFrames === 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = stageAtmo.groundBounceColor;
+      ctx.globalAlpha = stageAtmo.groundBounceAlpha * heightScale;
+      ctx.beginPath();
+      ctx.ellipse(
+        fx,
+        GROUND_Y + 4,
+        66 * heightScale * widthMult,
+        12 * heightScale,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    }
+
+    // Crisp additive ground ring glow when EX special is active, super meter is full, or during super
+    if (isExActive || hasFullMeter || isSuperActive) {
+      const pulse = 0.44 + Math.sin(this.animTick * 0.25) * 0.18;
+      const ringColor = isExActive ? '#ffd700' : def.accentColor;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = ringColor;
       ctx.globalAlpha = pulse;
-      ctx.lineWidth = isExActive ? 3 : 2.5;
+      ctx.lineWidth = isExActive || isSuperActive ? 3.2 : 2.4;
       ctx.beginPath();
       ctx.ellipse(
         fx,
         GROUND_Y + 3,
         74 * heightScale * widthMult,
-        16 * heightScale,
+        15 * heightScale,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+
+      ctx.strokeStyle = isExActive ? '#fff7b2' : def.secondaryColor;
+      ctx.globalAlpha = pulse * 0.65;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(
+        fx,
+        GROUND_Y + 3,
+        58 * heightScale * widthMult,
+        11 * heightScale,
         0,
         0,
         Math.PI * 2,
@@ -2802,7 +3094,7 @@ export class ArcadeRenderer {
     }
     ctx.restore();
 
-    // Subtle floor mirrored sprite reflection (clipped strictly below GROUND_Y across full ultrawide viewport)
+    // Stage-tinted mirrored floor sprite reflection (clipped strictly below GROUND_Y across full ultrawide viewport)
     if (state.superFlashFrames === 0 && altitude < 140) {
       const pose = this.resolveFighterPose(fighter);
       const sheetImg = this.sheets[fighter.fighterId][pose.sheet];
@@ -2818,36 +3110,26 @@ export class ArcadeRenderer {
         ctx.clip();
 
         ctx.translate(fx, GROUND_Y + 2 + altitude * 0.35);
-        ctx.scale(fighter.facing, -0.42);
-        const baseAlpha = stageId === 'shibuya_skyrail' ? 0.13 : 0.17;
-        ctx.globalAlpha = Math.max(0.03, baseAlpha * heightScale);
+        ctx.scale(fighter.facing * proc.scaleX, -0.42 * proc.scaleY);
+        ctx.globalAlpha = Math.max(0.03, stageAtmo.reflectionBaseAlpha * heightScale);
         ctx.imageSmoothingEnabled = false;
-        if (stageId === 'shibuya_skyrail') {
-          const warmRef = this.createTintedFrame(sheetImg, pose.frameIndex, '#ffb35c', 0.32);
-          ctx.drawImage(
-            warmRef,
-            0,
-            0,
-            SPRITE_FRAME_SIZE,
-            SPRITE_FRAME_SIZE,
-            -ANCHOR_X,
-            -ANCHOR_Y,
-            SPRITE_DRAW_SIZE,
-            SPRITE_DRAW_SIZE,
-          );
-        } else {
-          ctx.drawImage(
-            sheetImg,
-            this.safeFrameIndex(sheetImg, pose.frameIndex) * SPRITE_FRAME_SIZE,
-            0,
-            SPRITE_FRAME_SIZE,
-            SPRITE_FRAME_SIZE,
-            -ANCHOR_X,
-            -ANCHOR_Y,
-            SPRITE_DRAW_SIZE,
-            SPRITE_DRAW_SIZE,
-          );
-        }
+        const tintedRef = this.createTintedFrame(
+          sheetImg,
+          pose.frameIndex,
+          stageAtmo.reflectionTint,
+          stageAtmo.reflectionTintAlpha,
+        );
+        ctx.drawImage(
+          tintedRef,
+          0,
+          0,
+          SPRITE_FRAME_SIZE,
+          SPRITE_FRAME_SIZE,
+          -ANCHOR_X,
+          -ANCHOR_Y,
+          SPRITE_DRAW_SIZE,
+          SPRITE_DRAW_SIZE,
+        );
         ctx.restore();
       }
     }
@@ -2969,17 +3251,38 @@ export class ArcadeRenderer {
     const activeMove = this.getActiveMoveDef(fighter);
     const proc = this.computeProceduralPoseTransform(fighter, activeMove, rawMoveId);
 
-    // Hitstop recoil micro-shake on defender
-    const hitShakeX =
+    // Strength-scaled hitstop recoil micro-shake (punchier on defender, subtle tactile jolt on attacker)
+    const isHitstopDefender =
       state.hitstopFrames > 0 &&
-      (fighter.state === 'hitstun' || fighter.state === 'wallBounce')
-        ? this.animTick % 2 === 0
-          ? 5
-          : -5
-        : 0;
+      (fighter.state === 'hitstun' ||
+        fighter.state === 'wallBounce' ||
+        fighter.state === 'blockStand' ||
+        fighter.state === 'blockCrouch' ||
+        fighter.state === 'knockdown');
+    const isHitstopAttacker =
+      state.hitstopFrames > 0 && fighter.state === 'attack' && state.superFlashFrames === 0;
+    const hitShake = isHitstopDefender
+      ? computeHitstopShake(
+          state.hitstopFrames,
+          this.hitstopPeakFrames,
+          this.animTick,
+          fighter.state === 'blockStand' || fighter.state === 'blockCrouch'
+            ? 'light'
+            : this.lastHitStrength,
+          'defender',
+        )
+      : isHitstopAttacker
+        ? computeHitstopShake(
+            state.hitstopFrames,
+            this.hitstopPeakFrames,
+            this.animTick,
+            activeMove?.strength ?? this.lastHitStrength,
+            'attacker',
+          )
+        : { x: 0, y: 0 };
 
-    const drawX = Math.round(fighter.x) + hitShakeX;
-    const drawY = Math.round(fighter.y) + pose.offsetY;
+    const drawX = Math.round(fighter.x) + hitShake.x;
+    const drawY = Math.round(fighter.y) + pose.offsetY + hitShake.y;
 
     ctx.save();
     ctx.translate(drawX, drawY);
@@ -2994,32 +3297,38 @@ export class ArcadeRenderer {
       (state.superFlashFrames > 0 && state.superFlashOwner === fighter.playerIndex);
     const hasFullMeter = fighter.superMeter >= MAX_SUPER_METER;
 
-    // EX golden energy halo or Super aura halo behind fighter
+    // Additive EX golden energy halo or Super aura halo behind fighter (crisp, zero shadowBlur)
     if (isExActive) {
       const auraPulse = 1 + Math.sin(this.animTick * 0.45) * 0.12;
-      const rad = 104 * auraPulse;
+      const rad = 108 * auraPulse;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
       const grad = ctx.createRadialGradient(0, -104, 14, 0, -104, rad);
       grad.addColorStop(0, 'rgba(255, 250, 195, 0.52)');
-      grad.addColorStop(0.45, 'rgba(255, 215, 0, 0.34)');
+      grad.addColorStop(0.45, 'rgba(255, 215, 0, 0.32)');
       grad.addColorStop(1, 'rgba(255, 175, 0, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(0, -104, rad, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
     } else if (isSuperActive || hasFullMeter) {
       const auraPulse = 1 + Math.sin(this.animTick * 0.28) * 0.1;
-      const rad = isSuperActive ? 115 * auraPulse : 78 * auraPulse;
+      const rad = isSuperActive ? 118 * auraPulse : 84 * auraPulse;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
       const grad = ctx.createRadialGradient(0, -108, 12, 0, -108, rad);
       grad.addColorStop(
         0,
-        isSuperActive ? 'rgba(255, 255, 255, 0.45)' : 'rgba(255, 240, 180, 0.2)',
+        isSuperActive ? 'rgba(255, 255, 255, 0.44)' : 'rgba(255, 244, 196, 0.22)',
       );
-      grad.addColorStop(0.45, `${def.accentColor}55`);
+      grad.addColorStop(0.45, isSuperActive ? `${def.accentColor}66` : `${def.accentColor}44`);
       grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(0, -108, rad, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
     }
 
     // Wakeup / backdash invincibility blink
@@ -3048,10 +3357,6 @@ export class ArcadeRenderer {
     if (superFrame && superFrame.ghostCount > 0) {
       this.drawSuperGhosts(ctx, fighter, superFrame, proc);
     }
-    // Attacker impact tremble during super hitstop freeze-frames
-    if (superFrame && state.hitstopFrames > 0 && superFrame.stage !== 'flash') {
-      ctx.translate(this.animTick % 2 === 0 ? 2 : -2, 0);
-    }
     // Apply dynamic procedural pose easing (anticipation pullback, lunge snap, squash/stretch, dash lean, hit recoil tilt)
     if (proc.offsetX !== 0 || proc.offsetY !== 0) {
       ctx.translate(Math.round(proc.offsetX), Math.round(proc.offsetY));
@@ -3071,9 +3376,8 @@ export class ArcadeRenderer {
       // Super energy rim: palette-colored silhouette outline pulsing with the aura
       if (superFrame && superFrame.choreo) {
         this.drawSuperEnergyRim(ctx, sheetImg, pose.frameIndex, superFrame);
-      }
-      // Glowing gold pixel outline behind fighter during EX specials
-      if (isExActive) {
+      } else if (isExActive) {
+        // Crisp additive glowing gold pixel outline behind fighter during EX specials
         const goldSilhouette = this.createTintedFrame(
           sheetImg,
           pose.frameIndex,
@@ -3087,7 +3391,8 @@ export class ArcadeRenderer {
           [0, 3],
         ];
         ctx.save();
-        ctx.globalAlpha = 0.78 + Math.sin(this.animTick * 0.6) * 0.16;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.72 + Math.sin(this.animTick * 0.6) * 0.16;
         for (const [ox, oy] of outlineOffsets) {
           ctx.drawImage(
             goldSilhouette,
@@ -3101,6 +3406,73 @@ export class ArcadeRenderer {
             SPRITE_DRAW_SIZE,
           );
         }
+        ctx.restore();
+      } else if (fighter.state === 'parry') {
+        // Crisp additive cyan parry rim outline
+        const parryRim = this.createTintedFrame(sheetImg, pose.frameIndex, '#00f5ff', 1.0);
+        const rimOffsets: ReadonlyArray<[number, number]> = [
+          [-4, 0],
+          [4, 0],
+          [0, -4],
+          [0, 4],
+        ];
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.72;
+        for (const [ox, oy] of rimOffsets) {
+          ctx.drawImage(
+            parryRim,
+            0,
+            0,
+            SPRITE_FRAME_SIZE,
+            SPRITE_FRAME_SIZE,
+            -ANCHOR_X + ox,
+            -ANCHOR_Y + oy,
+            SPRITE_DRAW_SIZE,
+            SPRITE_DRAW_SIZE,
+          );
+        }
+        ctx.restore();
+      } else if (hasFullMeter && state.phase === 'fighting') {
+        // Subtle pulsing Super-Ready silhouette rim (readable on mobile without visual noise)
+        const readyRim = this.createTintedFrame(sheetImg, pose.frameIndex, def.accentColor, 1.0);
+        const pulseAlpha = 0.24 + 0.14 * Math.sin(this.animTick * 0.22);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = pulseAlpha;
+        ctx.drawImage(
+          readyRim,
+          0,
+          0,
+          SPRITE_FRAME_SIZE,
+          SPRITE_FRAME_SIZE,
+          -ANCHOR_X - 2,
+          -ANCHOR_Y,
+          SPRITE_DRAW_SIZE,
+          SPRITE_DRAW_SIZE,
+        );
+        ctx.drawImage(
+          readyRim,
+          0,
+          0,
+          SPRITE_FRAME_SIZE,
+          SPRITE_FRAME_SIZE,
+          -ANCHOR_X + 2,
+          -ANCHOR_Y,
+          SPRITE_DRAW_SIZE,
+          SPRITE_DRAW_SIZE,
+        );
+        ctx.drawImage(
+          readyRim,
+          0,
+          0,
+          SPRITE_FRAME_SIZE,
+          SPRITE_FRAME_SIZE,
+          -ANCHOR_X,
+          -ANCHOR_Y - 2,
+          SPRITE_DRAW_SIZE,
+          SPRITE_DRAW_SIZE,
+        );
         ctx.restore();
       }
 
@@ -3428,8 +3800,9 @@ export class ArcadeRenderer {
     isEx: boolean,
     frameSeed: number,
   ): void {
-    const fade = clamp(1 - progress * 0.85, 0.16, 1);
-    const snap = 0.88 + (1 - progress) * 0.22;
+    const comboTrail = clamp(this.activeComboIntensity.trailIntensity, 1, 1.28);
+    const fade = clamp((1 - progress * 0.85) * (0.94 + (comboTrail - 1) * 0.25), 0.16, 1);
+    const snap = (0.88 + (1 - progress) * 0.22) * (0.96 + (comboTrail - 1) * 0.22);
     const isSweep = moveId === 'sweep' || moveId === 'crouchLight';
     const isLauncher = moveId === 'crouchHeavy';
     const isOverhead = moveId === 'forwardLight';
@@ -3461,7 +3834,8 @@ export class ArcadeRenderer {
     // Dedicated crisp downward overhead crescent arc for Forward + X across all fighters
     if (isOverhead) {
       const def = getFighterDef(fighterId);
-      ctx.globalAlpha = fade * 0.5;
+      const w = computeSmearArcWindow(-Math.PI * 0.44, Math.PI * 0.44, progress);
+      ctx.globalAlpha = fade * 0.52;
       ctx.fillStyle = def.accentColor;
       this.fillFacetedCrescent(
         ctx,
@@ -3469,15 +3843,15 @@ export class ArcadeRenderer {
         -88,
         82 * snap,
         72 * snap,
-        50 * snap,
-        44 * snap,
+        50 * snap * w.thicknessScale,
+        44 * snap * w.thicknessScale,
         -12,
         -8,
-        -Math.PI * 0.42,
-        Math.PI * 0.42,
+        w.startAng,
+        w.endAng,
         9,
       );
-      ctx.globalAlpha = fade * 0.9;
+      ctx.globalAlpha = fade * 0.92;
       ctx.fillStyle = '#ffd700';
       this.fillFacetedCrescent(
         ctx,
@@ -3489,8 +3863,8 @@ export class ArcadeRenderer {
         50 * snap,
         -6,
         -4,
-        -Math.PI * 0.36,
-        Math.PI * 0.36,
+        w.startAng + 0.04,
+        w.endAng,
         8,
       );
       ctx.restore();
@@ -3502,7 +3876,8 @@ export class ArcadeRenderer {
       const def = getFighterDef(fighterId);
       const col1 = isEx ? '#ffd700' : def.accentColor;
       const col2 = '#ff9f1c';
-      const tipX = 136 * snap;
+      const thrust = 0.78 + 0.28 * Math.min(1, progress * 2.4);
+      const tipX = 136 * snap * thrust;
       const cy = -82;
       ctx.globalAlpha = fade * 0.48;
       ctx.fillStyle = col1;
@@ -3534,7 +3909,9 @@ export class ArcadeRenderer {
       const def = getFighterDef(fighterId);
       const primary = isEx ? '#ffd700' : def.accentColor;
       const secondary = def.secondaryColor;
-      ctx.globalAlpha = fade * 0.45;
+      // Upward sweep: bottom (+0.26*PI) -> top (-0.64*PI)
+      const w = computeSmearArcWindow(Math.PI * 0.26, -Math.PI * 0.64, progress);
+      ctx.globalAlpha = fade * 0.48;
       ctx.fillStyle = primary;
       this.fillFacetedCrescent(
         ctx,
@@ -3546,11 +3923,11 @@ export class ArcadeRenderer {
         68 * snap,
         -16,
         14,
-        -Math.PI * 0.64,
-        Math.PI * 0.26,
+        w.endAng,
+        w.startAng,
         10,
       );
-      ctx.globalAlpha = fade * 0.82;
+      ctx.globalAlpha = fade * 0.84;
       ctx.fillStyle = secondary;
       this.fillFacetedCrescent(
         ctx,
@@ -3562,8 +3939,8 @@ export class ArcadeRenderer {
         74 * snap,
         -10,
         10,
-        -Math.PI * 0.6,
-        Math.PI * 0.22,
+        w.endAng,
+        w.startAng - 0.04,
         10,
       );
       ctx.globalAlpha = fade;
@@ -3578,8 +3955,8 @@ export class ArcadeRenderer {
         80 * snap,
         -5,
         6,
-        -Math.PI * 0.56,
-        Math.PI * 0.16,
+        w.endAng + 0.02,
+        w.startAng - 0.08,
         9,
       );
       // Upward vertical launcher energy streaks & pixel sparks
@@ -3606,22 +3983,23 @@ export class ArcadeRenderer {
 
     switch (fighterId) {
       case 'kael': {
-        // KAEL: fiery orange-gold fist shock-cones & rising flame crescent
+        // KAEL: fiery orange-gold fist shock-cones & progressive rising flame crescent
         const outerCol = isEx ? '#fde047' : '#facc15';
         const midCol = isEx ? '#fff29c' : '#fde047';
         const coreCol = '#fff8dc';
 
         if (isRisingSpecial) {
-          // Rising Dragon blazing upward flame crescent
-          ctx.globalAlpha = fade * 0.46;
+          // Rising Dragon blazing upward flame crescent (sweeps upward!)
+          const w = computeSmearArcWindow(Math.PI * 0.24, -Math.PI * 0.78, progress);
+          ctx.globalAlpha = fade * 0.48;
           ctx.fillStyle = outerCol;
-          this.fillFacetedCrescent(ctx, 26, -104, 82 * snap, 98 * snap, 46 * snap, 64 * snap, -14, 16, -Math.PI * 0.78, Math.PI * 0.24, 10);
-          ctx.globalAlpha = fade * 0.84;
+          this.fillFacetedCrescent(ctx, 26, -104, 82 * snap, 98 * snap, 46 * snap, 64 * snap, -14, 16, w.endAng, w.startAng, 10);
+          ctx.globalAlpha = fade * 0.86;
           ctx.fillStyle = midCol;
-          this.fillFacetedCrescent(ctx, 32, -108, 74 * snap, 90 * snap, 52 * snap, 68 * snap, -8, 10, -Math.PI * 0.72, Math.PI * 0.18, 10);
+          this.fillFacetedCrescent(ctx, 32, -108, 74 * snap, 90 * snap, 52 * snap, 68 * snap, -8, 10, w.endAng, w.startAng - 0.04, 10);
           ctx.globalAlpha = fade;
           ctx.fillStyle = coreCol;
-          this.fillFacetedCrescent(ctx, 38, -110, 68 * snap, 84 * snap, 58 * snap, 74 * snap, -4, 6, -Math.PI * 0.66, Math.PI * 0.12, 8);
+          this.fillFacetedCrescent(ctx, 38, -110, 68 * snap, 84 * snap, 58 * snap, 74 * snap, -4, 6, w.endAng + 0.02, w.startAng - 0.08, 8);
         } else if (isKick || isSweep || isAir) {
           // Blazing fiery kick / low sweep flame crescent
           const cy = isSweep ? -24 : isAir ? -56 : -94;
@@ -3629,24 +4007,26 @@ export class ArcadeRenderer {
           const ry = (isSweep ? 32 : isAir ? 54 : 58) * snap;
           const sA = isSweep ? -0.25 : isAir ? -0.3 : -0.68;
           const eA = isSweep ? 0.58 : isAir ? 1.35 : 0.68;
-          ctx.globalAlpha = fade * 0.44;
+          const w = computeSmearArcWindow(sA, eA, progress);
+          ctx.globalAlpha = fade * 0.46;
           ctx.fillStyle = outerCol;
-          this.fillFacetedCrescent(ctx, 30, cy, rx, ry, rx * 0.58, ry * 0.56, -16, 0, sA, eA, 9);
-          ctx.globalAlpha = fade * 0.82;
+          this.fillFacetedCrescent(ctx, 30, cy, rx, ry, rx * 0.58, ry * 0.56, -16, 0, w.startAng, w.endAng, 9);
+          ctx.globalAlpha = fade * 0.84;
           ctx.fillStyle = midCol;
-          this.fillFacetedCrescent(ctx, 36, cy, rx * 0.9, ry * 0.88, rx * 0.66, ry * 0.64, -10, 0, sA + 0.06, eA - 0.06, 9);
+          this.fillFacetedCrescent(ctx, 36, cy, rx * 0.9, ry * 0.88, rx * 0.66, ry * 0.64, -10, 0, w.startAng + 0.04, w.endAng, 9);
           ctx.globalAlpha = fade;
           ctx.fillStyle = coreCol;
-          this.fillFacetedCrescent(ctx, 42, cy, rx * 0.84, ry * 0.82, rx * 0.74, ry * 0.72, -4, 0, sA + 0.12, eA - 0.12, 8);
+          this.fillFacetedCrescent(ctx, 42, cy, rx * 0.84, ry * 0.82, rx * 0.74, ry * 0.72, -4, 0, w.startAng + 0.08, w.endAng, 8);
         } else {
           // Fiery orange-gold FIST SHOCK-CONE (jab, ember straight, fireball release, inferno super)
-          const cy = isLight ? -88 : -84;
-          const tipX = (isSuper ? 142 : isFireball ? 124 : isLight ? 98 : 122) * snap;
-          const baseH = (isSuper ? 56 : isLight ? 24 : 38) * snap;
-          const backX = 22;
+          const cy = isLight ? -116 : -112;
+          const thrust = 0.8 + 0.26 * Math.min(1, progress * 2.5);
+          const tipX = (isSuper ? 148 : isFireball ? 130 : isLight ? 104 : 128) * snap * thrust;
+          const baseH = (isSuper ? 54 : isLight ? 22 : 34) * snap;
+          const backX = 32;
 
           // Outer jagged flame shock-cone
-          ctx.globalAlpha = fade * 0.45;
+          ctx.globalAlpha = fade * 0.46;
           ctx.fillStyle = outerCol;
           ctx.beginPath();
           ctx.moveTo(backX, cy - baseH);
@@ -3659,7 +4039,7 @@ export class ArcadeRenderer {
           ctx.fill();
 
           // Inner golden fist shock-cone chevron
-          ctx.globalAlpha = fade * 0.85;
+          ctx.globalAlpha = fade * 0.86;
           ctx.fillStyle = midCol;
           ctx.beginPath();
           ctx.moveTo(backX + 18, cy - baseH * 0.72);
@@ -3682,10 +4062,10 @@ export class ArcadeRenderer {
 
           // Expanding shock ring around fist cone
           ctx.strokeStyle = midCol;
-          ctx.globalAlpha = fade * 0.75;
+          ctx.globalAlpha = fade * 0.78;
           ctx.lineWidth = isLight ? 2.5 : 3.5;
           ctx.beginPath();
-          ctx.ellipse(backX + 46, cy, 10 + progress * 14, baseH * (0.68 + progress * 0.3), 0, 0, Math.PI * 2);
+          ctx.ellipse(backX + 46 + progress * 16, cy, 10 + progress * 14, baseH * (0.68 + progress * 0.3), 0, 0, Math.PI * 2);
           ctx.stroke();
         }
 
@@ -3701,36 +4081,38 @@ export class ArcadeRenderer {
       }
 
       case 'yumi': {
-        // YUMI: razor-sharp cyan-white katana crescent slash arcs
+        // YUMI: razor-sharp cyan-white progressive katana crescent slash arcs
         const outerCol = isEx ? '#ffd700' : '#c04dff';
         const midCol = '#00e5ff';
         const coreCol = '#ffffff';
         const cy = isSweep ? -22 : isAir ? -56 : isRisingSpecial ? -98 : -84;
         const rx = (isSuper ? 124 : isLight ? 86 : isSweep ? 104 : 112) * snap;
         const ry = (isSuper ? 88 : isLight ? 44 : isSweep ? 32 : 76) * snap;
-        const sA = isSweep ? -0.22 : isAir ? -0.45 : isRisingSpecial ? -Math.PI * 0.72 : -Math.PI * 0.56;
-        const eA = isSweep ? 0.52 : isAir ? 1.25 : isRisingSpecial ? Math.PI * 0.22 : Math.PI * 0.48;
+        const sA = isSweep ? -0.22 : isAir ? -0.45 : isRisingSpecial ? Math.PI * 0.22 : -Math.PI * 0.56;
+        const eA = isSweep ? 0.52 : isAir ? 1.25 : isRisingSpecial ? -Math.PI * 0.72 : Math.PI * 0.48;
+        const w = computeSmearArcWindow(sA, eA, progress);
+        const arcMin = Math.min(w.startAng, w.endAng);
+        const arcMax = Math.max(w.startAng, w.endAng);
 
         // Violet/gold outer cyber-edge resonance
-        ctx.globalAlpha = fade * 0.42;
+        ctx.globalAlpha = fade * 0.44;
         ctx.fillStyle = outerCol;
-        this.fillFacetedCrescent(ctx, 24, cy, rx, ry, rx * 0.72, ry * 0.7, -14, 0, sA, eA, 10);
+        this.fillFacetedCrescent(ctx, 24, cy, rx, ry, rx * 0.72, ry * 0.7, -14, 0, arcMin, arcMax, 10);
 
         // Razor cyan katana arc body
-        ctx.globalAlpha = fade * 0.85;
+        ctx.globalAlpha = fade * 0.88;
         ctx.fillStyle = midCol;
-        this.fillFacetedCrescent(ctx, 30, cy, rx * 0.94, ry * 0.92, rx * 0.76, ry * 0.74, -8, 0, sA + 0.04, eA - 0.04, 10);
+        this.fillFacetedCrescent(ctx, 30, cy, rx * 0.94, ry * 0.92, rx * 0.76, ry * 0.74, -8, 0, arcMin + 0.03, arcMax - 0.02, 10);
 
         // Pure white razor blade leading edge
         ctx.globalAlpha = fade;
         ctx.fillStyle = coreCol;
-        this.fillFacetedCrescent(ctx, 35, cy, rx * 0.91, ry * 0.89, rx * 0.83, ry * 0.81, -3, 0, sA + 0.08, eA - 0.08, 10);
+        this.fillFacetedCrescent(ctx, 35, cy, rx * 0.91, ry * 0.89, rx * 0.83, ry * 0.81, -3, 0, arcMin + 0.06, arcMax, 10);
 
-        // Crisp anime sword-tip star glint at the leading arc tip
-        const tipAng = eA - 0.14;
-        const gx = Math.round(35 + Math.cos(tipAng) * rx * 0.88);
-        const gy = Math.round(cy + Math.sin(tipAng) * ry * 0.86);
-        const gArm = (isSuper ? 26 : 18) * fade;
+        // Crisp anime sword-tip star glint riding the sweeping leading tip
+        const gx = Math.round(35 + Math.cos(w.tipAng) * rx * 0.88);
+        const gy = Math.round(cy + Math.sin(w.tipAng) * ry * 0.86);
+        const gArm = (isSuper ? 26 : 19) * fade;
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
@@ -3742,43 +4124,45 @@ export class ArcadeRenderer {
 
         // Secondary twin katana speed slash line for heavies/specials/supers
         if (!isLight) {
+          const lineProg = Math.min(1, progress * 2.1 + 0.25);
           ctx.strokeStyle = '#00e5ff';
-          ctx.globalAlpha = fade * 0.72;
+          ctx.globalAlpha = fade * 0.76;
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.moveTo(10, cy + 20);
-          ctx.lineTo(30 + rx * 0.95, cy - 26);
+          ctx.lineTo(10 + (20 + rx * 0.95) * lineProg, cy + 20 - 46 * lineProg);
           ctx.stroke();
         }
         break;
       }
 
       case 'gaius': {
-        // GAIUS: crimson-amber hydraulic gauntlet shockwaves & seismic arcs
+        // GAIUS: crimson-amber hydraulic gauntlet shockwaves & progressive seismic arcs
         const outerCol = isEx ? '#ffd700' : '#e63946';
         const midCol = '#ffb703';
         const coreCol = '#fff3cf';
         const cy = isSweep ? -24 : isAir ? -56 : -82;
         const rx = (isSuper ? 124 : isLight ? 78 : 104) * snap;
         const ry = (isSuper ? 82 : isSweep ? 38 : isLight ? 44 : 68) * snap;
+        const w = computeSmearArcWindow(-Math.PI * 0.48, Math.PI * 0.48, progress);
 
         // Thick heavy faceted hydraulic punch / slam arc
-        ctx.globalAlpha = fade * 0.46;
+        ctx.globalAlpha = fade * 0.48;
         ctx.fillStyle = outerCol;
-        this.fillFacetedCrescent(ctx, 28, cy, rx, ry, rx * 0.5, ry * 0.52, -18, 0, -Math.PI * 0.48, Math.PI * 0.48, 8);
+        this.fillFacetedCrescent(ctx, 28, cy, rx, ry, rx * 0.5, ry * 0.52, -18, 0, w.startAng, w.endAng, 8);
 
-        ctx.globalAlpha = fade * 0.8;
+        ctx.globalAlpha = fade * 0.82;
         ctx.fillStyle = midCol;
-        this.fillFacetedCrescent(ctx, 36, cy, rx * 0.88, ry * 0.86, rx * 0.62, ry * 0.62, -10, 0, -Math.PI * 0.42, Math.PI * 0.42, 8);
+        this.fillFacetedCrescent(ctx, 36, cy, rx * 0.88, ry * 0.86, rx * 0.62, ry * 0.62, -10, 0, w.startAng + 0.04, w.endAng, 8);
 
         ctx.globalAlpha = fade;
         ctx.fillStyle = coreCol;
-        this.fillFacetedCrescent(ctx, 42, cy, rx * 0.8, ry * 0.78, rx * 0.7, ry * 0.68, -4, 0, -Math.PI * 0.36, Math.PI * 0.36, 7);
+        this.fillFacetedCrescent(ctx, 42, cy, rx * 0.8, ry * 0.78, rx * 0.7, ry * 0.68, -4, 0, w.startAng + 0.08, w.endAng, 7);
 
         // Twin concentric angular hydraulic shockwave rings blasting forward
-        const ringX = 56 + progress * 34;
+        const ringX = 56 + progress * 38;
         ctx.strokeStyle = outerCol;
-        ctx.globalAlpha = fade * 0.85;
+        ctx.globalAlpha = fade * 0.86;
         ctx.lineWidth = isLight ? 3 : 4.5;
         ctx.beginPath();
         ctx.ellipse(ringX, cy, 12 + progress * 18, (isLight ? 24 : 42) * (0.75 + progress * 0.35), 0, 0, Math.PI * 2);
@@ -3792,12 +4176,12 @@ export class ArcadeRenderer {
 
         // Pressurized hydraulic piston exhaust streaks kicking back from gauntlet
         ctx.strokeStyle = '#ffd166';
-        ctx.globalAlpha = fade * 0.72;
+        ctx.globalAlpha = fade * 0.75;
         ctx.lineWidth = 3;
         for (let i = -1; i <= 1; i++) {
           ctx.beginPath();
           ctx.moveTo(22, cy + i * 16);
-          ctx.lineTo(-24 - progress * 22, cy + i * 24);
+          ctx.lineTo(-24 - progress * 24, cy + i * 24);
           ctx.stroke();
         }
         break;
@@ -3809,7 +4193,8 @@ export class ArcadeRenderer {
         const magenta = isEx ? '#ffd700' : '#ff38c7';
         const cyan = '#00e5ff';
         const cy = isSweep ? -24 : isAir ? -58 : -86;
-        const beamReach = (isSuper ? 156 : isFireball ? 136 : isLight ? 92 : 122) * snap;
+        const thrust = 0.75 + 0.3 * Math.min(1, progress * 2.4);
+        const beamReach = (isSuper ? 156 : isFireball ? 136 : isLight ? 92 : 122) * snap * thrust;
 
         // Hexagonal plasma rail muzzle flare
         const muzzleX = 44;
@@ -3828,7 +4213,7 @@ export class ArcadeRenderer {
           const offset = (i - (streakCount - 1) / 2) * (isLight ? 11 : 14);
           const len = beamReach * (1 - Math.abs(offset) / 96);
           ctx.fillStyle = i % 2 === 0 ? violet : magenta;
-          ctx.globalAlpha = fade * 0.78;
+          ctx.globalAlpha = fade * 0.8;
           ctx.fillRect(muzzleX - 6, Math.round(cy + offset - 3), Math.round(len), i === Math.floor(streakCount / 2) ? 6 : 3);
         }
 
@@ -3839,7 +4224,7 @@ export class ArcadeRenderer {
 
         // Jagged electric lightning arc crackling over the plasma rail
         ctx.strokeStyle = cyan;
-        ctx.globalAlpha = fade * 0.9;
+        ctx.globalAlpha = fade * 0.92;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(muzzleX, cy);
@@ -3852,50 +4237,62 @@ export class ArcadeRenderer {
 
         // Sweeping violet crescent on melee kicks / sweeps / air attacks
         if (isSweep || isKick || isAir) {
-          ctx.globalAlpha = fade * 0.65;
+          const w = computeSmearArcWindow(-0.5, 0.75, progress);
+          ctx.globalAlpha = fade * 0.68;
           ctx.fillStyle = violet;
-          this.fillFacetedCrescent(ctx, 34, cy, 84 * snap, (isSweep ? 28 : 54) * snap, 56 * snap, (isSweep ? 16 : 34) * snap, -10, 0, -0.5, 0.75, 8);
+          this.fillFacetedCrescent(ctx, 34, cy, 84 * snap, (isSweep ? 28 : 54) * snap, 56 * snap, (isSweep ? 16 : 34) * snap, -10, 0, w.startAng, w.endAng, 8);
         }
         break;
       }
 
       case 'kage': {
-        // KAGE: emerald-lime twin-blade cross-slash smears
+        // KAGE: emerald-lime twin-blade progressive cross-slash smears
         const emerald = isEx ? '#ffd700' : '#10ff88';
         const lime = '#a8ff35';
         const indigo = '#5b4bff';
         const cy = isSweep ? -24 : isAir ? -56 : -84;
         const rx = (isSuper ? 116 : isLight ? 82 : 102) * snap;
         const ry = (isSuper ? 78 : isSweep ? 30 : 62) * snap;
+        const w = computeSmearArcWindow(-Math.PI * 0.52, Math.PI * 0.36, progress);
 
-        // Primary emerald kunai crescent (upper sweep)
-        ctx.globalAlpha = fade * 0.44;
+        // Primary emerald kunai crescent (sweeping arc)
+        ctx.globalAlpha = fade * 0.46;
         ctx.fillStyle = indigo;
-        this.fillFacetedCrescent(ctx, 26, cy - 6, rx, ry, rx * 0.66, ry * 0.64, -14, 4, -Math.PI * 0.52, Math.PI * 0.36, 9);
-        ctx.globalAlpha = fade * 0.84;
+        this.fillFacetedCrescent(ctx, 26, cy - 6, rx, ry, rx * 0.66, ry * 0.64, -14, 4, w.startAng, w.endAng, 9);
+        ctx.globalAlpha = fade * 0.86;
         ctx.fillStyle = emerald;
-        this.fillFacetedCrescent(ctx, 32, cy - 6, rx * 0.92, ry * 0.9, rx * 0.72, ry * 0.7, -8, 2, -Math.PI * 0.48, Math.PI * 0.32, 9);
+        this.fillFacetedCrescent(ctx, 32, cy - 6, rx * 0.92, ry * 0.9, rx * 0.72, ry * 0.7, -8, 2, w.startAng + 0.04, w.endAng, 9);
 
-        // Twin intersecting lime-white X cross-slash blades!
+        // Twin intersecting lime-white X cross-slash blades (blade 2 lags 1 frame for crisp twin-cut feel)
         const armX = (isSuper ? 92 : isLight ? 56 : 76) * snap;
         const armY = (isSweep ? 22 : isLight ? 36 : 54) * snap;
         const cx = 66;
+        const cut1 = Math.min(1, progress * 2.6 + 0.3);
+        const cut2 = Math.min(1, Math.max(0.18, (progress - 0.08) * 2.5 + 0.2));
 
         // Blade 1 (down-forward slash)
-        ctx.globalAlpha = fade * 0.88;
+        const b1x0 = cx - armX * 0.62;
+        const b1y0 = cy - armY;
+        const b1x1 = b1x0 + armX * 1.34 * cut1;
+        const b1y1 = b1y0 + armY * 2.0 * cut1;
+        ctx.globalAlpha = fade * 0.9;
         ctx.strokeStyle = emerald;
         ctx.lineWidth = isLight ? 7 : 10;
         ctx.beginPath();
-        ctx.moveTo(cx - armX * 0.62, cy - armY);
-        ctx.lineTo(cx + armX * 0.72, cy + armY);
+        ctx.moveTo(b1x0, b1y0);
+        ctx.lineTo(b1x1, b1y1);
         ctx.stroke();
 
         // Blade 2 (up-forward cross-slash)
+        const b2x0 = cx - armX * 0.56;
+        const b2y0 = cy + armY * 0.9;
+        const b2x1 = b2x0 + armX * 1.34 * cut2;
+        const b2y1 = b2y0 - armY * 1.8 * cut2;
         ctx.strokeStyle = lime;
         ctx.lineWidth = isLight ? 6 : 8.5;
         ctx.beginPath();
-        ctx.moveTo(cx - armX * 0.56, cy + armY * 0.9);
-        ctx.lineTo(cx + armX * 0.78, cy - armY * 0.9);
+        ctx.moveTo(b2x0, b2y0);
+        ctx.lineTo(b2x1, b2y1);
         ctx.stroke();
 
         // Razor white cores on both twin-blade cross cuts
@@ -3903,10 +4300,10 @@ export class ArcadeRenderer {
         ctx.strokeStyle = '#e8fff4';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.moveTo(cx - armX * 0.56, cy - armY * 0.92);
-        ctx.lineTo(cx + armX * 0.68, cy + armY * 0.92);
-        ctx.moveTo(cx - armX * 0.5, cy + armY * 0.84);
-        ctx.lineTo(cx + armX * 0.72, cy - armY * 0.84);
+        ctx.moveTo(b1x0 + 4, b1y0 + 3);
+        ctx.lineTo(b1x1 - 3, b1y1 - 3);
+        ctx.moveTo(b2x0 + 4, b2y0 - 3);
+        ctx.lineTo(b2x1 - 3, b2y1 + 3);
         ctx.stroke();
 
         // Crisp emerald pixel flecks
@@ -3920,7 +4317,7 @@ export class ArcadeRenderer {
       }
 
       case 'raja': {
-        // RAJA: golden-amber Muay Thai knee/kick crescent trails
+        // RAJA: golden-amber progressive Muay Thai knee/kick crescent trails
         const amber = isEx ? '#ffd700' : '#ff9500';
         const crimson = '#e62e3d';
         const coreCol = '#fff6c4';
@@ -3929,38 +4326,40 @@ export class ArcadeRenderer {
         const ry = (isSuper ? 84 : isSweep ? 32 : isKick ? 68 : 62) * snap;
         const sA = isSweep ? -0.2 : isKick ? -Math.PI * 0.62 : -Math.PI * 0.52;
         const eA = isSweep ? 0.55 : isKick ? Math.PI * 0.36 : Math.PI * 0.46;
+        const w = computeSmearArcWindow(sA, eA, progress);
 
         // Crimson Muay Thai wind-slice outer crescent
-        ctx.globalAlpha = fade * 0.45;
+        ctx.globalAlpha = fade * 0.48;
         ctx.fillStyle = crimson;
-        this.fillFacetedCrescent(ctx, 24, cy, rx, ry, rx * 0.54, ry * 0.54, -16, 0, sA, eA, 9);
+        this.fillFacetedCrescent(ctx, 24, cy, rx, ry, rx * 0.54, ry * 0.54, -16, 0, w.startAng, w.endAng, 9);
 
         // Golden-amber fiery shin/knee crescent body
-        ctx.globalAlpha = fade * 0.84;
+        ctx.globalAlpha = fade * 0.86;
         ctx.fillStyle = amber;
-        this.fillFacetedCrescent(ctx, 32, cy, rx * 0.9, ry * 0.88, rx * 0.64, ry * 0.62, -10, 0, sA + 0.06, eA - 0.06, 9);
+        this.fillFacetedCrescent(ctx, 32, cy, rx * 0.9, ry * 0.88, rx * 0.64, ry * 0.62, -10, 0, w.startAng + 0.04, w.endAng, 9);
 
         // Blazing white-gold leading strike edge
         ctx.globalAlpha = fade;
         ctx.fillStyle = coreCol;
-        this.fillFacetedCrescent(ctx, 38, cy, rx * 0.84, ry * 0.82, rx * 0.74, ry * 0.72, -4, 0, sA + 0.1, eA - 0.1, 8);
+        this.fillFacetedCrescent(ctx, 38, cy, rx * 0.84, ry * 0.82, rx * 0.74, ry * 0.72, -4, 0, w.startAng + 0.08, w.endAng, 8);
 
         // Fierce sweeping Muay Thai kinetic wind-ribbon streaks
         ctx.strokeStyle = '#ffd700';
-        ctx.globalAlpha = fade * 0.78;
+        ctx.globalAlpha = fade * 0.8;
         ctx.lineWidth = 3;
+        const ribbonReach = 0.7 + 0.32 * Math.min(1, progress * 2.2);
         for (let i = 0; i < 3; i++) {
           const sy = cy - 22 + i * 20;
           ctx.beginPath();
           ctx.moveTo(12, sy + 8);
-          ctx.lineTo(36 + rx * 0.78, sy - 6);
+          ctx.lineTo(12 + (24 + rx * 0.78) * ribbonReach, sy + 8 - 14 * ribbonReach);
           ctx.stroke();
         }
         break;
       }
 
       case 'kurogane': {
-        // KUROGANE: massive crimson-gold plasma odachi cleaves
+        // KUROGANE: massive crimson-gold progressive plasma odachi cleaves
         const crimson = '#ff1e42';
         const gold = '#f5b700';
         const coreCol = '#fff2f5';
@@ -3969,30 +4368,32 @@ export class ArcadeRenderer {
         const ry = (isSuper ? 114 : isSweep ? 38 : isLight ? 62 : 98) * snap;
         const sA = isSweep ? -0.24 : isAir ? -0.55 : -Math.PI * 0.62;
         const eA = isSweep ? 0.54 : isAir ? 1.25 : Math.PI * 0.52;
+        const w = computeSmearArcWindow(sA, eA, progress);
 
         // Colossal outer crimson plasma odachi aura
-        ctx.globalAlpha = fade * 0.46;
+        ctx.globalAlpha = fade * 0.48;
         ctx.fillStyle = crimson;
-        this.fillFacetedCrescent(ctx, 20, cy, rx, ry, rx * 0.62, ry * 0.6, -20, 0, sA, eA, 12);
+        this.fillFacetedCrescent(ctx, 20, cy, rx, ry, rx * 0.62, ry * 0.6, -20, 0, w.startAng, w.endAng, 12);
 
         // Blazing golden boss overdrive trim arc
-        ctx.globalAlpha = fade * 0.84;
+        ctx.globalAlpha = fade * 0.86;
         ctx.fillStyle = isEx || isSuper ? '#ffd700' : gold;
-        this.fillFacetedCrescent(ctx, 28, cy, rx * 0.93, ry * 0.91, rx * 0.72, ry * 0.7, -12, 0, sA + 0.04, eA - 0.04, 12);
+        this.fillFacetedCrescent(ctx, 28, cy, rx * 0.93, ry * 0.91, rx * 0.72, ry * 0.7, -12, 0, w.startAng + 0.03, w.endAng, 12);
 
         // Vivid scarlet inner blade wave
-        ctx.globalAlpha = fade * 0.9;
+        ctx.globalAlpha = fade * 0.92;
         ctx.fillStyle = '#ff3b6b';
-        this.fillFacetedCrescent(ctx, 34, cy, rx * 0.88, ry * 0.86, rx * 0.76, ry * 0.74, -8, 0, sA + 0.06, eA - 0.06, 11);
+        this.fillFacetedCrescent(ctx, 34, cy, rx * 0.88, ry * 0.86, rx * 0.76, ry * 0.74, -8, 0, w.startAng + 0.05, w.endAng, 11);
 
         // White-hot razor odachi cleave edge
         ctx.globalAlpha = fade;
         ctx.fillStyle = coreCol;
-        this.fillFacetedCrescent(ctx, 40, cy, rx * 0.86, ry * 0.84, rx * 0.79, ry * 0.77, -3, 0, sA + 0.09, eA - 0.09, 11);
+        this.fillFacetedCrescent(ctx, 40, cy, rx * 0.86, ry * 0.84, rx * 0.79, ry * 0.77, -3, 0, w.startAng + 0.08, w.endAng, 11);
 
-        // Crackling crimson & gold odachi sparks
-        for (let i = 0; i < (isLight ? 5 : 9); i++) {
-          const ang = sA + ((eA - sA) * i) / (isLight ? 5 : 9);
+        // Crackling crimson & gold odachi sparks along active sweep arc
+        const sparkCount = isLight ? 5 : 9;
+        for (let i = 0; i < sparkCount; i++) {
+          const ang = w.startAng + ((w.endAng - w.startAng) * i) / Math.max(1, sparkCount - 1);
           const dist = 0.82 + ((frameSeed + i * 7) % 5) * 0.06;
           const sx = Math.round(32 + Math.cos(ang) * rx * dist);
           const sy = Math.round(cy + Math.sin(ang) * ry * dist);
@@ -4354,12 +4755,14 @@ export class ArcadeRenderer {
   ): void {
     const cx = 44;
     const cy = crouching ? -56 : -94;
-    const r = impactFlash ? 46 : 36;
+    const pulse = 1 + Math.sin(this.animTick * 0.35) * 0.04;
+    const r = (impactFlash ? 46 : 36) * pulse;
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = impactFlash ? '#ffd700' : '#52ebff';
     ctx.fillStyle = impactFlash
-      ? 'rgba(130, 245, 255, 0.36)'
-      : 'rgba(0, 200, 255, 0.16)';
+      ? 'rgba(130, 245, 255, 0.34)'
+      : 'rgba(0, 200, 255, 0.14)';
     ctx.lineWidth = impactFlash ? 3.5 : 2;
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
@@ -4373,10 +4776,26 @@ export class ArcadeRenderer {
     ctx.fill();
     ctx.stroke();
 
+    // Subtle inner hex lattice spokes for sci-fi barrier readability
+    ctx.strokeStyle = impactFlash ? 'rgba(255, 245, 190, 0.72)' : 'rgba(110, 242, 255, 0.36)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.56, cy);
+    ctx.lineTo(cx + r * 0.56, cy);
+    ctx.moveTo(cx, cy - r * 0.78);
+    ctx.lineTo(cx, cy + r * 0.78);
+    ctx.stroke();
+
     if (impactFlash) {
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       this.strokePolygon(ctx, cx, cy, r * 0.72, 6, -Math.PI / 6);
+      // Forward deflection arc showing guard push
+      ctx.strokeStyle = '#ffd700';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cx - 4, cy, r * 0.94, -0.85, 0.85);
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -5112,13 +5531,29 @@ export class ArcadeRenderer {
                 : 36;
         const size = baseSize * ci.sparkScale;
         const rot = (sp.seed % 360) * (Math.PI / 180);
+        ctx.globalCompositeOperation = 'lighter';
+
+        // 0. Tight additive impact core bloom on early frames (no shadowBlur, crisp on mobile)
+        if (t < 0.42) {
+          const bloomFade = 1 - t / 0.42;
+          ctx.fillStyle = sp.color;
+          ctx.globalAlpha = bloomFade * 0.32;
+          ctx.beginPath();
+          ctx.arc(0, 0, size * (0.58 + t * 0.45), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.globalAlpha = bloomFade * 0.65;
+          ctx.beginPath();
+          ctx.arc(0, 0, size * 0.24 * bloomFade + 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         // 1. Expanding outer accent shock ring + combo-escalated concentric shockwaves
         const ringCount = Math.max(1, ci.shockwaveRings);
         for (let rIdx = 0; rIdx < ringCount; rIdx++) {
           const ringScale = ci.shockwaveScale * (1 - rIdx * 0.16);
           ctx.strokeStyle = rIdx === 0 ? sp.color : ci.primaryColor;
-          ctx.globalAlpha = alpha * (rIdx === 0 ? 0.92 : 0.65);
+          ctx.globalAlpha = alpha * (rIdx === 0 ? 0.94 : 0.68);
           ctx.lineWidth = (sp.strength === 'light' ? 3 : 4.5) * (1 - t * 0.55) * (rIdx === 0 ? 1 : 0.72);
           ctx.beginPath();
           ctx.arc(0, 0, size * ringScale * (0.34 + t * 0.92), 0, Math.PI * 2);
@@ -5127,25 +5562,27 @@ export class ArcadeRenderer {
 
         if (t < 0.72) {
           ctx.strokeStyle = '#ffffff';
-          ctx.globalAlpha = (1 - t / 0.72) * 0.85;
-          ctx.lineWidth = 2.5 * (1 - t * 0.5);
+          ctx.globalAlpha = (1 - t / 0.72) * 0.9;
+          ctx.lineWidth = 2.6 * (1 - t * 0.5);
           ctx.beginPath();
-          ctx.arc(0, 0, size * (0.18 + t * 0.62), 0, Math.PI * 2);
+          ctx.arc(0, 0, size * (0.18 + t * 0.64), 0, Math.PI * 2);
           ctx.stroke();
         }
 
         // 2. Radial anime impact streaks (tapered needle rays exploding outward)
-        const streakCount =
-          (sp.strength === 'super' ? 12 : sp.strength === 'light' ? 6 : 9) + ci.sparkStreakBonus;
+        const streakCount = Math.min(
+          16,
+          (sp.strength === 'super' ? 12 : sp.strength === 'light' ? 6 : 9) + ci.sparkStreakBonus,
+        );
         for (let i = 0; i < streakCount; i++) {
           const ang = rot + (i * Math.PI * 2) / streakCount + ((sp.seed >> (i % 8)) & 3) * 0.08;
-          const innerR = size * (0.24 + t * 0.68);
-          const outerR = size * (0.68 + ((i % 3) * 0.24) + t * 1.15);
-          const halfW = (i % 2 === 0 ? 3.5 : 2.2) * (1 - t * 0.7);
+          const innerR = size * (0.22 + t * 0.7);
+          const outerR = size * (0.72 + ((i % 3) * 0.24) + t * 1.18);
+          const halfW = (i % 2 === 0 ? 3.6 : 2.2) * (1 - t * 0.72);
           const nx = -Math.sin(ang) * halfW;
           const ny = Math.cos(ang) * halfW;
           ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffe885' : sp.color;
-          ctx.globalAlpha = alpha * (i % 2 === 0 ? 0.95 : 0.8);
+          ctx.globalAlpha = alpha * (i % 2 === 0 ? 0.95 : 0.82);
           ctx.beginPath();
           ctx.moveTo(Math.cos(ang) * innerR + nx, Math.sin(ang) * innerR + ny);
           ctx.lineTo(Math.cos(ang) * outerR, Math.sin(ang) * outerR);
@@ -5155,12 +5592,12 @@ export class ArcadeRenderer {
         }
 
         // 3. Crisp anime starburst flash core
-        ctx.fillStyle = t < 0.3 ? '#ffffff' : '#ffe885';
+        ctx.fillStyle = t < 0.34 ? '#ffffff' : '#ffe885';
         ctx.globalAlpha = alpha;
         const spikes = sp.strength === 'light' ? 6 : 8;
         ctx.beginPath();
         for (let i = 0; i < spikes * 2; i++) {
-          const r = i % 2 === 0 ? size * (0.56 + t * 0.55) : size * 0.16;
+          const r = i % 2 === 0 ? size * (0.58 + t * 0.52) : size * 0.15;
           const a = rot + (i * Math.PI) / spikes;
           const px = Math.cos(a) * r;
           const py = Math.sin(a) * r;
@@ -5170,22 +5607,31 @@ export class ArcadeRenderer {
         ctx.closePath();
         ctx.fill();
 
-        // 4. Directional main anime slash flare
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = sp.strength === 'light' ? 3 : 4.5;
-        const slashLen = size * (0.95 + t * 0.85);
+        // 4. Tapered directional anime impact slash flare (razor diamond lance)
+        const slashLen = size * (1.02 + t * 0.88);
+        const slashW = (sp.strength === 'light' ? 3.5 : 5.5) * (1 - t * 0.65);
         const tilt = sp.facing * 0.42;
+        const ct = Math.cos(tilt);
+        const st = Math.sin(tilt);
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = alpha;
         ctx.beginPath();
-        ctx.moveTo(-Math.cos(tilt) * slashLen, -Math.sin(tilt) * slashLen);
-        ctx.lineTo(Math.cos(tilt) * slashLen, Math.sin(tilt) * slashLen);
-        ctx.stroke();
+        ctx.moveTo(-ct * slashLen, -st * slashLen);
+        ctx.lineTo(-st * slashW, ct * slashW);
+        ctx.lineTo(ct * slashLen, st * slashLen);
+        ctx.lineTo(st * slashW, -ct * slashW);
+        ctx.closePath();
+        ctx.fill();
 
         // 5. Multi-particle directional hit sparks spraying in knockback direction with arc
-        const particleCount =
-          sp.strength === 'super' ? 14 : sp.strength === 'light' ? 7 : 10;
+        const particleCount = Math.min(
+          18,
+          (sp.strength === 'super' ? 14 : sp.strength === 'light' ? 7 : 10) +
+            Math.min(4, ci.sparkParticleBonus),
+        );
         for (let i = 0; i < particleCount; i++) {
           const spread = ((i / Math.max(1, particleCount - 1)) - 0.5) * 1.65;
-          const speed = size * (0.7 + ((sp.seed + i * 37) % 10) * 0.14);
+          const speed = size * (0.72 + ((sp.seed + i * 37) % 10) * 0.14);
           const dirX = sp.facing * Math.cos(spread);
           const dirY = Math.sin(spread) - 0.18;
           const px = dirX * speed * (0.25 + t * 1.45);
@@ -5196,25 +5642,59 @@ export class ArcadeRenderer {
           ctx.fillRect(Math.round(px) - 2, Math.round(py) - 2, sz, sz);
         }
       } else if (sp.type === 'parrySpark' || sp.type === 'parry') {
-        // Crisp expanding cyan/gold geometric ring + 4-point star flash (3rd Strike style!)
-        const rOuter = 20 + t * 76;
-        const rInner = 12 + t * 48;
+        // Crisp 3rd-Strike-inspired anamorphic cyan/gold parry lens-flare + counter-rotating geometric rings
+        const rOuter = 20 + t * 78;
+        const rInner = 12 + t * 50;
+        ctx.globalCompositeOperation = 'lighter';
+
+        // Crisp cyan core bloom on early frames
+        if (t < 0.45) {
+          const cf = 1 - t / 0.45;
+          ctx.fillStyle = '#00f5ff';
+          ctx.globalAlpha = cf * 0.36;
+          ctx.beginPath();
+          ctx.arc(0, 0, 44 * (0.6 + t * 0.8), 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Anamorphic horizontal & vertical lens-flare cross (unmistakable parry read!)
+        const flareW = 94 * (0.45 + (1 - t) * 0.85);
+        const flareH = 6 * (1 - t * 0.7);
+        ctx.fillStyle = '#00f5ff';
+        ctx.globalAlpha = alpha * 0.75;
+        ctx.beginPath();
+        ctx.moveTo(-flareW, 0);
+        ctx.lineTo(0, -flareH);
+        ctx.lineTo(flareW, 0);
+        ctx.lineTo(0, flareH);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.moveTo(-flareW * 0.72, 0);
+        ctx.lineTo(0, -flareH * 0.45);
+        ctx.lineTo(flareW * 0.72, 0);
+        ctx.lineTo(0, flareH * 0.45);
+        ctx.closePath();
+        ctx.fill();
 
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = '#00f5ff';
-        ctx.lineWidth = 4 * (1 - t * 0.5);
-        this.strokePolygon(ctx, 0, 0, rOuter, 8, Math.PI / 8);
+        ctx.lineWidth = 4.2 * (1 - t * 0.5);
+        this.strokePolygon(ctx, 0, 0, rOuter, 8, Math.PI / 8 - t * 0.35);
 
         ctx.strokeStyle = '#ffd700';
-        ctx.lineWidth = 2.5 * (1 - t * 0.4);
-        this.strokePolygon(ctx, 0, 0, rInner, 4, t * 0.7);
+        ctx.lineWidth = 2.8 * (1 - t * 0.4);
+        this.strokePolygon(ctx, 0, 0, rInner, 4, t * 0.85);
 
         // Bright 4-point geometric star flash
-        const starR = 54 * (1 - t * 0.55);
-        ctx.fillStyle = t < 0.35 ? '#ffffff' : '#aefbff';
+        const starR = 58 * (1 - t * 0.52);
+        ctx.fillStyle = t < 0.4 ? '#ffffff' : '#aefbff';
         ctx.beginPath();
         for (let i = 0; i < 8; i++) {
-          const r = i % 2 === 0 ? starR : starR * 0.2;
+          const r = i % 2 === 0 ? starR : starR * 0.18;
           const a = (i * Math.PI) / 4;
           const px = Math.cos(a) * r;
           const py = Math.sin(a) * r;
@@ -5224,16 +5704,17 @@ export class ArcadeRenderer {
         ctx.closePath();
         ctx.fill();
 
-        // Golden glint diamonds flying outward
-        for (let i = 0; i < 4; i++) {
-          const a = (i * Math.PI) / 2 + Math.PI / 4;
-          const d = 16 + t * 66;
+        // Golden & cyan glint diamonds flying outward
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3 + Math.PI / 6;
+          const d = 18 + t * 70;
           ctx.fillStyle = i % 2 === 0 ? '#ffd700' : '#00f5ff';
           ctx.fillRect(Math.round(Math.cos(a) * d) - 2, Math.round(Math.sin(a) * d) - 2, 5, 5);
         }
       } else if (sp.type === 'throwTech') {
         // Sharp metallic amber/white X-clash burst!
         const arm = 24 + t * 56;
+        ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
 
         // Metallic amber shock ring
@@ -5272,6 +5753,7 @@ export class ArcadeRenderer {
       } else if (sp.type === 'wallBounce') {
         // Vertical impact shockwave + jagged crack lines along the stage wall!
         const dir = sp.facing; // Points inward away from wall
+        ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
 
         // Tall vertical shockwave arc along the wall plane
@@ -5315,36 +5797,63 @@ export class ArcadeRenderer {
           ctx.fillRect(Math.round(vx), Math.round(vy), 5, 5);
         }
       } else if (sp.type === 'counter') {
-        // Crimson/gold high-impact ring burst for COUNTER HIT!
-        const r1 = 22 + t * 88;
-        const r2 = 14 + t * 56;
-        ctx.globalAlpha = alpha;
+        // Dramatic crimson/gold high-impact elliptical shock-ring + razor needles for COUNTER HIT!
+        const r1 = 24 + t * 94;
+        const r2 = 15 + t * 62;
+        ctx.globalCompositeOperation = 'lighter';
 
+        if (t < 0.35) {
+          const cf = 1 - t / 0.35;
+          ctx.fillStyle = '#ff2244';
+          ctx.globalAlpha = cf * 0.34;
+          ctx.beginPath();
+          ctx.arc(0, 0, 50 * (0.6 + t), 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.globalAlpha = alpha;
         ctx.strokeStyle = '#ff2244';
-        ctx.lineWidth = 5 * (1 - t * 0.5);
+        ctx.lineWidth = 5.5 * (1 - t * 0.5);
         ctx.beginPath();
-        ctx.arc(0, 0, r1, 0, Math.PI * 2);
+        ctx.ellipse(0, 0, r1 * 1.12, r1 * 0.84, -0.18, 0, Math.PI * 2);
         ctx.stroke();
 
         ctx.strokeStyle = '#ffd700';
-        ctx.lineWidth = 3 * (1 - t * 0.45);
+        ctx.lineWidth = 3.2 * (1 - t * 0.45);
         ctx.beginPath();
         ctx.arc(0, 0, r2, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Sharp crimson-gold radial needles
-        ctx.strokeStyle = t < 0.3 ? '#ffffff' : '#ff4d5a';
-        ctx.lineWidth = 3;
-        for (let i = 0; i < 8; i++) {
-          const a = (i * Math.PI) / 4 + 0.2;
+        if (t < 0.55) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.globalAlpha = (1 - t / 0.55) * 0.9;
+          ctx.lineWidth = 2.2;
           ctx.beginPath();
-          ctx.moveTo(Math.cos(a) * (r2 * 0.45), Math.sin(a) * (r2 * 0.45));
-          ctx.lineTo(Math.cos(a) * (r1 * 1.12), Math.sin(a) * (r1 * 1.12));
+          ctx.arc(0, 0, r2 * 0.64, 0, Math.PI * 2);
           ctx.stroke();
+        }
+
+        // Sharp crimson-gold tapered radial needles
+        for (let i = 0; i < 10; i++) {
+          const a = (i * Math.PI * 2) / 10 + 0.18;
+          const inR = r2 * 0.42;
+          const outR = r1 * (i % 2 === 0 ? 1.24 : 0.98);
+          const w = (i % 2 === 0 ? 3.5 : 2.2) * (1 - t * 0.65);
+          const nx = -Math.sin(a) * w;
+          const ny = Math.cos(a) * w;
+          ctx.fillStyle = t < 0.3 ? '#ffffff' : i % 2 === 0 ? '#ffd700' : '#ff3b52';
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * inR + nx, Math.sin(a) * inR + ny);
+          ctx.lineTo(Math.cos(a) * outR, Math.sin(a) * outR);
+          ctx.lineTo(Math.cos(a) * inR - nx, Math.sin(a) * inR - ny);
+          ctx.closePath();
+          ctx.fill();
         }
       } else if (sp.type === 'exFlash') {
         // Blazing golden EX activation burst
         const r = 18 + t * 72;
+        ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = '#ffd700';
         ctx.lineWidth = 4 * (1 - t * 0.5);
@@ -5357,6 +5866,7 @@ export class ArcadeRenderer {
       } else if (sp.type === 'armorHit') {
         // Heavy amber metallic armor absorption spark
         const r = 16 + t * 44;
+        ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = '#ffb703';
         ctx.lineWidth = 3.5;
@@ -5365,21 +5875,40 @@ export class ArcadeRenderer {
         ctx.lineWidth = 2;
         this.strokeHexagon(ctx, 0, 0, r * 0.6);
       } else if (sp.type === 'blockSpark') {
-        // Crisp cyan & gold hexagonal guard barrier rings + deflecting guard sparks
+        // Crisp cyan & gold hexagonal guard barrier rings + directional deflection arc + guard sparks
         const r1 = 22 + t * 48;
         const r2 = 13 + t * 30;
-        ctx.strokeStyle = t < 0.25 ? '#ffffff' : '#4de8ff';
+        ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
-        ctx.lineWidth = 3.5 * (1 - t * 0.4);
+
+        if (t < 0.35) {
+          ctx.fillStyle = '#4de8ff';
+          ctx.globalAlpha = (1 - t / 0.35) * 0.28;
+          ctx.beginPath();
+          ctx.arc(0, 0, 32 * (0.7 + t * 0.6), 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = t < 0.28 ? '#ffffff' : '#4de8ff';
+        ctx.lineWidth = 3.6 * (1 - t * 0.4);
         this.strokeHexagon(ctx, 0, 0, r1);
         ctx.strokeStyle = '#ffd700';
         ctx.lineWidth = 2.5 * (1 - t * 0.35);
         this.strokePolygon(ctx, 0, 0, r2, 6, Math.PI / 6);
 
+        // Directional shield deflection arc curving along block impact plane
+        const deflectCenterAng = sp.facing >= 0 ? Math.PI : 0;
+        ctx.strokeStyle = '#8ef5ff';
+        ctx.lineWidth = 3 * (1 - t * 0.45);
+        ctx.beginPath();
+        ctx.arc(0, 0, r1 * 0.88, deflectCenterAng - 0.9, deflectCenterAng + 0.9);
+        ctx.stroke();
+
         // Crisp 4-point cyan/gold guard glint cross
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2.5;
-        const cl = 26 * (1 - t * 0.45);
+        const cl = 28 * (1 - t * 0.45);
         ctx.beginPath();
         ctx.moveTo(-cl, 0);
         ctx.lineTo(cl, 0);
@@ -5389,7 +5918,8 @@ export class ArcadeRenderer {
 
         // Directional deflecting cyan & gold guard pixel sparks
         for (let i = 0; i < 8; i++) {
-          const ang = (i * Math.PI) / 4 + 0.3;
+          const fan = ((i / 7) - 0.5) * 2.4;
+          const ang = deflectCenterAng + fan;
           const dist = 16 + t * (48 + (i % 3) * 14);
           ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffd700' : '#4de8ff';
           ctx.fillRect(
