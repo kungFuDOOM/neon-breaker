@@ -7,9 +7,9 @@ import {
   decodeMatchClient, encode, MAX_MATCH_MESSAGE, RELAYED_TYPES,
   type MatchClientMsg, type Slot,
 } from '../../src/multiplayer/shared/protocol';
-import type { Env } from './env';
+import { LOBBY_NAME, type Env } from './env';
 import {
-  armRematch, initMatch, nextAlarm, onAlarm, onDesync, onDisconnect, onJoin, onLeave, onPick, onRematch, onResult,
+  armRematch, closeMatch, initMatch, nextAlarm, onAlarm, onDesync, onDisconnect, onJoin, onLeave, onPick, onRematch, onResult,
   type Effect, type InitSeat, type MatchState,
 } from './matchLogic';
 import { MATCH_LIMIT, MAX_VIOLATIONS, TokenBucket } from './ratelimit';
@@ -42,6 +42,19 @@ export class MatchDO extends DurableObject<Env> {
     if (this.st) return;
     this.st = initMatch(args.room, args.friend, [{ ticket: args.tickets[0] }, { ticket: args.tickets[1] }] as [InitSeat, InitSeat], Date.now());
     await this.save();
+  }
+
+  /** RPC from LobbyDO (moderation list): current phase and how many players are connected. */
+  async status(): Promise<{ phase: string; players: number } | null> {
+    if (!this.st) return null;
+    return { phase: this.st.phase, players: ([0, 1] as Slot[]).filter((s) => this.socketFor(s) !== null).length };
+  }
+
+  /** RPC from LobbyDO: a moderator terminates the match. Both players get `closed` with reason `closed_by_mod`. */
+  async adminClose(): Promise<boolean> {
+    if (!this.st || this.st.phase === 'closed') return false;
+    await this.run(closeMatch(this.st, 'closed_by_mod'), Date.now());
+    return true;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -175,6 +188,13 @@ export class MatchDO extends DurableObject<Env> {
       }
     }
     await this.save();
+    if (this.st?.phase === 'closed') await this.tellLobbyClosed();
+  }
+
+  /** Lets the lobby drop this match from its active list (best effort; the lobby also re-checks status on demand). */
+  private async tellLobbyClosed(): Promise<void> {
+    if (!this.st) return;
+    try { await this.env.LOBBY.get(this.env.LOBBY.idFromName(LOBBY_NAME)).matchEnded(this.st.room); } catch { /* best effort */ }
   }
 
   private finalize(e: Extract<Effect, { k: 'finalize' }>, now: number): void {

@@ -165,6 +165,7 @@ export class OnlineMatch {
       no_show: 'Your opponent did not show up.',
       done: '',
       error: 'The match ended unexpectedly.',
+      closed_by_mod: 'This match was closed by a moderator.',
     };
     this.finish(notes[reason] ?? '');
   }

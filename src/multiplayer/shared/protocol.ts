@@ -58,7 +58,7 @@ export type LobbyServerMsg =
   | { t: 'queue_left' }
   | { t: 'queue_timeout' }
   | { t: 'room_created'; code: string; ttlMs: number }
-  | { t: 'room_closed'; reason: 'expired' | 'cancelled' }
+  | { t: 'room_closed'; reason: 'expired' | 'cancelled' | 'closed_by_mod' }
   | { t: 'matched'; room: string; ticket: string; slot: Slot; friend: boolean }
   | { t: 'error'; code: ErrorCode; msg: string };
 
@@ -74,6 +74,9 @@ export type ErrorCode =
   | 'rate_limited'
   | 'too_large'
   | 'not_ready'
+  | 'banned'
+  | 'maintenance'
+  | 'removed_by_mod'
   | 'internal';
 
 export type MatchPhase = 'waiting' | 'select' | 'countdown' | 'playing' | 'results' | 'closed';
@@ -98,7 +101,7 @@ export type MatchServerMsg =
   | { t: 'inlog'; c: Array<[number, number]>; u: number };
 
 export type FinalReason = 'ko' | 'forfeit' | 'void';
-export type CloseReason = 'declined' | 'timeout' | 'opponent_left' | 'no_show' | 'done' | 'error';
+export type CloseReason = 'declined' | 'timeout' | 'opponent_left' | 'no_show' | 'done' | 'error' | 'closed_by_mod';
 
 export const RELAYED_TYPES = ['in', 'hb', 'ck', 'need', 'inlog'] as const;
 

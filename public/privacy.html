@@ -159,8 +159,18 @@
           The server does not keep a persistent player ID, a handle, a match history,
           or any record of who played whom. Like any internet service, Cloudflare
           processes your IP address and basic connection metadata to deliver the
-          connection. The game does not use your IP address to identify you and does
-          not store it in the multiplayer database.
+          connection. The game does not use your IP address to identify you and never
+          stores it in readable form.
+        </p>
+        <p>
+          <strong>Abuse prevention</strong>: to keep online play safe, a KungFuDOOM
+          moderator can block a connection that is being abusive. If that happens, the
+          server keeps a one-way salted hash of the IP address (never the address
+          itself) together with a short moderator note and the date. The hash is kept
+          only until the block is lifted or expires, and it cannot be used to recover
+          your address. While you are connected, the same hash is held in memory only
+          for as long as your connection stays open. Moderators can also pause online
+          play for maintenance.
         </p>
         <p>
           Online data is used only to run matchmaking and matches. It is not sold, not
@@ -195,7 +205,8 @@
           You can play entirely offline and never connect. You can stop using the game
           at any time by closing the browser tab or deleting the iOS app. Because the
           server keeps no player profile or history, there is no online record to
-          delete.
+          delete (apart from a hashed block, if one was applied, which expires or is
+          lifted).
         </p>
         <h2>Contact</h2>
         <p>
