@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { ROSTER_ORDER } from './fighters';
+import { STAGE_ORDER } from './stages';
 import {
+  getTitleBackdropStage,
   getTitlePair,
+  getTitleStageForPair,
   TITLE_PAIRS,
   TITLE_ROTATION_INTERVAL_MS,
 } from './titleRotation';
+
+const stageBackdropFiles = import.meta.glob('../../public/sprites/stage_*.jpg');
 
 describe('titleRotation', () => {
   it('uses a 5 second interval', () => {
@@ -39,5 +44,28 @@ describe('titleRotation', () => {
       expect([a.left, a.right]).not.toContain(b.left);
       expect([a.left, a.right]).not.toContain(b.right);
     }
+  });
+
+  it('resolves every left fighter to a valid home stage with an existing backdrop', () => {
+    for (const pair of TITLE_PAIRS) {
+      const stage = getTitleBackdropStage(pair.left);
+      expect(STAGE_ORDER).toContain(stage.id);
+      expect(stage.homeFighterId).toBe(pair.left);
+      expect('../../public/' + stage.imageFile in stageBackdropFiles, stage.imageFile).toBe(true);
+    }
+  });
+
+  it('opens on the Neo Tokyo rooftop for kael', () => {
+    expect(getTitleBackdropStage('kael').id).toBe('neon_rooftop');
+    expect(getTitleStageForPair(0).id).toBe('neon_rooftop');
+  });
+
+  it('follows the left fighter across the rotation and wraps', () => {
+    const len = TITLE_PAIRS.length;
+    for (let i = 0; i < len; i++) {
+      expect(getTitleStageForPair(i)).toBe(getTitleBackdropStage(TITLE_PAIRS[i].left));
+    }
+    expect(getTitleStageForPair(len)).toBe(getTitleStageForPair(0));
+    expect(getTitleStageForPair(-1)).toBe(getTitleStageForPair(len - 1));
   });
 });

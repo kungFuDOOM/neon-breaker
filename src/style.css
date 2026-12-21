@@ -1004,19 +1004,44 @@ body {
   isolation: isolate;
 }
 
-.splash-bg-img {
+.splash-stage-bg {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 45%;
-  opacity: 0.44;
-  transform: scale(1.03);
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 74%;
   pointer-events: none;
   z-index: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+}
+
+.splash-stage-layer {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center 45%;
+  background-repeat: no-repeat;
+  opacity: 0;
+  z-index: 0;
+}
+
+.splash-stage-layer.is-prev {
+  opacity: 0.85;
+  z-index: 1;
+}
+
+.splash-stage-layer.is-active {
+  opacity: 0.85;
+  z-index: 2;
+  transition: opacity 560ms ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-stage-layer.is-active {
+    transition-duration: 200ms;
+  }
 }
 
 .splash-vignette {
@@ -1027,9 +1052,9 @@ body {
     radial-gradient(circle at 80% 50%, rgba(0, 229, 255, 0.22) 0%, transparent 46%),
     linear-gradient(
       180deg,
-      rgba(4, 6, 16, 0.84) 0%,
-      rgba(6, 10, 26, 0.48) 38%,
-      rgba(5, 8, 22, 0.72) 72%,
+      rgba(4, 6, 16, 0.62) 0%,
+      rgba(6, 10, 26, 0.26) 38%,
+      rgba(5, 8, 22, 0.66) 72%,
       rgba(4, 6, 15, 0.96) 100%
     );
   pointer-events: none;

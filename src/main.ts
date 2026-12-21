@@ -14,7 +14,8 @@ import {
 } from './engine/fighters';
 import { GameMode, GamepadMenuAction, InputManager } from './engine/input';
 import { ArcadeRenderer } from './engine/renderer';
-import { getTitlePair, TITLE_ROTATION_INTERVAL_MS } from './engine/titleRotation';
+import { getTitlePair, getTitleStageForPair, TITLE_ROTATION_INTERVAL_MS } from './engine/titleRotation';
+import { TitleBackdrop } from './ui/titleBackdrop';
 import { cycleStageId, getStageDef, STAGE_LIST } from './engine/stages';
 import {
   createEmptyInput,
@@ -41,6 +42,7 @@ interface TitleRotation {
   phase: 'idle' | 'out' | 'in';
   phaseStartMs: number;
   nextSwapMs: number;
+  backdrop: TitleBackdrop;
 }
 
 const TITLE_SWAP_OUT_MS = 260;
@@ -668,18 +670,26 @@ class NeonBreakerApp {
     }
   }
 
+  private clearTitleRotation(): void {
+    this.titleRot?.backdrop.dispose();
+    this.titleRot = null;
+  }
+
   private updateTitleRotation(refs: ReturnType<ArcadeHud['getPreviewCanvases']>): void {
     const left = refs.splashLeft;
     const right = refs.splashRight;
     if (!left || !right) {
-      this.titleRot = null;
+      this.clearTitleRotation();
       return;
     }
     const now = performance.now();
     let rot = this.titleRot;
     // Splash DOM was (re)built: start fresh on the first pair.
     if (!rot || rot.leftCanvas !== left || rot.rightCanvas !== right) {
+      this.clearTitleRotation();
+      const splashRoot = left.closest('#splash-screen') ?? left.ownerDocument;
       rot = this.titleRot = {
+        backdrop: new TitleBackdrop(splashRoot, getTitleStageForPair(0).id),
         leftCanvas: left,
         rightCanvas: right,
         index: 0,
@@ -696,6 +706,7 @@ class NeonBreakerApp {
       rot.phase = 'out';
       rot.phaseStartMs = now;
       this.setTitleSwapClass(rot, 'swap-out');
+      rot.backdrop.show(getTitleStageForPair(rot.index + 1).id);
     } else if (rot.phase === 'out' && now - rot.phaseStartMs >= TITLE_SWAP_OUT_MS) {
       rot.index += 1;
       this.applyTitlePair(rot);
@@ -711,7 +722,7 @@ class NeonBreakerApp {
 
   private renderLivePreviews(): void {
     if (this.screen !== 'title' || this.showMoveList) {
-      this.titleRot = null;
+      this.clearTitleRotation();
     }
     if (this.showMoveList) return;
     const refs = this.hud.getPreviewCanvases();

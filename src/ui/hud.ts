@@ -2,6 +2,7 @@ import { AiDifficulty } from '../engine/ai';
 import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import { STAGE_LIST } from '../engine/stages';
+import { getTitleStageForPair } from '../engine/titleRotation';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
 import {
   FighterDefinition,
@@ -1057,12 +1058,13 @@ export class ArcadeHud {
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop splash-backdrop">
         <div id="splash-screen" class="splash-screen ${config.preloadReady ? 'is-ready' : ''}">
-          <img
-            class="splash-bg-img"
-            src="${base}sprites/stage_neon_rooftop.jpg?v=${SPRITE_ASSET_VERSION}"
-            alt=""
-            draggable="false"
-          />
+          <div class="splash-stage-bg" aria-hidden="true">
+            <div
+              class="splash-stage-layer is-active"
+              style="background-image:url('${base}${getTitleStageForPair(0).imageFile}?v=${SPRITE_ASSET_VERSION}')"
+            ></div>
+            <div class="splash-stage-layer"></div>
+          </div>
           <div class="splash-vignette" aria-hidden="true"></div>
           <div class="splash-scanlines" aria-hidden="true"></div>
 
