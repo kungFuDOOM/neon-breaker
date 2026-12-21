@@ -40,3 +40,13 @@ export function corsHeaders(origin: string | null, extra: string[] = []): Record
   }
   return headers;
 }
+
+/** Admin routes only: additionally allow POST and the Authorization header (same origin allow-list). */
+export function adminCorsHeaders(origin: string | null, extra: string[] = []): Record<string, string> {
+  const headers = corsHeaders(origin, extra);
+  if (headers['Access-Control-Allow-Origin']) {
+    headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
+  }
+  return headers;
+}

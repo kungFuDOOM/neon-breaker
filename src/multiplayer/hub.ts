@@ -7,7 +7,7 @@ import type { ServerUrls } from './config';
 import { parseRoomCode } from './shared/roomCode';
 import { canShare, copyText, esc, shareText } from './ui';
 
-type Screen = 'connecting' | 'unavailable' | 'menu' | 'join' | 'searching' | 'room';
+type Screen = 'connecting' | 'unavailable' | 'blocked' | 'menu' | 'join' | 'searching' | 'room';
 type Msg = { t: string } & Record<string, unknown>;
 
 export class OnlineHub {
@@ -59,6 +59,7 @@ export class OnlineHub {
 
   private onClosed(conn: Conn): void {
     if (this.disposed || conn !== this.conn || this.match) return;
+    if (this.screen === 'blocked') return; // the server told us why (banned); keep that message
     this.stopSearchTimer();
     this.notice = 'Connection lost.';
     this.go('unavailable');
@@ -79,7 +80,7 @@ export class OnlineHub {
         break;
       case 'room_created': this.roomCode = m.code as string; this.go('room'); break;
       case 'room_closed':
-        this.notice = m.reason === 'expired' ? 'Your room expired.' : '';
+        this.notice = m.reason === 'expired' ? 'Your room expired.' : m.reason === 'closed_by_mod' ? 'Your room was closed by a moderator.' : '';
         if (this.screen === 'room') this.go('menu');
         break;
       case 'matched': this.onMatched(m as unknown as MatchedInfo); break;
@@ -89,8 +90,10 @@ export class OnlineHub {
   }
 
   private onError(m: { code: string; msg: string }): void {
-    this.notice = m.msg;
+    // Unknown/new codes (older clients) fall through to showing the server's message, so they degrade gracefully.
+    this.notice = m.msg || (m.code === 'maintenance' ? 'Online play is paused for maintenance.' : '');
     if (m.code === 'bad_version') { this.go('unavailable'); return; }
+    if (m.code === 'banned') { this.stopSearchTimer(); this.go('blocked'); return; }
     if (this.screen === 'searching') { this.stopSearchTimer(); this.go('menu'); }
     else this.render();
   }
@@ -178,6 +181,10 @@ export class OnlineHub {
           <p class="nbo-sub">${this.server ? 'The multiplayer server could not be reached. Check your connection and try again.' : 'Online multiplayer is not set up in this build.'}
           <br/>All offline modes still work.</p>
           <div class="nbo-row">${this.server ? '<button class="nbo-btn nbo-primary" data-act="retry">TRY AGAIN</button>' : ''}<button class="nbo-btn" data-act="exit">BACK TO MENU</button></div>`;
+      case 'blocked':
+        return `<h2 class="nbo-h2">ONLINE PLAY IS RESTRICTED</h2>
+          <p class="nbo-sub">Online play isn\u2019t available for your connection right now.<br/>All offline modes still work.</p>
+          <div class="nbo-row"><button class="nbo-btn" data-act="exit">BACK TO MENU</button></div>`;
       case 'menu':
         return `<div class="nbo-modes">
             <button class="nbo-mode" data-act="create"><b>MAKE A ROOM</b><span>Get a code to share with a friend.</span></button>

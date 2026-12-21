@@ -57,6 +57,12 @@ export class Store {
       code: String(r.code), hostCid: String(r.host_cid),
     }));
   }
+  /** Rooms that have not passed their TTL yet (an expired one may linger until the next alarm). */
+  openRooms(now: number): Array<{ code: string; hostCid: string; created: number }> {
+    return this.sql.exec('SELECT code, host_cid, created FROM rooms WHERE created >= ? ORDER BY created DESC', now - ROOM_TTL_MS).toArray().map((r) => ({
+      code: String(r.code), hostCid: String(r.host_cid), created: num(r.created),
+    }));
+  }
   oldestRoomCreated(): number | null {
     const r = this.sql.exec('SELECT MIN(created) AS c FROM rooms').toArray()[0];
     return r && r.c != null ? num(r.c) : null;
