@@ -541,6 +541,11 @@ export interface FighterState {
   lightChainCount: number;
   /** Tracks crouching Down+X -> Down+X chain hits (capped at 2). */
   crouchLightChainCount: number;
+  /**
+   * Position of the current normal within its chain (1 = opener, 2 = second link, ...; 0 = not a
+   * chain move). Presentation only: written when a move starts, never read by the simulation.
+   */
+  chainLink?: number;
   /** Tracks special-to-special cancels used in the current combo chain (prevents infinites). */
   specialCancelsUsed: number;
   /** Tracks which special MoveIds have already been chained in the current special sequence. */

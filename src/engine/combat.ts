@@ -1,6 +1,7 @@
 import { DASH_BACKWARD_FRAME_INDEX, dashForwardFrameIndex } from './walkAnim';
 import { ARCADE_FINAL_BOSS_ID, buildArcadeLadder, getFighterDef } from './fighters';
 import { DEFAULT_STAGE_ID, getArcadeStageForOpponent } from './stages';
+import { nextChainLink } from './comboChain';
 import { comboHitstopBonus } from './comboIntensity';
 
 export { getArcadeStageForOpponent } from './stages';
@@ -1537,6 +1538,8 @@ function startMove(
   if (move.meterGainOnWhiff > 0) {
     gainMeter(fighter, move.meterGainOnWhiff);
   }
+
+  fighter.chainLink = nextChainLink(prevMove, fighter.chainLink, moveId, isCancel);
 
   if (moveId === 'light') {
     fighter.lightChainCount =

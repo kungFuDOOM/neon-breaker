@@ -97,6 +97,37 @@ export function canvasTextScale(displayedCssHeight: number): number {
   return Math.max(1, Math.min(1.4, 340 / displayedCssHeight));
 }
 
+/** Lowest edge a chain badge may reach: just above the heads of standing fighters. */
+export const CHAIN_BADGE_MAX_BOTTOM = 278;
+const CHAIN_BADGE_GAP = 7;
+/** Share of the canvas width a badge may span, so it stays clear of the center of the arena. */
+const CHAIN_BADGE_MAX_SPAN = 0.34;
+
+export interface ChainBadgeLayout {
+  /** Vertical center. */
+  y: number;
+  scale: number;
+}
+
+/**
+ * Seats the chain finisher badge directly under the combo counter. When a big, phone-scaled
+ * counter leaves too little room above the fighters, the badge slides up over the counter's
+ * bottom label row instead of dropping lower, so the hit count and damage stay readable.
+ */
+export function chainBadgeLayout(
+  counterBottom: number,
+  badgeWidth: number,
+  badgeHeight: number,
+  textScale: number,
+  canvasWidth: number,
+): ChainBadgeLayout {
+  const widthScale = (canvasWidth * CHAIN_BADGE_MAX_SPAN) / Math.max(1, badgeWidth);
+  const scale = Math.min(textScale, widthScale);
+  const height = badgeHeight * scale;
+  const top = Math.min(counterBottom + CHAIN_BADGE_GAP, CHAIN_BADGE_MAX_BOTTOM - height);
+  return { y: top + height / 2, scale };
+}
+
 /** Clamps a horizontally centered label so its full scaled width stays on screen. */
 export function clampLabelX(x: number, halfWidth: number, canvasWidth: number, margin = 10): number {
   const min = halfWidth + margin;

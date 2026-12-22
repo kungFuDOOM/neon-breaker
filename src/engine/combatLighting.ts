@@ -2,6 +2,7 @@
 // falloff math that decides how strongly each one touches the floor and the fighters. The
 // renderer paints them with pre-rendered glow sprites; nothing in here draws or allocates per frame.
 
+import type { ChainTier } from './comboChain';
 import { GROUND_Y } from './types';
 import type { MoveStrength, ProjectileVisualType, VfxEventType } from './types';
 
@@ -83,6 +84,25 @@ export const COUNTER_LIGHT: Readonly<LightSpec> = {
   intensity: 0.92,
   life: 16,
 };
+
+const CHAIN_LINK_LIGHT: Readonly<LightSpec> = {
+  color: null,
+  radius: 150,
+  intensity: 0.36,
+  life: 8,
+};
+const CHAIN_FINISHER_LIGHT: Readonly<LightSpec> = {
+  color: null,
+  radius: 270,
+  intensity: 0.68,
+  life: 15,
+};
+
+/** Extra accent light for a chained hit, or null for openers and moves outside a chain. */
+export function getChainLightSpec(tier: ChainTier): Readonly<LightSpec> | null {
+  if (tier === 'finisher') return CHAIN_FINISHER_LIGHT;
+  return tier === 'link' ? CHAIN_LINK_LIGHT : null;
+}
 
 /** Light cast by a combat VFX event, or null when the event should stay unlit. */
 export function getEventLightSpec(

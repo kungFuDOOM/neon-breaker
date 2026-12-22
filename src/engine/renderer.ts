@@ -40,6 +40,7 @@ import {
   fighterLightStrength,
   floorLightStrength,
   FrameLightList,
+  getChainLightSpec,
   getEventLightSpec,
   MAX_PROJECTILE_LIGHTS,
   PROJECTILE_LIGHTS,
@@ -50,6 +51,7 @@ import {
 import {
   calloutPopScale,
   canvasTextScale,
+  chainBadgeLayout,
   clampLabelX,
   COMBO_PUNCH_FRAMES,
   comboPunchScale,
@@ -81,6 +83,35 @@ import {
   SuperGhost,
   SuperImpactStyle,
 } from './superAnim';
+import {
+  chainOpenerLean,
+  combineSparkScale,
+  getChainCalloutText,
+  getChainIntensity,
+  getChainSpriteFrame,
+  getChainStyle,
+  isChainOpener,
+  readChainLink,
+  sampleChainPose,
+  type ChainLinkInfo,
+} from './comboChain';
+import {
+  CHAIN_BADGE_FONT,
+  CHAIN_BADGE_HEIGHT,
+  CHAIN_BADGE_LIFE,
+  chainBadgeWidth,
+  createChainArc,
+  createChainBurst,
+  drawChainArc,
+  drawChainBadge,
+  drawChainBurst,
+  MAX_CHAIN_ARCS,
+  MAX_CHAIN_BURSTS,
+  pushBounded,
+  type ChainArcFx,
+  type ChainBadgeFx,
+  type ChainBurstFx,
+} from './chainVfx';
 import {
   getComboIntensity,
   shouldComboImpactFlash,
@@ -250,6 +281,7 @@ interface AfterimageEntry {
   scaleX: number;
   scaleY: number;
   offsetY: number;
+  rotate: number;
 }
 
 interface SparkInstance {
@@ -263,6 +295,8 @@ interface SparkInstance {
   age: number;
   maxAge: number;
   seed: number;
+  /** Size multiplier for hits landed deeper into a regular chain (default 1). */
+  chainScale?: number;
 }
 
 interface RainDrop {
@@ -463,6 +497,15 @@ export class ArcadeRenderer {
   private comboImpactFlashTimer = 0;
   private comboImpactColor = '#00e5ff';
   private activeComboIntensity: Readonly<ComboIntensity> = getComboIntensity(0);
+
+  // Regular chain links & finishers (comboChain.ts / chainVfx.ts)
+  private chainArcs: ChainArcFx[] = [];
+  private chainBursts: ChainBurstFx[] = [];
+  private chainBadges: [ChainBadgeFx | null, ChainBadgeFx | null] = [null, null];
+  /** Start frame of the last move whose arc was spawned / whose hit was confirmed. */
+  private chainArcMove: [number, number] = [-1, -1];
+  private chainHitMove: [number, number] = [-1, -1];
+
   private superImpactTimer: [number, number] = [0, 0];
   private superImpactDuration: [number, number] = [1, 1];
   private superImpactStrength: [number, number] = [0, 0];
@@ -499,6 +542,7 @@ export class ArcadeRenderer {
         scaleX: 1,
         scaleY: 1,
         offsetY: 0,
+        rotate: 0,
       });
     }
 
@@ -880,6 +924,11 @@ export class ArcadeRenderer {
     this.sparks.length = 0;
     this.auraSparks.length = 0;
     this.localDust.length = 0;
+    this.chainArcs.length = 0;
+    this.chainBursts.length = 0;
+    this.chainBadges = [null, null];
+    this.chainArcMove = [-1, -1];
+    this.chainHitMove = [-1, -1];
     this.seenCalloutIds.clear();
     this.lightPool.reset();
     this.koBeatFrame = -1;
@@ -1045,7 +1094,7 @@ export class ArcadeRenderer {
     this.neonFlickerColor = color;
   }
 
-  private pushSparkEvent(ev: SparkEvent): void {
+  private pushSparkEvent(ev: SparkEvent, chainScale = 1): void {
     let maxAge = 16;
     if (ev.type === 'hitSpark') {
       maxAge = ev.strength === 'super' ? 22 : ev.strength === 'light' ? 12 : 16;
@@ -1116,7 +1165,106 @@ export class ArcadeRenderer {
       age: 0,
       maxAge,
       seed: (ev.id * 2654435761) >>> 0,
+      chainScale,
     });
+  }
+
+  /**
+   * Advances chain effects one tick and starts the motion arc of every chained normal as its
+   * active frames begin. Arcs age on render ticks, so they keep sweeping while hitstop holds the
+   * strike pose, and they outlive the move when the player cancels straight into the next link.
+   */
+  private updateChainFx(state: GameState): void {
+    for (const a of this.chainArcs) {
+      a.age += 1;
+      const f = state.fighters[a.owner];
+      if (f.state === 'attack' && f.moveStartFrame === a.moveStartFrame) {
+        a.x = f.x;
+        a.y = f.y;
+      }
+    }
+    compactInPlace(this.chainArcs, (a) => a.age < a.maxAge);
+    for (const b of this.chainBursts) b.age += 1;
+    compactInPlace(this.chainBursts, (b) => b.age < b.maxAge);
+
+    for (const f of state.fighters) {
+      const i = f.playerIndex;
+      const badge = this.chainBadges[i];
+      if (badge && ++badge.age >= CHAIN_BADGE_LIFE) this.chainBadges[i] = null;
+
+      const move = this.getActiveMoveDef(f);
+      if (!move || this.chainArcMove[i] === f.moveStartFrame) continue;
+      const link = readChainLink(f);
+      // An opener only earns its accent by connecting; a lone whiffed jab stays plain
+      const ready = link.isChained
+        ? f.moveFrame >= move.startup
+        : f.moveHitLanded && isChainOpener(move.id, link.tier);
+      if (!ready) continue;
+
+      this.chainArcMove[i] = f.moveStartFrame;
+      const def = getFighterDef(f.fighterId);
+      pushBounded(
+        this.chainArcs,
+        createChainArc(f, move.id, link.step, link.tier, def.accentColor, def.secondaryColor),
+        MAX_CHAIN_ARCS,
+      );
+      if (link.isChained && f.grounded) {
+        // Lunge kickback at the feet
+        const puffs = link.isFinisher ? 3 : 1;
+        for (let k = 0; k < puffs; k++) {
+          this.spawnLocalDust(
+            f.x - f.facing * (12 + k * 12),
+            GROUND_Y - 3,
+            -f.facing * (2 + k * 1.1),
+            -0.8,
+            5 + k,
+            12,
+            def.accentColor,
+          );
+        }
+      }
+    }
+  }
+
+  /** Confirms a melee hit that belongs to a chain. Returns the size multiplier for its spark. */
+  private confirmChainHit(state: GameState, ev: SparkEvent): number {
+    if (ev.type !== 'hitSpark' || ev.owner === undefined) return 1;
+    const f = state.fighters[ev.owner];
+    const i = f.playerIndex;
+    if (!f.moveHitLanded || this.chainHitMove[i] === f.moveStartFrame) return 1;
+    const link = readChainLink(f);
+    if (!link.isChained) return 1;
+    this.chainHitMove[i] = f.moveStartFrame;
+
+    const def = getFighterDef(f.fighterId);
+    const level = getChainIntensity(link.step, link.tier);
+    pushBounded(
+      this.chainBursts,
+      createChainBurst(ev.x, ev.y, f.facing, link.step, link.tier, def.accentColor, def.secondaryColor),
+      MAX_CHAIN_BURSTS,
+    );
+    const light = getChainLightSpec(link.tier);
+    if (light) this.lightPool.spawn(light, ev.x, ev.y, def.accentColor);
+    if (!prefersReducedMotion()) {
+      this.comboPunchZoom = Math.min(0.08, this.comboPunchZoom + level.cameraPunch);
+    }
+
+    const move = this.getActiveMoveDef(f);
+    const text = getChainCalloutText(f.currentMove, link.tier, move?.displayName ?? '');
+    if (text) this.chainBadges[i] = { text, step: link.step, color: def.accentColor, age: 0 };
+    return level.sparkScale;
+  }
+
+  private chainTiming(
+    fighter: FighterState,
+    move: MoveDefinition,
+  ): { moveFrame: number; startup: number; active: number; totalFrames: number } {
+    return {
+      moveFrame: fighter.moveFrame,
+      startup: move.startup,
+      active: move.active,
+      totalFrames: move.totalFrames,
+    };
   }
 
   private pushSpark(spark: SparkInstance): void {
@@ -1156,6 +1304,7 @@ export class ArcadeRenderer {
     slot.scaleX = poseTransform.scaleX;
     slot.scaleY = poseTransform.scaleY;
     slot.offsetY = poseOffsetY + poseTransform.offsetY;
+    slot.rotate = poseTransform.rotate;
   }
 
   private spawnLocalDust(
@@ -1305,6 +1454,16 @@ export class ArcadeRenderer {
 
     // 4. Attack procedural timing: anticipation pullback -> explosive active lunge -> smooth recovery settle
     if (fighter.state === 'attack') {
+      // 4c. Chained normals trade the standard lunge for their link / finisher choreography
+      const link = readChainLink(fighter);
+      if (link.isChained && activeMove) {
+        return sampleChainPose(
+          getChainStyle(fighter.fighterId, activeMove.id, link.tier),
+          this.chainTiming(fighter, activeMove),
+        );
+      }
+      const openerHit =
+        fighter.moveHitLanded && isChainOpener(fighter.currentMove, link.tier);
       const startup = Math.max(1, activeMove?.startup ?? 6);
       const active = Math.max(1, activeMove?.active ?? 5);
       const total = Math.max(startup + active + 1, activeMove?.totalFrames ?? 22);
@@ -1377,6 +1536,7 @@ export class ArcadeRenderer {
           scaleX = 1 + 0.075 * mult * snap;
           scaleY = 1 - 0.04 * mult * snap;
         }
+        if (openerHit) rotate = chainOpenerLean(fighter.currentMove) * snap;
       } else {
         // Smooth recovery settle carrying launcher/overhead/sweep offsets naturally back to neutral
         const recProg = clamp((mf - (startup + active)) / Math.max(1, total - (startup + active)), 0, 1);
@@ -1569,6 +1729,8 @@ export class ArcadeRenderer {
       this.hitstopPeakFrames = 0;
     }
 
+    this.updateChainFx(state);
+
     // Ingest sparkEvents (falling back to vfxEvents if sparkEvents is empty)
     const incomingEvents =
       state.sparkEvents.length > 0 ? state.sparkEvents : state.vfxEvents;
@@ -1587,7 +1749,7 @@ export class ArcadeRenderer {
       ) {
         continue;
       }
-      this.pushSparkEvent(ev);
+      this.pushSparkEvent(ev, this.confirmChainHit(state, ev));
     }
 
     // Detect fresh COUNTER! callouts to spawn crisp crimson/gold counter spark ring bursts
@@ -1836,6 +1998,28 @@ export class ArcadeRenderer {
           proc,
           pose.offsetY,
         );
+      } else if (
+        activeMove &&
+        state.hitstopFrames === 0 &&
+        state.superFlashFrames === 0 &&
+        this.animTick % 2 === 0
+      ) {
+        // Chained normals leave a fighter-colored trail from load-up through the strike
+        const link = readChainLink(f);
+        if (link.isChained && f.moveFrame < activeMove.startup + activeMove.active) {
+          const level = getChainIntensity(link.step, link.tier);
+          const pose = this.resolveFighterPose(f);
+          this.pushRingAfterimage(
+            f,
+            pose.sheet,
+            pose.frameIndex,
+            link.isFinisher && this.animTick % 4 === 0 ? def.secondaryColor : def.accentColor,
+            level.trailAlpha,
+            level.trailLife,
+            this.computeProceduralPoseTransform(f, activeMove, rawMoveId),
+            pose.offsetY,
+          );
+        }
       }
 
       // Emit rising golden sparks during EX specials, or fighter accent sparks when super ready/active
@@ -2327,6 +2511,9 @@ export class ArcadeRenderer {
     // 6. Super / EX aura particles behind fighters
     this.drawAuraSparks(ctx);
 
+    // 6.5. Far side of spinning chain arcs, passing behind the body
+    for (const arc of this.chainArcs) drawChainArc(ctx, arc, 'back');
+
     // 7. Fighters (attacker or super owner drawn on top for crisp overlap)
     const mirrorMatch = state.fighters[0].fighterId === state.fighters[1].fighterId;
     const p1OnTop =
@@ -2336,6 +2523,9 @@ export class ArcadeRenderer {
         state.fighters[1].state !== 'attack');
     this.drawFighter(ctx, state.fighters[p1OnTop ? 1 : 0], state, mirrorMatch);
     this.drawFighter(ctx, state.fighters[p1OnTop ? 0 : 1], state, mirrorMatch);
+
+    // 7.5. Chain link & finisher arcs sweeping in front of the fighters
+    for (const arc of this.chainArcs) drawChainArc(ctx, arc, 'front');
 
     // 8. Projectiles
     for (const proj of state.projectiles) {
@@ -2360,6 +2550,7 @@ export class ArcadeRenderer {
 
     // 10. Hit sparks, parry rings, throw tech X-clash, wall bounce cracks, counter bursts
     this.drawSparks(ctx);
+    for (const burst of this.chainBursts) drawChainBurst(ctx, burst, this.glows);
 
     // 10.5. Tight bloom over each combat light source
     this.drawLightBloom(ctx);
@@ -2406,6 +2597,10 @@ export class ArcadeRenderer {
     // 15. Floating combo counters
     this.drawComboCounter(ctx, state.fighters[0], 0);
     this.drawComboCounter(ctx, state.fighters[1], 1);
+    if (state.phase === 'fighting' && state.superFlashFrames === 0) {
+      this.drawChainFinishBadge(ctx, state.fighters[0], 0);
+      this.drawChainFinishBadge(ctx, state.fighters[1], 1);
+    }
 
     // 16. Bold arcade announcer banners (hidden on matchEnd once the modal popup opens)
     if (shouldDrawAnnouncerBanner(state, options)) {
@@ -3031,6 +3226,17 @@ export class ArcadeRenderer {
           }
         }
 
+        // Signature A > A > Y ender poses, unique per fighter
+        const chainFrame = getChainSpriteFrame(
+          fighter.fighterId,
+          move.id,
+          readChainLink(fighter).tier,
+          this.chainTiming(fighter, move),
+        );
+        if (chainFrame) {
+          return { sheet: chainFrame.sheet, frameIndex: chainFrame.frameIndex, offsetY: 0 };
+        }
+
         if (move.anim.windupFrame && fighter.moveFrame < Math.max(2, move.startup - 2)) {
           return {
             sheet: move.anim.windupFrame.sheet,
@@ -3293,6 +3499,9 @@ export class ArcadeRenderer {
     ctx.save();
     ctx.translate(Math.round(entry.x), Math.round(entry.y + entry.offsetY));
     ctx.scale(entry.facing, 1);
+    if (entry.rotate !== 0) {
+      ctx.rotate(entry.rotate);
+    }
     if (entry.skewX !== 0) {
       ctx.transform(1, 0, entry.skewX, 1, 0, 0);
     }
@@ -3407,6 +3616,7 @@ export class ArcadeRenderer {
       ctx.globalAlpha = 0.72;
     }
 
+    const chainLink = readChainLink(fighter);
     const superFrame = this.getSuperFrame(fighter);
     const superImpactHeat =
       superFrame && this.superImpactTimer[fighter.playerIndex] > 0
@@ -3492,6 +3702,8 @@ export class ArcadeRenderer {
           );
         }
         ctx.restore();
+      } else if (chainLink.isChained && activeMove) {
+        this.drawChainRim(ctx, sheetImg, pose.frameIndex, fighter, activeMove, chainLink);
       } else if (hasFullMeter && state.phase === 'fighting') {
         // Subtle pulsing Super-Ready silhouette rim (readable on mobile without visual noise)
         const readyRim = this.createTintedFrame(sheetImg, pose.frameIndex, def.accentColor, 1.0);
@@ -3714,6 +3926,8 @@ export class ArcadeRenderer {
         fighter.state === 'attack' &&
         rawMoveId &&
         rawMoveId !== 'super' &&
+        // Finishers are drawn by their own larger chain arc
+        !chainLink.isFinisher &&
         state.superFlashFrames === 0
       ) {
         this.drawFighterAttackSmear(ctx, fighter, activeMove, rawMoveId, isExActive);
@@ -3784,6 +3998,47 @@ export class ArcadeRenderer {
       ctx.fillText(tag, 0, -238);
     }
 
+    ctx.restore();
+  }
+
+  /** Accent silhouette rim that flares as a chained strike comes out, then fades in recovery. */
+  private drawChainRim(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    frameIndex: number,
+    fighter: FighterState,
+    move: MoveDefinition,
+    link: ChainLinkInfo,
+  ): void {
+    const mf = fighter.moveFrame;
+    const strikeEnd = move.startup + move.active;
+    const flare =
+      mf < move.startup
+        ? 0.35 + (0.65 * mf) / Math.max(1, move.startup)
+        : mf < strikeEnd
+          ? 1
+          : clamp(1 - (mf - strikeEnd) / 8, 0, 1);
+    const alpha = getChainIntensity(link.step, link.tier).rimAlpha * flare;
+    if (alpha <= 0.02) return;
+
+    const rim = this.createTintedFrame(img, frameIndex, getFighterDef(fighter.fighterId).accentColor, 1);
+    const spread = link.isFinisher ? 1 : 0.67;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha;
+    for (const [ox, oy] of EX_RIM_OFFSETS) {
+      ctx.drawImage(
+        rim,
+        0,
+        0,
+        SPRITE_FRAME_SIZE,
+        SPRITE_FRAME_SIZE,
+        -ANCHOR_X + Math.round(ox * spread),
+        -ANCHOR_Y + Math.round(oy * spread),
+        SPRITE_DRAW_SIZE,
+        SPRITE_DRAW_SIZE,
+      );
+    }
     ctx.restore();
   }
 
@@ -5630,7 +5885,7 @@ export class ArcadeRenderer {
               : sp.strength === 'heavy'
                 ? 54
                 : 36;
-        const size = baseSize * ci.sparkScale;
+        const size = baseSize * combineSparkScale(ci.sparkScale, sp.chainScale ?? 1);
         const rot = (sp.seed % 360) * (Math.PI / 180);
         ctx.globalCompositeOperation = 'lighter';
 
@@ -7139,6 +7394,54 @@ export class ArcadeRenderer {
     }
 
     ctx.restore();
+  }
+
+  /** Finisher badge seated under this player's combo counter, above the fighters. */
+  private drawChainFinishBadge(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    index: PlayerIndex,
+  ): void {
+    const badge = this.chainBadges[index];
+    if (!badge) return;
+
+    let textW = this.labelWidths.get(badge.text);
+    if (textW === undefined) {
+      ctx.save();
+      ctx.font = CHAIN_BADGE_FONT;
+      textW = ctx.measureText(badge.text).width;
+      ctx.restore();
+      this.labelWidths.set(badge.text, textW);
+    }
+
+    // Matches the resting footprint of drawComboCounter, so the badge never chases its punch
+    const counterY = Math.round(166 + (this.textScale - 1) * 60);
+    let counterBottom = counterY - 36;
+    if (fighter.comboCount >= 2 && fighter.comboDisplayTimer > 0) {
+      const ci = getComboIntensity(fighter.comboCount);
+      const rows = ci.label.length > 0 ? 36 : 22;
+      counterBottom = counterY + rows * ci.comboBadgeScale * this.textScale;
+    }
+
+    const width = chainBadgeWidth(textW, badge.step);
+    const layout = chainBadgeLayout(
+      counterBottom,
+      width,
+      CHAIN_BADGE_HEIGHT,
+      this.textScale,
+      this.canvasWidth,
+    );
+    const inset = Math.round(34 + this.viewOffsetX * 0.45);
+    drawChainBadge(
+      ctx,
+      badge,
+      index,
+      index === 0 ? inset : this.canvasWidth - inset,
+      layout.y,
+      layout.scale,
+      width,
+      this.atmosphereFrame.calm,
+    );
   }
 
   private drawAnnouncerBanner(
