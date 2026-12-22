@@ -133,7 +133,8 @@ export function computeWakeupTransform(
   // Ease out from low compressed crouch -> brief energetic vertical pop -> settle
   const inv = 1 - progress;
   const easeInv = inv * inv;
-  const pop = Math.sin(progress * Math.PI) * (progress > 0.35 ? 0.045 : 0);
+  // The pop starts from zero at 0.35, so the rise has no visible jump when it kicks in
+  const pop = progress > 0.35 ? Math.sin(((progress - 0.35) / 0.65) * Math.PI) * 0.045 : 0;
   return {
     offsetY: Math.round((8 * easeInv - pop * 36) * 10) / 10,
     scaleX: 1 + 0.14 * easeInv - pop * 0.65,
@@ -220,12 +221,14 @@ export function computeDashTransform(
     if (rem > 0 && rem <= 3) {
       // Crisp end-of-dash braking settle (lean back slightly to absorb momentum)
       const brake = 1 - rem / 4;
+      // Carry the burst multiplier into the brake so burst dashes don't snap to a smaller pose
+      const carry = (1 - brake) * burstMul;
       return {
-        offsetX: 6 * (1 - brake),
+        offsetX: 6 * carry,
         offsetY: 1 * brake,
-        scaleX: 1 + 0.04 * (1 - brake) + 0.03 * brake,
-        scaleY: 1 - 0.05 * (1 - brake) - 0.035 * brake,
-        skewX: -0.17 * (1 - brake) + 0.06 * brake,
+        scaleX: 1 + 0.04 * carry + 0.03 * brake,
+        scaleY: 1 - 0.05 * carry - 0.035 * brake,
+        skewX: -0.17 * carry + 0.06 * brake,
         rotate: 0,
       };
     }

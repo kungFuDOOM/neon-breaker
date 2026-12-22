@@ -131,8 +131,8 @@ body {
   border-radius: 0;
   object-fit: cover;
   background: #050711;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
   touch-action: none;
 }
 
@@ -201,8 +201,8 @@ body {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
   transform: skewX(8deg) scale(1.1);
 }
 
@@ -376,6 +376,7 @@ body {
   width: 100%;
   background: linear-gradient(180deg, #fff48f 0%, #ffb72b 52%, #ff6a1a 100%);
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.55);
+  overflow: hidden; /* keeps the edge highlight from outliving an empty bar */
   transition: filter 0.12s;
 }
 
@@ -385,9 +386,63 @@ body {
   background: linear-gradient(180deg, #8df8ff 0%, #00d2ff 52%, #0077d4 100%);
 }
 
-.hud-health-fill.danger {
+/* Bright pixel edge on the end of the bar that depletes (P1 drains from the left, P2 the right) */
+.hud-health-fill::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.hud-fighter.p2 .hud-health-fill::after {
+  left: auto;
+  right: 0;
+}
+
+/* Scoped under .hud-fighter so it also outranks the P2 bar color */
+.hud-fighter .hud-health-fill.danger {
   background: linear-gradient(180deg, #ff9684 0%, #ff2e4c 55%, #b80c2c 100%);
   animation: healthPulse 0.45s ease-in-out infinite alternate;
+}
+
+/* White pop across the bar on every hit. Two identical animations alternate so back-to-back
+   hits restart the flash without forcing a reflow. */
+.hud-health-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud-health-track.hit-a::after {
+  animation: healthHitA 0.2s ease-out;
+}
+
+.hud-health-track.hit-b::after {
+  animation: healthHitB 0.2s ease-out;
+}
+
+@keyframes healthHitA {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes healthHitB {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 @keyframes healthPulse {
@@ -797,17 +852,55 @@ body {
 }
 
 .hud-meter-track.ready .hud-meter-fill {
-  background: linear-gradient(90deg, #ffd447 0%, #ffffff 50%, #00e5ff 100%);
-  background-size: 200% 100%;
-  animation: superMeterShimmer 0.9s linear infinite;
+  background: linear-gradient(90deg, #ffd447 0%, #fff3c4 50%, #00e5ff 100%);
 }
 
-@keyframes superMeterShimmer {
-  0% {
-    background-position: 0% 50%;
+/* Gloss sweeping across a full super bar (transform only, so it stays on the compositor) */
+.hud-meter-track.ready::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.95) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  pointer-events: none;
+  animation: superMeterSweep 1.1s linear infinite;
+}
+
+@keyframes superMeterSweep {
+  from {
+    transform: translateX(-100%);
   }
-  100% {
-    background-position: 200% 50%;
+  to {
+    transform: translateX(223%);
+  }
+}
+
+/* Half a bar banked: EX moves available */
+.hud-meter-track.ex {
+  border-color: rgba(255, 212, 71, 0.85);
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.7),
+    0 0 9px rgba(255, 212, 71, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-health-track.hit-a::after,
+  .hud-health-track.hit-b::after,
+  .hud-fighter .hud-health-fill.danger,
+  .hud-meter-label.ready {
+    animation: none;
+  }
+
+  /* Without its sweep the gloss would sit frozen on the bar's left end */
+  .hud-meter-track.ready::after {
+    display: none;
   }
 }
 
@@ -1167,8 +1260,8 @@ body {
   max-height: clamp(160px, 36vh, 270px);
   aspect-ratio: 1 / 1;
   object-fit: contain;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
   filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.75));
 }
 
@@ -2111,8 +2204,8 @@ body {
   max-height: 100%;
   aspect-ratio: 1 / 1;
   object-fit: contain;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
   filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.72));
 }
 
@@ -2446,8 +2539,8 @@ body {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
 }
 
 .cs-tile-name {
@@ -2846,8 +2939,8 @@ body {
   height: 48px;
   border: 1px solid var(--fighter-accent, var(--cyan));
   background: #080c1c;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
   flex-shrink: 0;
 }
 

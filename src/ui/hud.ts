@@ -3,6 +3,12 @@ import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import { STAGE_LIST } from '../engine/stages';
 import { getTitleStageForPair } from '../engine/titleRotation';
+import {
+  createDamageTrail,
+  resetDamageTrail,
+  stepDamageTrail,
+  type DamageTrail,
+} from '../engine/hudPolish';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
 import {
   FighterDefinition,
@@ -365,6 +371,7 @@ export class ArcadeHud {
   private p1FighterRoot!: HTMLElement;
   private p2FighterRoot!: HTMLElement;
 
+  private healthTrackEls: [HTMLElement, HTMLElement] = [null!, null!];
   private healthFillEls: [HTMLElement, HTMLElement] = [null!, null!];
   private healthDrainEls: [HTMLElement, HTMLElement] = [null!, null!];
   private pipContainers: [HTMLElement, HTMLElement] = [null!, null!];
@@ -402,10 +409,14 @@ export class ArcadeHud {
   private splashProgressPctEl: HTMLElement | null = null;
   private splashProgressLabelEl: HTMLElement | null = null;
 
-  // Smooth red delayed-damage drain state
-  private drainRatio: [number, number] = [1, 1];
-  private lastHealthRatio: [number, number] = [1, 1];
-  private drainHoldFrames: [number, number] = [0, 0];
+  // Smooth red delayed-damage trail, advanced by real elapsed time
+  private readonly damageTrails: [DamageTrail, DamageTrail] = [
+    createDamageTrail(),
+    createDamageTrail(),
+  ];
+  private lastHudUpdateMs = 0;
+  /** Which of the two identical hit-flash classes was used last (alternating restarts the flash). */
+  private hitFlashAlt: [boolean, boolean] = [false, false];
 
   private lastMountedFighters: [FighterId | null, FighterId | null] = [null, null];
   private lastOverlaySignature = '';
@@ -433,7 +444,8 @@ export class ArcadeHud {
   private lastDummyGuard: boolean | null = null;
   private lastHealthFillWidth: [string, string] = ['', ''];
   private lastHealthDanger: [boolean | null, boolean | null] = [null, null];
-  private lastHealthDrainWidth: [string, string] = ['', ''];
+  private lastTrailTransform: [string, string] = ['', ''];
+  private lastMeterEx: [boolean | null, boolean | null] = [null, null];
   private lastPipHidden: [boolean | null, boolean | null] = [null, null];
   private lastRoundWins: [number, number] = [-1, -1];
   private lastRoundsToWin: [number, number] = [-1, -1];
@@ -600,6 +612,10 @@ export class ArcadeHud {
     this.p1TagEl = this.hudLayer.querySelector('#hud-p1-tag')!;
     this.p2TagEl = this.hudLayer.querySelector('#hud-p2-tag')!;
 
+    this.healthTrackEls = [
+      this.hudLayer.querySelector('#hud-p1 .hud-health-track')!,
+      this.hudLayer.querySelector('#hud-p2 .hud-health-track')!,
+    ];
     this.healthFillEls = [
       this.hudLayer.querySelector('#hud-p1-fill')!,
       this.hudLayer.querySelector('#hud-p2-fill')!,
@@ -658,9 +674,11 @@ export class ArcadeHud {
   }
 
   public resetDrainBars(): void {
-    this.drainRatio = [1, 1];
-    this.lastHealthRatio = [1, 1];
-    this.drainHoldFrames = [0, 0];
+    for (let i = 0; i < 2; i++) {
+      resetDamageTrail(this.damageTrails[i]);
+      // Left in place, the class would replay its flash when the hidden HUD is shown again
+      this.healthTrackEls[i].classList.remove('hit-a', 'hit-b');
+    }
   }
 
   public updateFightHud(state: GameState, config: UiConfigSnapshot): void {
@@ -857,24 +875,19 @@ export class ArcadeHud {
     }
 
     // Update health bars, smooth delayed drain, round pips, and super meters (dirty-checked)
+    const now = performance.now();
+    const dtMs = Math.max(0, Math.min(100, now - this.lastHudUpdateMs));
+    this.lastHudUpdateMs = now;
     for (let i = 0; i < 2; i++) {
       const f = state.fighters[i];
       const ratio = Math.max(0, Math.min(1, f.health / f.maxHealth));
 
-      if (ratio > this.lastHealthRatio[i] + 0.05) {
-        this.drainRatio[i] = Math.max(this.drainRatio[i], ratio);
-        this.drainHoldFrames[i] = 0;
-      } else if (ratio < this.lastHealthRatio[i]) {
-        this.drainHoldFrames[i] = 18;
-      }
-      this.lastHealthRatio[i] = ratio;
-
-      if (this.drainHoldFrames[i] > 0) {
-        this.drainHoldFrames[i] -= 1;
-      } else if (this.drainRatio[i] > ratio) {
-        this.drainRatio[i] = Math.max(ratio, this.drainRatio[i] - 0.011);
-      } else {
-        this.drainRatio[i] = ratio;
+      const trail = this.damageTrails[i];
+      if (stepDamageTrail(trail, ratio, dtMs) > 0) {
+        const alt = !this.hitFlashAlt[i];
+        this.hitFlashAlt[i] = alt;
+        this.healthTrackEls[i].classList.toggle('hit-a', alt);
+        this.healthTrackEls[i].classList.toggle('hit-b', !alt);
       }
 
       const healthWidth = `${(ratio * 100).toFixed(2)}%`;
@@ -889,10 +902,11 @@ export class ArcadeHud {
         this.healthFillEls[i].classList.toggle('danger', isDanger);
       }
 
-      const drainWidth = `${(this.drainRatio[i] * 100).toFixed(2)}%`;
-      if (this.lastHealthDrainWidth[i] !== drainWidth) {
-        this.lastHealthDrainWidth[i] = drainWidth;
-        this.healthDrainEls[i].style.width = drainWidth;
+      // Scaled instead of resized, so the draining trail never triggers layout
+      const trailTransform = `scaleX(${trail.ratio.toFixed(4)})`;
+      if (this.lastTrailTransform[i] !== trailTransform) {
+        this.lastTrailTransform[i] = trailTransform;
+        this.healthDrainEls[i].style.transform = trailTransform;
       }
 
       // Round win pips (hidden in training mode)
@@ -925,7 +939,8 @@ export class ArcadeHud {
       }
 
       // Segmented Super Meter
-      const meterPct = Math.round((f.superMeter / MAX_SUPER_METER) * 100);
+      // Floored so the readout only says 100% once the super is really available
+      const meterPct = Math.floor((f.superMeter / MAX_SUPER_METER) * 100);
       const meterWidth = `${meterPct}%`;
       if (this.lastMeterWidth[i] !== meterWidth) {
         this.lastMeterWidth[i] = meterWidth;
@@ -937,6 +952,11 @@ export class ArcadeHud {
         this.lastMeterReady[i] = ready;
         this.meterTrackEls[i].classList.toggle('ready', ready);
         this.meterLabelEls[i].classList.toggle('ready', ready);
+      }
+      const exReady = !ready && f.superMeter >= 50;
+      if (this.lastMeterEx[i] !== exReady) {
+        this.lastMeterEx[i] = exReady;
+        this.meterTrackEls[i].classList.toggle('ex', exReady);
       }
 
       const meterLabel = ready

@@ -32,6 +32,8 @@ export interface SuperVfxScene {
   comboFinisher: number;
   /** Combo tier 0..4 driving extra spectacle layers. */
   comboTier: number;
+  /** Reduced-motion mode: slows strobing effects down to gentle fades. */
+  calm: boolean;
 }
 
 /** Default (no-combo) scene scaling. */
@@ -48,6 +50,7 @@ export function createSuperVfxScene(): SuperVfxScene {
     comboParticles: 1,
     comboFinisher: 1,
     comboTier: 0,
+    calm: false,
   };
 }
 
@@ -490,6 +493,8 @@ export function drawSuperBackVfx(
   if (!sf.active || !choreo) return;
   applyComboScene(scene);
   ctx.save();
+  // Bevelled joins stop thick lightning bolts from sprouting long miter spikes at sharp kinks.
+  ctx.lineJoin = 'bevel';
 
   // Domain darkening after the flash (the flash has its own darkened backdrop).
   if (sf.stage !== 'flash' && sf.darken > 0.01) {
@@ -547,6 +552,7 @@ export function drawSuperFrontVfx(
   if (!sf.active || !choreo) return;
   applyComboScene(scene);
   ctx.save();
+  ctx.lineJoin = 'bevel';
   ctx.save();
   ctx.translate(scene.fighterX, scene.fighterY);
   ctx.scale(sf.facing, 1);
@@ -1974,10 +1980,12 @@ export function drawSuperCutInMotif(
   const p = palette;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
+  ctx.lineJoin = 'bevel';
   const cy = top + height * 0.5;
   switch (fighterId) {
     case 'kael':
-      for (let i = 0; i < 18; i++) {
+      // Scrolls right, so start one column early to keep the left edge filled.
+      for (let i = -1; i < 18; i++) {
         const x = left + (i / 18) * width + ((elapsed * 9) % (width / 18));
         const h = height * (0.35 + 0.35 * hash(i + Math.floor(elapsed / 3)));
         fillFlame(ctx, x, top + height + 6, 34, h, Math.sin(elapsed * 0.4 + i) * 10, i % 2 === 0 ? p.accent : p.primary, 0.3);
@@ -2016,7 +2024,8 @@ export function drawSuperCutInMotif(
       break;
     case 'kage':
       for (let i = 0; i < 10; i++) {
-        const x = left + ((i / 10) * width + elapsed * 12) % width;
+        // Wrap past the full talisman width so none blink in at the left edge.
+        const x = left - 16 + (((i / 10) * width + elapsed * 12) % (width + 16));
         const y = top + 12 + hash(i) * (height - 50);
         if (alpha(ctx, 0.35)) {
           ctx.strokeStyle = i % 2 === 0 ? p.primary : p.secondary;
@@ -2026,7 +2035,8 @@ export function drawSuperCutInMotif(
       }
       break;
     case 'raja':
-      for (let i = 0; i < 14; i++) {
+      // Scrolls left, so run extra columns to keep the right edge filled.
+      for (let i = 0; i <= 15; i++) {
         const x = left + (i / 14) * width - ((elapsed * 10) % (width / 14));
         fillCone(ctx, x, top - 4, Math.PI / 2 + 0.35, height * 0.75, 12, i % 2 === 0 ? p.secondary : p.primary, 0.32);
       }
@@ -2802,7 +2812,8 @@ function rajaRitualArena(
     fillRibbon(ctx, left, y, left + W, y, 5, sag, color, 0.5 * k);
     fillRibbon(ctx, left, y, left + W, y, 1.5, sag, p.hot, 0.6 * k);
   }
-  for (const px of [postL, postR]) {
+  for (let side = 0; side < 2; side++) {
+    const px = side === 0 ? postL : postR;
     fillRibbon(ctx, px, gy + 4, px, gy - 170, 10, 0, p.accent, 0.55 * k);
     fillDisc(ctx, px, gy - 172, 12, p.hot, 0.8 * k);
   }
@@ -2880,8 +2891,11 @@ function kuroganeStormArena(
   }
   ctx.globalCompositeOperation = 'lighter';
   // Jagged crimson-gold lightning strikes hammering the arena.
-  const strikeSeed = Math.floor(t / 5);
-  const flashOn = t % 5 < 3;
+  // Reduced motion trades the rapid strobe for a slow swell per strike.
+  const period = scene.calm ? 30 : 5;
+  const strikeSeed = Math.floor(t / period);
+  const flashOn = scene.calm || t % period < 3;
+  if (scene.calm) k *= 0.5 * Math.sin(((t % period) / period) * Math.PI);
   if (flashOn) {
     for (let b = 0; b < 3; b++) {
       const h = hash(strikeSeed * 3 + b);

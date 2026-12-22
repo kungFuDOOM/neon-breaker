@@ -64,6 +64,23 @@ describe('animPolish', () => {
       expect(done).toEqual({ offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0 });
     });
 
+    it('wakeup rise has no sudden jump when its pop begins', () => {
+      const steps = 200;
+      let prev = computeWakeupTransform(steps, steps);
+      for (let left = steps - 1; left >= 1; left--) {
+        const cur = computeWakeupTransform(left, steps);
+        expect(Math.abs(cur.scaleY - prev.scaleY)).toBeLessThan(0.01);
+        prev = cur;
+      }
+    });
+
+    it('burst dashes carry their extra lean into the brake', () => {
+      const normal = computeDashTransform('forward', 9, 3);
+      const burst = computeDashTransform('forward', 9, 3, true);
+      expect(burst.skewX).toBeLessThan(normal.skewX);
+      expect(burst.offsetX).toBeGreaterThan(normal.offsetX);
+    });
+
     it('knockdown settle compresses on slam then does a subtle micro-bounce', () => {
       const slam = computeKnockdownSettleTransform(8, 8);
       const bounce = computeKnockdownSettleTransform(3, 8);
