@@ -4122,12 +4122,16 @@ body {
     padding: 4px 6px;
   }
 
+  /* The center column holds the timer and round badge only. It must not size to its content, or
+     the wide utility bar takes the room the names and round pips need. */
   .hud-top {
-    grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) clamp(84px, 25vw, 104px) minmax(0, 1fr);
     gap: 4px;
   }
 
+  /* Top-aligned so the health bars end above the round badge */
   .hud-fighter {
+    align-items: flex-start;
     gap: 4px;
   }
 
@@ -4151,12 +4155,13 @@ body {
   }
 
   .hud-name-row {
-    gap: 3px;
+    gap: 6px;
   }
 
   .hud-fighter-name {
     font-size: 11px;
     letter-spacing: 0.05em;
+    white-space: nowrap;
   }
 
   .hud-fighter-title {
@@ -4164,6 +4169,7 @@ body {
   }
 
   .hud-pips {
+    flex-shrink: 0;
     gap: 3px;
   }
 
@@ -5523,15 +5529,14 @@ body {
 }
 
 @media (orientation: portrait) and (max-width: 900px) {
-  .hud-top {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  }
-
+  /* Sized to the buttons, not the center column: the bars overflow it evenly on both sides, on
+     their own row below the fighter headers, and only wrap at the screen edges. */
   .hud-utility-bar,
   .hud-training-bar {
     flex-wrap: wrap;
     justify-content: center;
-    max-width: 176px;
+    width: max-content;
+    max-width: calc(100vw - 12px);
     row-gap: 3px;
   }
 
@@ -5783,11 +5788,6 @@ body {
     max-height: none;
     min-height: 0;
     overflow: visible;
-  }
-
-  .hud-utility-bar,
-  .hud-training-bar {
-    max-width: none;
   }
 }
 
