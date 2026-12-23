@@ -50,7 +50,7 @@ const TITLE_SWAP_IN_MS = 340;
 const MATCH_END_MODAL_DELAY_FRAMES = 72; // ~1.2s so victory pose & banner shine first
 const PREVIEW_ATTACK_BURST_FRAMES = 24;
 
-// Character Select stage cycling keys (previous / next through all 7 stages)
+// Character Select stage cycling keys (previous / next through all 10 stages)
 const STAGE_PREV_KEYS = new Set(['BracketLeft', 'KeyQ', 'PageUp', 'Comma']);
 const STAGE_NEXT_KEYS = new Set(['BracketRight', 'KeyE', 'PageDown', 'Period']);
 
@@ -921,7 +921,7 @@ class NeonBreakerApp {
     this.renderer.resetTransientVfx();
   }
 
-  /** Cycles the Stage Select choice through all 7 stages (keyboard / gamepad). */
+  /** Cycles the Stage Select choice through all 10 stages (keyboard / gamepad). */
   private cycleStage(delta: number): void {
     if (this.screen !== 'select' || this.showMoveList) return;
     this.audio.unlock();
@@ -1219,14 +1219,22 @@ class NeonBreakerApp {
       if (!this.preloadReady) return true;
       const items = this.getGamepadFocusableButtons();
       if (items.length === 0) return true;
-      if (action === 'left' || action === 'up') {
+      if (action === 'left') {
         this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
         this.audio.playUiSelect();
         this.applyGamepadFocus();
         return true;
       }
-      if (action === 'right' || action === 'down') {
+      if (action === 'right') {
         this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
+        this.audio.playUiSelect();
+        this.applyGamepadFocus();
+        return true;
+      }
+      if (action === 'up' || action === 'down') {
+        const rowStride = items.length >= 10 ? 5 : 1;
+        const delta = action === 'up' ? -rowStride : rowStride;
+        this.menuFocusIndex = (this.menuFocusIndex + delta + items.length) % items.length;
         this.audio.playUiSelect();
         this.applyGamepadFocus();
         return true;
@@ -1262,14 +1270,22 @@ class NeonBreakerApp {
       }
       const items = this.getGamepadFocusableButtons();
       if (items.length === 0) return true;
-      if (action === 'left' || action === 'up') {
+      if (action === 'left') {
         this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
         this.audio.playUiSelect();
         this.applyGamepadFocus();
         return true;
       }
-      if (action === 'right' || action === 'down') {
+      if (action === 'right') {
         this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
+        this.audio.playUiSelect();
+        this.applyGamepadFocus();
+        return true;
+      }
+      if (action === 'up' || action === 'down') {
+        const rowStride = items.length >= 10 ? 5 : 1;
+        const delta = action === 'up' ? -rowStride : rowStride;
+        this.menuFocusIndex = (this.menuFocusIndex + delta + items.length) % items.length;
         this.audio.playUiSelect();
         this.applyGamepadFocus();
         return true;

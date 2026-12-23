@@ -94,6 +94,9 @@ describe('light specs', () => {
       ['plasmaRailbeam', 'exPlasmaRailbeam'],
       ['arcMine', 'exArcMine'],
       ['crimsonCrescent', 'exCrimsonHorizon'],
+      ['voltaicOrb', 'exVoltaicOrb'],
+      ['iceLance', 'exIceLance'],
+      ['solarWave', 'exSolarWave'],
     ] as const;
     for (const [base, ex] of pairs) {
       expect(PROJECTILE_LIGHTS[ex].intensity).toBeGreaterThan(PROJECTILE_LIGHTS[base].intensity);

@@ -21,7 +21,7 @@ const makeMotes = (n: number): Mote[] =>
   Array.from({ length: n }, () => ({ x: 0, y: 0, size: 1, speed: 1, phase: 0 }));
 
 describe('STAGE_SCENES', () => {
-  it('covers exactly the seven stages', () => {
+  it('covers exactly the ten stages', () => {
     expect(Object.keys(STAGE_SCENES).sort()).toEqual([...STAGE_ORDER].sort());
   });
 
@@ -33,6 +33,11 @@ describe('STAGE_SCENES', () => {
     expect(STAGE_SCENES.midnight_bamboo_shrine.front.kind).toBe('leaf');
     expect(STAGE_SCENES.crimson_citadel.front.kind).toBe('ash');
     expect(STAGE_SCENES.crimson_citadel.front.vy).toBeGreaterThan(0);
+    expect(STAGE_SCENES.voltaic_turbine.back.kind).toBe('ember');
+    expect(STAGE_SCENES.voltaic_turbine.back.vy).toBeLessThan(0);
+    expect(STAGE_SCENES.glacier_sanctum.back.kind).toBe('star');
+    expect(STAGE_SCENES.glacier_sanctum.front.kind).toBe('dust');
+    expect(STAGE_SCENES.kyoto_night_market.front.kind).toBe('rain');
   });
 
   it('keeps particle counts, lamps and overlay opacity bounded', () => {

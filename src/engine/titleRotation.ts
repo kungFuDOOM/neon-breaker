@@ -15,12 +15,15 @@ export interface TitlePair {
  */
 export const TITLE_PAIRS: readonly TitlePair[] = [
   { left: 'kael', right: 'yumi' },
+  { left: 'volt', right: 'hana' },
+  { left: 'rexx', right: 'kurogane' },
   { left: 'gaius', right: 'nyx' },
   { left: 'kage', right: 'raja' },
-  { left: 'kurogane', right: 'kael' },
-  { left: 'gaius', right: 'yumi' },
+  { left: 'yumi', right: 'volt' },
+  { left: 'hana', right: 'rexx' },
+  { left: 'kurogane', right: 'gaius' },
   { left: 'nyx', right: 'kage' },
-  { left: 'raja', right: 'kurogane' },
+  { left: 'raja', right: 'volt' },
 ];
 
 /** Pair for rotation index n (wraps; negative indices wrap too). */

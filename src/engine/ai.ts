@@ -254,6 +254,9 @@ export function computeAiInput(
   const isNinja = selfDef.archetype === 'NINJA';
   const isMuayThai = selfDef.archetype === 'MUAY THAI';
   const isBoss = selfDef.archetype === 'BOSS';
+  const isGrappler = selfDef.archetype === 'GRAPPLER';
+  const isPoke = selfDef.archetype === 'POKE';
+  const isStriker = selfDef.archetype === 'STRIKER';
 
   if (self.state === 'ko' || self.state === 'victory') {
     return input;
@@ -412,7 +415,7 @@ export function computeAiInput(
     ) {
       if (
         self.superMeter >= MAX_SUPER_METER &&
-        dist < (isBoss ? 520 : isZoner ? 340 : isMuayThai ? 220 : 190) &&
+        dist < (isBoss ? 520 : isZoner ? 340 : isStriker ? 240 : isMuayThai ? 220 : 190) &&
         nextRand(ai) < tuning.superUseChance
       ) {
         input.super = true;
@@ -496,6 +499,39 @@ export function computeAiInput(
           } else {
             input.special1 = true;
             ai.projectileCooldown = 44;
+          }
+        } else if (isGrappler) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          if (dist < 160 && nextRand(ai) < 0.78) {
+            input.special2 = true;
+          } else {
+            input.special1 = true;
+            ai.projectileCooldown = 48;
+          }
+        } else if (isPoke) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          if (dist < 120 && nextRand(ai) < 0.55) {
+            input.special2 = true;
+          } else {
+            input.special1 = true;
+            ai.projectileCooldown = 36;
+          }
+        } else if (isStriker) {
+          if (useEx) {
+            input.exBtn = true;
+          }
+          if (dist < 185 && nextRand(ai) < 0.7) {
+            input.special2 = true;
+          } else if (!useEx && dist < 170 && nextRand(ai) < 0.45) {
+            applyDirection(input, self.facing, 'forward');
+            input.special1 = true;
+          } else {
+            input.special1 = true;
+            ai.projectileCooldown = 38;
           }
         } else if (dist < 130 && nextRand(ai) < (isPower ? 0.72 : 0.55)) {
           if (useEx) {
@@ -644,6 +680,39 @@ export function computeAiInput(
           }
           return input;
         }
+        if (isPoke) {
+          // Hana anti-airs jump-ins with Glacier Pirouette / EX Aurora Spiral or long Lotus High Kick.
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.6) {
+            input.exBtn = true;
+            input.special2 = true;
+          } else if (nextRand(ai) < 0.65) {
+            input.special2 = true;
+          } else {
+            input.kick = true;
+          }
+          return input;
+        }
+        if (isStriker) {
+          // Rexx intercepts jump-ins with EX Sunflare Riser or quick upward slash.
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.65) {
+            input.exBtn = true;
+            input.special2 = true;
+          } else {
+            input.down = true;
+            input.heavy = true;
+          }
+          return input;
+        }
+        if (isGrappler) {
+          // Volt challenges jump-ins with Tesla Upper or armored Storm Breaker.
+          if (nextRand(ai) < 0.58) {
+            input.down = true;
+            input.heavy = true;
+          } else {
+            input.special2 = true;
+          }
+          return input;
+        }
         if (
           self.superMeter >= EX_METER_COST &&
           nextRand(ai) < tuning.exUseChance * 0.6
@@ -679,13 +748,13 @@ export function computeAiInput(
         ai.intent = 'jumpForward';
         ai.intentFrames = 6;
       } else if (
-        isPower &&
-        dist < 190 &&
-        dist > 90 &&
+        (isPower || isGrappler) &&
+        dist < 195 &&
+        dist > 85 &&
         oppAttackingClose &&
-        nextRand(ai) < 0.28
+        nextRand(ai) < (isGrappler ? 0.34 : 0.28)
       ) {
-        // Gaius uses armored Oni Charge / EX Oni Crusher to power through pokes!
+        // Gaius / Volt power through mid-range pokes with armored specials!
         if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance) {
           input.exBtn = true;
         }
@@ -722,7 +791,7 @@ export function computeAiInput(
         ai.dashCooldown <= 0 &&
         oppAttackingClose &&
         dist < 110 &&
-        nextRand(ai) < tuning.dashChance * (isZoner ? 0.85 : 0.45)
+        nextRand(ai) < tuning.dashChance * (isZoner || isPoke ? 0.85 : 0.45)
       ) {
         // Backdash to evade pressure with strike invulnerability.
         ai.dashCooldown = 38;
@@ -784,10 +853,55 @@ export function computeAiInput(
         }
         return input;
       }
+      if (isPoke && dist >= 135 && dist <= 255 && nextRand(ai) < 0.62 * tuning.aggression) {
+        if (self.superMeter >= MAX_SUPER_METER && nextRand(ai) < tuning.superUseChance * 0.7) {
+          input.super = true;
+          ai.decisionCooldown = 26;
+          return input;
+        }
+        if (dist > 195) {
+          if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+            input.exBtn = true;
+          }
+          input.special1 = true;
+          ai.projectileCooldown = 36;
+        } else {
+          const r = nextRand(ai);
+          if (r < 0.45) {
+            input.heavy = true;
+          } else if (r < 0.78) {
+            input.kick = true;
+          } else {
+            input.down = true;
+            input.kick = true;
+          }
+        }
+        return input;
+      }
+      if (isStriker && dist < 235 && nextRand(ai) < 0.56 * tuning.aggression) {
+        if (self.superMeter >= MAX_SUPER_METER && nextRand(ai) < tuning.superUseChance * 0.7) {
+          input.super = true;
+          ai.decisionCooldown = 26;
+          return input;
+        }
+        if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.6) {
+          input.exBtn = true;
+        }
+        input.special2 = true;
+        return input;
+      }
     }
 
     // 3. Super punish / burst when meter is full and opponent is grounded in range.
-    const superRange = isBoss ? 680 : isZoner ? 440 : isNinja ? 360 : isMuayThai ? 270 : 220;
+    const superRange = isBoss
+      ? 680
+      : isZoner
+        ? 440
+        : isNinja
+          ? 360
+          : isMuayThai || isStriker || isPoke
+            ? 270
+            : 220;
     if (
       ai.intentFrames <= 0 &&
       self.superMeter >= MAX_SUPER_METER &&
@@ -893,6 +1007,62 @@ export function computeAiInput(
           } else {
             ai.intent = 'retreat';
             ai.intentFrames = randRangeInt(ai, 10, 16);
+          }
+        } else if (isGrappler) {
+          // VOLT Grappler: closes distance aggressively with forward dash, armored Storm Breaker, and occasional Voltaic Pulse.
+          if (ai.dashCooldown <= 0 && roll < 0.42) {
+            ai.dashCooldown = randRangeInt(ai, 26, 44);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else if (roll < 0.6 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            return input;
+          } else if (ai.projectileCooldown <= 0 && roll < 0.72 * tuning.aggression) {
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 62, 94);
+            return input;
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 18, 30);
+          }
+        } else if (isPoke) {
+          // HANA Poke: harasses from far range with Ice Lance while stepping into optimal spear distance.
+          if (ai.projectileCooldown <= 0 && roll < 0.5 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 36, 62);
+            return input;
+          } else if (roll < 0.84) {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 14, 24);
+          } else {
+            ai.intent = 'retreat';
+            ai.intentFrames = randRangeInt(ai, 10, 16);
+          }
+        } else if (isStriker) {
+          // REXX Striker: fires Solar Crescent to cover approach, then rushes in with dash or Crimson Draw Dash.
+          if (ai.projectileCooldown <= 0 && roll < 0.36 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 44, 70);
+            return input;
+          } else if (ai.dashCooldown <= 0 && roll < 0.68) {
+            ai.dashCooldown = randRangeInt(ai, 24, 40);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else if (roll < 0.82 * tuning.aggression) {
+            input.special2 = true;
+            return input;
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 14, 24);
           }
         } else if (ai.projectileCooldown <= 0 && roll < 0.34 * tuning.aggression) {
           if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
@@ -1024,6 +1194,77 @@ export function computeAiInput(
             ai.intent = 'retreat';
             ai.intentFrames = randRangeInt(ai, 10, 18);
           }
+        } else if (isGrappler) {
+          // VOLT Grappler: bulldozes into grab range with armored Storm Breaker or forward dash.
+          if (roll < 0.34 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.65) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            return input;
+          } else if (ai.dashCooldown <= 0 && roll < 0.58) {
+            ai.dashCooldown = randRangeInt(ai, 24, 42);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else if (roll < 0.74 * tuning.aggression) {
+            ai.queuedButton = nextRand(ai) < 0.55 ? 'heavy' : 'sweep';
+            ai.queuedDelay = randRangeInt(ai, 1, 3);
+          } else if (ai.projectileCooldown <= 0 && dist > 180 && roll < 0.84) {
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 60, 92);
+            return input;
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 14, 24);
+          }
+        } else if (isPoke) {
+          // HANA Poke: dominates mid-range with long naginata heavy/kick/sweep pokes and Ice Lance.
+          if (roll < 0.42 * tuning.aggression) {
+            const pokeRoll = nextRand(ai);
+            ai.queuedButton = pokeRoll < 0.4 ? 'heavy' : pokeRoll < 0.74 ? 'kick' : 'sweep';
+            ai.queuedDelay = randRangeInt(ai, 1, 3);
+          } else if (ai.projectileCooldown <= 0 && dist > 155 && roll < 0.66 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.5) {
+              input.exBtn = true;
+            }
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 36, 60);
+            return input;
+          } else if (ai.dashCooldown <= 0 && dist < 155 && roll < 0.78) {
+            ai.dashCooldown = randRangeInt(ai, 32, 48);
+            ai.dashSequence = ['none', 'backward', 'none', 'backward'];
+            return input;
+          } else if (roll < 0.9) {
+            ai.intent = 'retreat';
+            ai.intentFrames = randRangeInt(ai, 10, 18);
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 8, 16);
+          }
+        } else if (isStriker) {
+          // REXX Striker: relentless mid-range dash pressure with Crimson Draw Dash and katana pokes.
+          if (roll < 0.34 * tuning.aggression) {
+            if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.58) {
+              input.exBtn = true;
+            }
+            input.special2 = true;
+            return input;
+          } else if (ai.dashCooldown <= 0 && roll < 0.58) {
+            ai.dashCooldown = randRangeInt(ai, 22, 38);
+            ai.dashSequence = ['none', 'forward', 'none', 'forward'];
+            return input;
+          } else if (roll < 0.78 * tuning.aggression) {
+            const pokeRoll = nextRand(ai);
+            ai.queuedButton = pokeRoll < 0.42 ? 'kick' : pokeRoll < 0.76 ? 'heavy' : 'sweep';
+            ai.queuedDelay = randRangeInt(ai, 1, 3);
+          } else if (ai.projectileCooldown <= 0 && dist > 170 && roll < 0.88) {
+            input.special1 = true;
+            ai.projectileCooldown = randRangeInt(ai, 46, 74);
+            return input;
+          } else {
+            ai.intent = 'approach';
+            ai.intentFrames = randRangeInt(ai, 10, 18);
+          }
         } else if (isPower && roll < 0.24 * tuning.aggression) {
           if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.65) {
             input.exBtn = true;
@@ -1071,45 +1312,54 @@ export function computeAiInput(
           opp.state === 'blockStand' || opp.state === 'blockCrouch';
         const effectiveThrowChance =
           tuning.throwChance *
-          (isPower ? 1.45 : isBoss ? 1.3 : isNinja || isMuayThai ? 1.25 : 1.0) *
+          (isGrappler
+            ? 1.9
+            : isPower
+              ? 1.45
+              : isBoss
+                ? 1.3
+                : isNinja || isMuayThai
+                  ? 1.25
+                  : 1.0) *
           (oppBlocking ? 1.65 : 1.0);
+        const grabReach = isGrappler ? 106 : 88;
 
         if (
-          dist < 88 &&
+          dist < grabReach &&
           opp.grounded &&
           ai.throwCooldown <= 0 &&
           nextRand(ai) < effectiveThrowChance
         ) {
-          ai.throwCooldown = randRangeInt(ai, 42, 72);
+          ai.throwCooldown = randRangeInt(ai, isGrappler ? 32 : 42, isGrappler ? 56 : 72);
           input.throwBtn = true;
           return input;
         }
 
-        if (isZoner && ai.dashCooldown <= 0 && roll < 0.32) {
-          // Nyx prefers creating space when crowded up close
+        if ((isZoner || isPoke) && ai.dashCooldown <= 0 && roll < (isZoner ? 0.32 : 0.28)) {
+          // Nyx / Hana prefer creating space when crowded up close
           ai.dashCooldown = 34;
           ai.dashSequence = ['none', 'backward', 'none', 'backward'];
           return input;
         }
 
-        if (roll < (isNinja ? 0.42 : 0.34) * tuning.aggression) {
+        if (roll < (isNinja || isStriker ? 0.42 : 0.34) * tuning.aggression) {
           input.light = true;
           return input;
-        } else if (roll < (isNinja ? 0.64 : 0.54) * tuning.aggression) {
+        } else if (roll < (isNinja || isStriker ? 0.64 : 0.54) * tuning.aggression) {
           if (nextRand(ai) < 0.3) {
             input.down = true;
           }
           input.heavy = true;
           return input;
-        } else if (roll < (isNinja ? 0.78 : 0.68) * tuning.aggression) {
+        } else if (roll < (isNinja || isStriker ? 0.78 : 0.68) * tuning.aggression) {
           input.down = true;
           input.kick = true;
           return input;
         } else if (
-          isMuayThai &&
+          (isMuayThai || isStriker) &&
           roll < 0.82 * tuning.aggression
         ) {
-          // Close-range Cyclone Elbow / EX Cyclone Barrage pressure!
+          // Close-range Cyclone Elbow / Crimson Draw Dash pressure!
           if (self.superMeter >= EX_METER_COST && nextRand(ai) < tuning.exUseChance * 0.55) {
             input.exBtn = true;
           }

@@ -384,6 +384,9 @@ export class ArcadeRenderer {
     midnight_bamboo_shrine: null,
     bangkok_neon_ring: null,
     crimson_citadel: null,
+    voltaic_turbine: null,
+    glacier_sanctum: null,
+    kyoto_night_market: null,
   };
   private stageSkyGradients: Record<StageId, CanvasGradient>;
   private stageFloorGradients: Record<StageId, CanvasGradient>;
@@ -593,6 +596,21 @@ export class ArcadeRenderer {
     citadelSky.addColorStop(0.5, '#470a18');
     citadelSky.addColorStop(1, '#120408');
 
+    const voltaicSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    voltaicSky.addColorStop(0, '#041219');
+    voltaicSky.addColorStop(0.55, '#0b2b34');
+    voltaicSky.addColorStop(1, '#061417');
+
+    const glacierSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    glacierSky.addColorStop(0, '#071128');
+    glacierSky.addColorStop(0.52, '#13315c');
+    glacierSky.addColorStop(1, '#0b1c36');
+
+    const kyotoSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    kyotoSky.addColorStop(0, '#0a0b1d');
+    kyotoSky.addColorStop(0.54, '#2d1424');
+    kyotoSky.addColorStop(1, '#120a14');
+
     this.stageSkyGradients = {
       neon_rooftop: rooftopSky,
       shibuya_skyrail: shibuyaSky,
@@ -601,6 +619,9 @@ export class ArcadeRenderer {
       midnight_bamboo_shrine: bambooSky,
       bangkok_neon_ring: bangkokSky,
       crimson_citadel: citadelSky,
+      voltaic_turbine: voltaicSky,
+      glacier_sanctum: glacierSky,
+      kyoto_night_market: kyotoSky,
     };
 
     const rooftopFloor = ctx.createLinearGradient(0, GROUND_Y - 12, 0, STAGE_HEIGHT);
@@ -638,6 +659,21 @@ export class ArcadeRenderer {
     citadelFloor.addColorStop(0.5, 'rgba(168, 18, 42, 0.46)');
     citadelFloor.addColorStop(1, 'rgba(36, 6, 14, 0.28)');
 
+    const voltaicFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    voltaicFloor.addColorStop(0, 'rgba(0, 245, 212, 0.72)');
+    voltaicFloor.addColorStop(0.5, 'rgba(57, 255, 20, 0.36)');
+    voltaicFloor.addColorStop(1, 'rgba(6, 26, 28, 0.28)');
+
+    const glacierFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    glacierFloor.addColorStop(0, 'rgba(125, 211, 252, 0.72)');
+    glacierFloor.addColorStop(0.5, 'rgba(192, 132, 252, 0.36)');
+    glacierFloor.addColorStop(1, 'rgba(14, 30, 58, 0.26)');
+
+    const kyotoFloor = ctx.createLinearGradient(0, 412, 0, STAGE_HEIGHT);
+    kyotoFloor.addColorStop(0, 'rgba(255, 122, 60, 0.78)');
+    kyotoFloor.addColorStop(0.5, 'rgba(255, 87, 34, 0.44)');
+    kyotoFloor.addColorStop(1, 'rgba(34, 14, 18, 0.28)');
+
     this.stageFloorGradients = {
       neon_rooftop: rooftopFloor,
       shibuya_skyrail: shibuyaFloor,
@@ -646,6 +682,9 @@ export class ArcadeRenderer {
       midnight_bamboo_shrine: bambooFloor,
       bangkok_neon_ring: bangkokFloor,
       crimson_citadel: citadelFloor,
+      voltaic_turbine: voltaicFloor,
+      glacier_sanctum: glacierFloor,
+      kyoto_night_market: kyotoFloor,
     };
 
     const vignette = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
@@ -704,6 +743,30 @@ export class ArcadeRenderer {
         portrait: null,
       },
       kurogane: {
+        idle: null,
+        walk: null,
+        attacks: null,
+        specials: null,
+        reactions: null,
+        portrait: null,
+      },
+      volt: {
+        idle: null,
+        walk: null,
+        attacks: null,
+        specials: null,
+        reactions: null,
+        portrait: null,
+      },
+      hana: {
+        idle: null,
+        walk: null,
+        attacks: null,
+        specials: null,
+        reactions: null,
+        portrait: null,
+      },
+      rexx: {
         idle: null,
         walk: null,
         attacks: null,
@@ -2101,10 +2164,15 @@ export class ArcadeRenderer {
       prefersReducedMotion() ? weatherSpeed * 0.5 : weatherSpeed,
     );
 
-    // Distant lightning cadence: storm bolts on the rooftop, rarer crimson ones over the citadel
+    // Distant lightning cadence: storm bolts on the rooftop, rarer crimson ones over the citadel,
+    // and periodic generator arc flashes inside the Voltaic Turbine
     if (this.lightningAlpha > 0) {
       this.lightningAlpha = Math.max(0, this.lightningAlpha - 0.065);
-    } else if (stageId === 'neon_rooftop' || stageId === 'crimson_citadel') {
+    } else if (
+      stageId === 'neon_rooftop' ||
+      stageId === 'crimson_citadel' ||
+      stageId === 'voltaic_turbine'
+    ) {
       this.lightningCooldown -= 1;
       if (this.lightningCooldown <= 0) {
         this.lightningAlpha = 0.72;
@@ -2115,7 +2183,12 @@ export class ArcadeRenderer {
         this.lightningBoltX = leftSide
           ? -this.viewOffsetX + 120 + (roll % 240)
           : STAGE_WIDTH + this.viewOffsetX - 360 + (roll % 240);
-        this.lightningCooldown = (stageId === 'crimson_citadel' ? 330 : 250) + (roll % 210);
+        this.lightningCooldown =
+          stageId === 'crimson_citadel'
+            ? 330 + (roll % 210)
+            : stageId === 'voltaic_turbine'
+              ? 270 + (roll % 170)
+              : 250 + (roll % 210);
       }
     }
 
@@ -2342,12 +2415,13 @@ export class ArcadeRenderer {
     let smearProgress = 0;
 
     if (anim === 'attack') {
+      const fm = def.attackFrameMap;
       const cycle = f % 34;
       if (cycle < 5) {
         // Windup pullback
         const u = cycle / 5;
         sheetKey = 'attacks';
-        frameIndex = 0;
+        frameIndex = fm?.jab ?? 0;
         procOffsetX = -6 * u;
         procSkewX = 0.08 * u;
         procScaleX = 1 - 0.05 * u;
@@ -2369,7 +2443,7 @@ export class ArcadeRenderer {
         const rec = (cycle - 17) / 8;
         const ease = (1 - rec) * (1 - rec);
         sheetKey = 'attacks';
-        frameIndex = 1;
+        frameIndex = fm?.heavy ?? 1;
         procOffsetX = 4 * ease;
         procSkewX = -0.04 * ease;
       } else {
@@ -2625,7 +2699,9 @@ export class ArcadeRenderer {
     f.reactive = clamp(this.neonFlickerTimer / 26, 0, 1);
     f.reactiveColor = this.neonFlickerColor;
     f.lightning =
-      stageId === 'neon_rooftop' || stageId === 'crimson_citadel'
+      stageId === 'neon_rooftop' ||
+      stageId === 'crimson_citadel' ||
+      stageId === 'voltaic_turbine'
         ? lightningStrobe(this.lightningAlpha, f.calm)
         : 0;
 
@@ -2694,6 +2770,8 @@ export class ArcadeRenderer {
       this.drawLightning(ctx, '#b9d6ff', '#e1f4ff');
     } else if (stageId === 'crimson_citadel') {
       this.drawLightning(ctx, '#ff3348', '#ffc0b8');
+    } else if (stageId === 'voltaic_turbine') {
+      this.drawLightning(ctx, '#7df9ff', '#d8fff8');
     } else if (stageId === 'shibuya_skyrail') {
       this.drawShibuyaBulletTrain(ctx);
     }
@@ -2898,6 +2976,15 @@ export class ArcadeRenderer {
         break;
       case 'crimson_citadel':
         this.drawEmbers(ctx, '#ff2a4b', '#ff7b54', near);
+        break;
+      case 'voltaic_turbine':
+        this.drawEmbers(ctx, '#00f5d4', '#39ff14', near);
+        break;
+      case 'glacier_sanctum':
+        this.drawEmbers(ctx, '#bae6fd', '#c084fc', near);
+        break;
+      case 'kyoto_night_market':
+        this.drawRain(ctx, '#ffc285', near);
         break;
     }
   }
@@ -3157,14 +3244,14 @@ export class ArcadeRenderer {
       case 'parry':
         return { sheet: 'reactions', frameIndex: 0, offsetY: 0 };
       case 'throwAttempt':
-        return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
+        return { sheet: 'attacks', frameIndex: def.attackFrameMap?.heavy ?? 1, offsetY: 0 };
       case 'thrown':
       case 'wallBounce':
         return { sheet: 'reactions', frameIndex: 1, offsetY: 0 };
       case 'throwTech':
         return { sheet: 'reactions', frameIndex: 0, offsetY: 0 };
       case 'crouch':
-        return { sheet: 'attacks', frameIndex: 3, offsetY: 2 };
+        return { sheet: 'attacks', frameIndex: def.attackFrameMap?.low ?? 3, offsetY: 2 };
       case 'jump':
         return { sheet: 'specials', frameIndex: 2, offsetY: 0 };
       case 'blockStand':
@@ -3195,11 +3282,11 @@ export class ArcadeRenderer {
           if (rawMoveId === 'crouchHeavy') {
             return {
               sheet: fighter.moveFrame < 5 ? 'attacks' : 'specials',
-              frameIndex: fighter.moveFrame < 5 ? 3 : 1,
+              frameIndex: fighter.moveFrame < 5 ? (def.attackFrameMap?.low ?? 3) : 1,
               offsetY: fighter.moveFrame < 5 ? 2 : -4,
             };
           }
-          return { sheet: 'attacks', frameIndex: 1, offsetY: 0 };
+          return { sheet: 'attacks', frameIndex: def.attackFrameMap?.heavy ?? 1, offsetY: 0 };
         }
         // Choreographed multi-phase super poses for every fighter (superAnim.ts)
         const superFrame = this.getSuperFrame(fighter);
@@ -4737,6 +4824,228 @@ export class ArcadeRenderer {
         }
         break;
       }
+
+      case 'volt': {
+        // VOLT: jagged cyan/volt-green electric fist shock-cones & arcing lightning crescents
+        const outerCol = isEx ? '#ffd700' : '#00f5d4';
+        const midCol = '#39ff14';
+        const coreCol = '#ecfeff';
+
+        if (isRisingSpecial || isKick || isSweep || isAir) {
+          const cy = isSweep ? -24 : isRisingSpecial ? -102 : isAir ? -56 : -92;
+          const rx = (isSuper ? 124 : isSweep ? 96 : isRisingSpecial ? 92 : 88) * snap;
+          const ry = (isSuper ? 92 : isSweep ? 32 : isRisingSpecial ? 98 : 62) * snap;
+          const sA = isRisingSpecial ? Math.PI * 0.24 : isSweep ? -0.22 : isAir ? -0.35 : -0.62;
+          const eA = isRisingSpecial ? -Math.PI * 0.72 : isSweep ? 0.56 : isAir ? 1.25 : 0.62;
+          const w = computeSmearArcWindow(sA, eA, progress);
+          const arcMin = Math.min(w.startAng, w.endAng);
+          const arcMax = Math.max(w.startAng, w.endAng);
+
+          ctx.globalAlpha = fade * 0.48;
+          ctx.fillStyle = outerCol;
+          this.fillFacetedCrescent(ctx, 26, cy, rx, ry, rx * 0.56, ry * 0.56, -14, 0, arcMin, arcMax, 9);
+          ctx.globalAlpha = fade * 0.82;
+          ctx.fillStyle = midCol;
+          this.fillFacetedCrescent(ctx, 32, cy, rx * 0.9, ry * 0.88, rx * 0.68, ry * 0.66, -8, 0, arcMin + 0.04, arcMax, 9);
+          ctx.globalAlpha = fade;
+          ctx.fillStyle = coreCol;
+          this.fillFacetedCrescent(ctx, 38, cy, rx * 0.84, ry * 0.82, rx * 0.76, ry * 0.74, -4, 0, arcMin + 0.08, arcMax, 8);
+        } else {
+          // Electric gauntlet shock-cone + crackling forward bolt
+          const cy = isLight ? -112 : -106;
+          const thrust = 0.82 + 0.26 * Math.min(1, progress * 2.5);
+          const tipX = (isSuper ? 152 : isFireball ? 132 : isLight ? 104 : 134) * snap * thrust;
+          const baseH = (isSuper ? 56 : isLight ? 24 : 38) * snap;
+          const backX = 28;
+
+          ctx.globalAlpha = fade * 0.46;
+          ctx.fillStyle = outerCol;
+          ctx.beginPath();
+          ctx.moveTo(backX, cy - baseH);
+          ctx.lineTo(tipX, cy);
+          ctx.lineTo(backX, cy + baseH);
+          ctx.lineTo(backX + 24, cy + baseH * 0.36);
+          ctx.lineTo(backX + 12, cy);
+          ctx.lineTo(backX + 24, cy - baseH * 0.36);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.globalAlpha = fade * 0.84;
+          ctx.fillStyle = midCol;
+          ctx.beginPath();
+          ctx.moveTo(backX + 18, cy - baseH * 0.66);
+          ctx.lineTo(tipX - 6, cy);
+          ctx.lineTo(backX + 18, cy + baseH * 0.66);
+          ctx.lineTo(backX + 38, cy);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.globalAlpha = fade;
+          ctx.fillStyle = coreCol;
+          ctx.beginPath();
+          ctx.moveTo(backX + 34, cy - baseH * 0.3);
+          ctx.lineTo(tipX + 4, cy);
+          ctx.lineTo(backX + 34, cy + baseH * 0.3);
+          ctx.lineTo(backX + 52, cy);
+          ctx.closePath();
+          ctx.fill();
+
+          // Jagged lightning arc cracking across the shock-cone
+          ctx.strokeStyle = coreCol;
+          ctx.globalAlpha = fade * 0.92;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(backX + 8, cy - 8);
+          ctx.lineTo(backX + (tipX - backX) * 0.35, cy + ((frameSeed % 2 === 0 ? 1 : -1) * 14));
+          ctx.lineTo(backX + (tipX - backX) * 0.68, cy - ((frameSeed % 2 === 0 ? 1 : -1) * 12));
+          ctx.lineTo(tipX + 6, cy);
+          ctx.stroke();
+        }
+
+        // Electric pixel sparks
+        for (let i = 0; i < (isLight ? 4 : 8); i++) {
+          const sx = 34 + ((frameSeed * 19 + i * 21) % 94);
+          const sy = (isSweep ? -24 : -92) + Math.sin(frameSeed * 0.8 + i * 2.1) * 40;
+          ctx.globalAlpha = fade * 0.92;
+          ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#00f5d4' : '#39ff14';
+          ctx.fillRect(Math.round(sx), Math.round(sy), 4, 4);
+        }
+        break;
+      }
+
+      case 'hana': {
+        // HANA: elongated pale-blue/aurora crystalline spear thrust lances & wide frost naginata crescents
+        const outerCol = isEx ? '#ffd700' : '#c084fc';
+        const midCol = '#7dd3fc';
+        const coreCol = '#ffffff';
+
+        if (isLight || isFireball) {
+          // Piercing frost naginata thrust lance
+          const cy = -98;
+          const thrust = 0.8 + 0.28 * Math.min(1, progress * 2.5);
+          const tipX = (isFireball ? 156 : 136) * snap * thrust;
+          const halfH = (isFireball ? 24 : 18) * snap;
+          const backX = 24;
+
+          ctx.globalAlpha = fade * 0.48;
+          ctx.fillStyle = outerCol;
+          ctx.beginPath();
+          ctx.moveTo(backX, cy - halfH);
+          ctx.lineTo(tipX, cy);
+          ctx.lineTo(backX, cy + halfH);
+          ctx.lineTo(backX + 28, cy);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.globalAlpha = fade * 0.88;
+          ctx.fillStyle = midCol;
+          ctx.beginPath();
+          ctx.moveTo(backX + 16, cy - halfH * 0.62);
+          ctx.lineTo(tipX + 6, cy);
+          ctx.lineTo(backX + 16, cy + halfH * 0.62);
+          ctx.lineTo(backX + 38, cy);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.globalAlpha = fade;
+          ctx.fillStyle = coreCol;
+          ctx.fillRect(backX + 32, Math.round(cy - 2), Math.round(tipX - backX - 24), 4);
+        } else {
+          // Wide long-reach frost naginata crescent smear
+          const cy = isSweep ? -22 : isAir ? -56 : isRisingSpecial ? -102 : -86;
+          const rx = (isSuper ? 148 : isSweep ? 126 : 132) * snap;
+          const ry = (isSuper ? 96 : isSweep ? 32 : 84) * snap;
+          const sA = isSweep ? -0.22 : isAir ? -0.46 : isRisingSpecial ? Math.PI * 0.24 : -Math.PI * 0.58;
+          const eA = isSweep ? 0.54 : isAir ? 1.24 : isRisingSpecial ? -Math.PI * 0.74 : Math.PI * 0.5;
+          const w = computeSmearArcWindow(sA, eA, progress);
+          const arcMin = Math.min(w.startAng, w.endAng);
+          const arcMax = Math.max(w.startAng, w.endAng);
+
+          ctx.globalAlpha = fade * 0.46;
+          ctx.fillStyle = outerCol;
+          this.fillFacetedCrescent(ctx, 22, cy, rx, ry, rx * 0.7, ry * 0.68, -16, 0, arcMin, arcMax, 11);
+          ctx.globalAlpha = fade * 0.88;
+          ctx.fillStyle = midCol;
+          this.fillFacetedCrescent(ctx, 28, cy, rx * 0.94, ry * 0.92, rx * 0.76, ry * 0.74, -8, 0, arcMin + 0.03, arcMax, 11);
+          ctx.globalAlpha = fade;
+          ctx.fillStyle = coreCol;
+          this.fillFacetedCrescent(ctx, 34, cy, rx * 0.9, ry * 0.88, rx * 0.83, ry * 0.81, -3, 0, arcMin + 0.06, arcMax, 10);
+
+          // 4-point frost star glint at leading spear tip
+          const gx = Math.round(34 + Math.cos(w.tipAng) * rx * 0.88);
+          const gy = Math.round(cy + Math.sin(w.tipAng) * ry * 0.86);
+          const gArm = (isSuper ? 24 : 18) * fade;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(gx - gArm, gy);
+          ctx.lineTo(gx + gArm, gy);
+          ctx.moveTo(gx, gy - gArm);
+          ctx.lineTo(gx, gy + gArm);
+          ctx.stroke();
+        }
+
+        // Trailing crystalline frost shards
+        for (let i = 0; i < (isLight ? 4 : 7); i++) {
+          const sx = 38 + ((frameSeed * 15 + i * 25) % 102);
+          const sy = (isSweep ? -22 : -88) + Math.sin(frameSeed * 0.6 + i * 1.8) * 38;
+          ctx.globalAlpha = fade * 0.88;
+          ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#7dd3fc' : '#c084fc';
+          ctx.fillRect(Math.round(sx), Math.round(sy), 4, 4);
+        }
+        break;
+      }
+
+      case 'rexx': {
+        // REXX: blazing vermilion/sunflare-gold wide katana fire crescents & solar draw streaks
+        const outerCol = '#ff5722';
+        const midCol = isEx || isSuper ? '#ffe57f' : '#ffd54f';
+        const coreCol = '#fff8dc';
+        const cy = isSweep ? -24 : isAir ? -58 : isRisingSpecial ? -100 : -86;
+        const rx = (isSuper ? 148 : isLight ? 96 : isSweep ? 116 : 128) * snap;
+        const ry = (isSuper ? 98 : isSweep ? 34 : isLight ? 52 : 84) * snap;
+        const sA = isSweep ? -0.24 : isAir ? -0.52 : isRisingSpecial ? Math.PI * 0.24 : -Math.PI * 0.6;
+        const eA = isSweep ? 0.56 : isAir ? 1.24 : isRisingSpecial ? -Math.PI * 0.74 : Math.PI * 0.5;
+        const w = computeSmearArcWindow(sA, eA, progress);
+        const arcMin = Math.min(w.startAng, w.endAng);
+        const arcMax = Math.max(w.startAng, w.endAng);
+
+        // Vermilion flame outer blade crescent
+        ctx.globalAlpha = fade * 0.5;
+        ctx.fillStyle = outerCol;
+        this.fillFacetedCrescent(ctx, 22, cy, rx, ry, rx * 0.62, ry * 0.6, -18, 0, arcMin, arcMax, 11);
+
+        // Sunflare-gold inner katana fire trail
+        ctx.globalAlpha = fade * 0.88;
+        ctx.fillStyle = midCol;
+        this.fillFacetedCrescent(ctx, 30, cy, rx * 0.93, ry * 0.91, rx * 0.74, ry * 0.72, -10, 0, arcMin + 0.03, arcMax, 11);
+
+        // White-gold razor leading edge
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = coreCol;
+        this.fillFacetedCrescent(ctx, 36, cy, rx * 0.89, ry * 0.87, rx * 0.81, ry * 0.79, -4, 0, arcMin + 0.06, arcMax, 10);
+
+        // Solar draw streak ribbons & burning embers
+        ctx.strokeStyle = midCol;
+        ctx.globalAlpha = fade * 0.8;
+        ctx.lineWidth = 2.5;
+        const streakReach = 0.72 + 0.3 * Math.min(1, progress * 2.2);
+        for (let i = 0; i < 3; i++) {
+          const sy = cy - 20 + i * 20;
+          ctx.beginPath();
+          ctx.moveTo(16, sy + 6);
+          ctx.lineTo(16 + (28 + rx * 0.72) * streakReach, sy - 10 * streakReach);
+          ctx.stroke();
+        }
+        for (let i = 0; i < (isLight ? 4 : 8); i++) {
+          const ex = 36 + ((frameSeed * 17 + i * 23) % 98);
+          const ey = (isSweep ? -24 : -86) + Math.sin(frameSeed * 0.7 + i * 1.9) * 38;
+          ctx.globalAlpha = fade * 0.92;
+          ctx.fillStyle = i % 2 === 0 ? '#ffd54f' : '#ff5722';
+          ctx.fillRect(Math.round(ex), Math.round(ey), 4, 4);
+        }
+        break;
+      }
     }
 
     ctx.restore();
@@ -5766,6 +6075,187 @@ export class ArcadeRenderer {
             : '#c04dff';
         ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 5 : 4, isEx ? 5 : 4);
       }
+    } else if (proj.visualType === 'voltaicOrb' || proj.visualType === 'exVoltaicOrb') {
+      const isEx = proj.visualType === 'exVoltaicOrb';
+      const r = (isEx ? 32 : 23) * pulse;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Outer cyan/green electric corona glow
+      ctx.fillStyle = isEx ? 'rgba(57, 255, 20, 0.28)' : 'rgba(0, 245, 212, 0.26)';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.48, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Inner pulsing plasma sphere
+      ctx.fillStyle = isEx ? 'rgba(0, 245, 212, 0.74)' : 'rgba(0, 245, 212, 0.64)';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // White-hot electric core
+      ctx.fillStyle = '#ecfeff';
+      ctx.beginPath();
+      ctx.arc(3, 0, r * 0.54, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crackling orbital Tesla ring
+      ctx.strokeStyle = isEx ? '#ffd700' : '#39ff14';
+      ctx.lineWidth = isEx ? 3.5 : 2.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.24, r * 0.72, proj.age * 0.22, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Forked lightning tendrils trailing behind orb
+      const boltCount = isEx ? 4 : 3;
+      const seed = Math.floor(proj.age / 2);
+      for (let b = 0; b < boltCount; b++) {
+        const yOff = (b - (boltCount - 1) * 0.5) * (isEx ? 14 : 11);
+        const tailLen = (isEx ? 72 : 52) + ((seed + b * 7) % 16);
+        ctx.strokeStyle = b % 2 === 0 ? '#00f5d4' : '#39ff14';
+        ctx.lineWidth = isEx ? 3 : 2;
+        ctx.beginPath();
+        ctx.moveTo(4, yOff * 0.4);
+        ctx.lineTo(-tailLen * 0.35, yOff + ((seed + b) % 2 === 0 ? 8 : -8));
+        ctx.lineTo(-tailLen * 0.7, yOff - ((seed + b) % 2 === 0 ? 7 : -7));
+        ctx.lineTo(-tailLen, yOff * 0.6);
+        ctx.stroke();
+      }
+
+      // Trailing electric pixel sparks
+      const sparkCount = isEx ? 10 : 6;
+      for (let i = 0; i < sparkCount; i++) {
+        const sx = -10 - ((proj.age * 9 + i * 15) % (isEx ? 68 : 48));
+        const sy = Math.sin(proj.age * 0.65 + i * 1.9) * (r * 1.15);
+        ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#00f5d4' : '#39ff14';
+        ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 5 : 4, isEx ? 5 : 4);
+      }
+      ctx.restore();
+    } else if (proj.visualType === 'iceLance' || proj.visualType === 'exIceLance') {
+      const isEx = proj.visualType === 'exIceLance';
+      const len = (isEx ? 76 : 56) * pulse;
+      const halfH = (isEx ? 18 : 13) * pulse;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Trailing frost mist wake
+      ctx.fillStyle = isEx ? 'rgba(192, 132, 252, 0.32)' : 'rgba(125, 211, 252, 0.28)';
+      ctx.beginPath();
+      ctx.moveTo(len * 0.65, 0);
+      ctx.lineTo(-len * 0.95, -halfH * 1.35);
+      ctx.lineTo(-len * 0.65, 0);
+      ctx.lineTo(-len * 0.95, halfH * 1.35);
+      ctx.closePath();
+      ctx.fill();
+
+      // Faceted crystalline ice spearhead outer rim
+      ctx.fillStyle = isEx ? '#c084fc' : '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(len * 0.85, 0);
+      ctx.lineTo(0, -halfH);
+      ctx.lineTo(-len * 0.72, -halfH * 0.38);
+      ctx.lineTo(-len * 0.48, 0);
+      ctx.lineTo(-len * 0.72, halfH * 0.38);
+      ctx.lineTo(0, halfH);
+      ctx.closePath();
+      ctx.fill();
+
+      // Pale cyan crystal body
+      ctx.fillStyle = '#7dd3fc';
+      ctx.beginPath();
+      ctx.moveTo(len * 0.78, 0);
+      ctx.lineTo(4, -halfH * 0.68);
+      ctx.lineTo(-len * 0.45, 0);
+      ctx.lineTo(4, halfH * 0.68);
+      ctx.closePath();
+      ctx.fill();
+
+      // Pure white diamond spear ridge
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(len * 0.88, 0);
+      ctx.lineTo(10, -halfH * 0.26);
+      ctx.lineTo(-len * 0.28, 0);
+      ctx.lineTo(10, halfH * 0.26);
+      ctx.closePath();
+      ctx.fill();
+
+      // Leading tip 4-point ice glint
+      const tipX = Math.round(len * 0.82);
+      const arm = isEx ? 16 : 11;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tipX - arm, 0);
+      ctx.lineTo(tipX + arm, 0);
+      ctx.moveTo(tipX, -arm);
+      ctx.lineTo(tipX, arm);
+      ctx.stroke();
+
+      // Trailing frost shards
+      const shardCount = isEx ? 10 : 6;
+      for (let i = 0; i < shardCount; i++) {
+        const sx = -12 - ((proj.age * 10 + i * 17) % (isEx ? 78 : 54));
+        const sy = Math.sin(proj.age * 0.55 + i * 2.2) * (halfH * 1.3);
+        ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#7dd3fc' : '#c084fc';
+        ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 5 : 4, isEx ? 5 : 4);
+      }
+      ctx.restore();
+    } else if (proj.visualType === 'solarWave' || proj.visualType === 'exSolarWave') {
+      const isEx = proj.visualType === 'exSolarWave';
+      const scaleR = isEx ? 1.26 : 1.0;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Trailing solar flame blade echoes
+      for (let t = 1; t <= (isEx ? 4 : 3); t++) {
+        ctx.save();
+        ctx.translate(-t * (isEx ? 16 : 13), 0);
+        ctx.globalAlpha = (isEx ? 0.42 : 0.36) - t * 0.07;
+        ctx.strokeStyle = t % 2 === 0 ? '#ffd54f' : '#ff5722';
+        ctx.lineWidth = (isEx ? 11 : 8) - t * 1.4;
+        ctx.beginPath();
+        ctx.arc(-10, 0, 42 * scaleR, -Math.PI * 0.46, Math.PI * 0.46);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Outer vermilion fire halo crescent
+      ctx.fillStyle = isEx ? 'rgba(255, 213, 79, 0.34)' : 'rgba(255, 87, 34, 0.32)';
+      ctx.beginPath();
+      ctx.arc(-8, 0, 50 * scaleR * pulse, -Math.PI * 0.49, Math.PI * 0.49);
+      ctx.arc(-26, 0, 32 * scaleR * pulse, Math.PI * 0.45, -Math.PI * 0.45, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // Main blazing vermilion-gold solar katana wave
+      ctx.fillStyle = isEx ? 'rgba(255, 110, 38, 0.78)' : 'rgba(255, 87, 34, 0.72)';
+      ctx.beginPath();
+      ctx.arc(-6, 0, 44 * scaleR * pulse, -Math.PI * 0.46, Math.PI * 0.46);
+      ctx.arc(-20, 0, 30 * scaleR * pulse, Math.PI * 0.42, -Math.PI * 0.42, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // White-gold razor solar edge
+      ctx.fillStyle = '#fff8dc';
+      ctx.beginPath();
+      ctx.arc(-2, 0, 38 * scaleR * pulse, -Math.PI * 0.42, Math.PI * 0.42);
+      ctx.arc(-11, 0, 30 * scaleR * pulse, Math.PI * 0.38, -Math.PI * 0.38, true);
+      ctx.closePath();
+      ctx.fill();
+
+      // Trailing burning solar embers
+      const emberCount = isEx ? 10 : 6;
+      for (let i = 0; i < emberCount; i++) {
+        const sx = -10 - ((proj.age * 9 + i * 15) % (isEx ? 64 : 44));
+        const sy = Math.sin(proj.age * 0.65 + i * 2.0) * (isEx ? 42 : 30);
+        ctx.fillStyle = i % 3 === 0 ? '#fff8dc' : i % 2 === 0 ? '#ffd54f' : '#ff5722';
+        ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 5 : 4, isEx ? 5 : 4);
+      }
+      ctx.restore();
     } else {
       // emberWave, exEmberWave, or huge super infernoWave
       const isSuper = proj.visualType === 'infernoWave';

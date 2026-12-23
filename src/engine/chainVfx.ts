@@ -32,6 +32,9 @@ const ARC_MATERIAL: Readonly<Record<FighterId, ArcMaterial>> = {
   kage: 'blade',
   raja: 'flame',
   kurogane: 'blade',
+  volt: 'plasma',
+  hana: 'blade',
+  rexx: 'flame',
 };
 
 export interface ChainArcFx {

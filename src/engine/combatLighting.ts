@@ -134,6 +134,12 @@ export const PROJECTILE_LIGHTS: Readonly<Record<ProjectileVisualType, Projectile
   orbitalSingularity: { color: '#a05cff', radius: 300, intensity: 0.95 },
   crimsonCrescent: { color: '#ff2a4c', radius: 190, intensity: 0.6 },
   exCrimsonHorizon: { color: '#ff5a3c', radius: 230, intensity: 0.78 },
+  voltaicOrb: { color: '#00f5d4', radius: 175, intensity: 0.56 },
+  exVoltaicOrb: { color: '#39ff14', radius: 215, intensity: 0.74 },
+  iceLance: { color: '#7dd3fc', radius: 180, intensity: 0.54 },
+  exIceLance: { color: '#c084fc', radius: 220, intensity: 0.74 },
+  solarWave: { color: '#ff5722', radius: 185, intensity: 0.58 },
+  exSolarWave: { color: '#ffd54f', radius: 225, intensity: 0.76 },
 };
 
 /** Fades a projectile's light in over its first frames and adds a gentle energy flicker. */

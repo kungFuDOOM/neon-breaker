@@ -134,8 +134,8 @@
 /* Fighter / stage select */
 .nbo-vs { display: flex; align-items: center; justify-content: center; gap: 12px; font: 400 clamp(18px, 3.6vh, 24px) Impact, sans-serif; letter-spacing: 0.06em; flex-wrap: wrap; }
 .nbo-vs b { color: #ff2e4c; }
-.nbo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; margin: 6px 0; }
-.nbo-grid-sm { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
+.nbo-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 6px 0; }
+.nbo-grid-sm { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .nbo-tile {
   appearance: none; cursor: pointer; display: flex; flex-direction: column; gap: 2px; align-items: center; justify-content: center;
   min-height: 56px; padding: 8px 6px; color: #fff; background: linear-gradient(155deg, rgba(22, 38, 79, 0.9), rgba(10, 18, 48, 0.95));
@@ -194,7 +194,7 @@
   /* Fighter select: keep LOCK IN and LEAVE side by side */
   .nbo-panel.nbo-wide .nbo-row { flex-wrap: nowrap; }
   .nbo-panel.nbo-wide .nbo-row .nbo-btn { flex: 1 1 0; }
-  .nbo-grid, .nbo-grid-sm { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .nbo-grid, .nbo-grid-sm { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .nbo-tile { min-width: 0; }
   .nbo-tile-name { font-size: 15px; letter-spacing: 0; }
   .nbo-tile-sm .nbo-tile-name { font-size: 13px; overflow-wrap: anywhere; }
@@ -205,7 +205,7 @@
   .nbo-row { gap: 8px; }
   .nbo-tile { min-width: 0; }
   .nbo-tile-name { font-size: 15px; letter-spacing: 0; }
-  .nbo-grid, .nbo-grid-sm { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .nbo-grid, .nbo-grid-sm { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .nbo-tile { min-height: 50px; }
   .nbo-tile-sm { min-height: 44px; }
   .nbo-h2 { margin: 6px 0 4px; }

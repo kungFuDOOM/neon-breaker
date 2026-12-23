@@ -289,6 +289,86 @@ export const STAGE_SCENES: Readonly<Record<StageId, StageScene>> = {
     hazeColor: '#c02038',
     hazeAlpha: 0.075,
   },
+
+  // High-voltage generator hall with twin Tesla coils and emerald pit discharge.
+  voltaic_turbine: {
+    lamps: [
+      ...lampRow([[176, 240], [344, 280], [936, 280], [1104, 240]], 125, '#00f5d4', 0.17, 0.75),
+      ...lampRow([[300, 460], [640, 480], [980, 460]], 135, '#39ff14', 0.14, 0.45),
+      { x: 640, y: 72, radius: 165, color: '#7dd3fc', alpha: 0.1, flicker: 0.1 },
+    ],
+    sheen: [
+      ...sheenRow([176, 344, 936, 1104], 44, '#00f5d4', 0.17),
+      ...sheenRow([490, 640, 790], 54, '#39ff14', 0.14),
+    ],
+    wetness: 0.9,
+    back: {
+      kind: 'ember', count: 24, colors: ['#00f5d4', '#39ff14', '#a5f3fc'], vx: 0.14, vy: -0.9, sway: 0.55,
+      minSize: 2, maxSize: 3, alpha: 0.75, top: 40, bottom: 420, depth: 0.12,
+    },
+    front: {
+      kind: 'ember', count: 10, colors: ['#00f5d4', '#39ff14', '#d9fff8'], vx: 0.28, vy: -1.6, sway: 0.85,
+      minSize: 3, maxSize: 5, alpha: 0.56, top: -10, bottom: STAGE_HEIGHT + 10, depth: 0.6,
+    },
+    hazeColor: '#00d9b8',
+    hazeAlpha: 0.065,
+  },
+
+  // Frozen pagoda courtyard beneath aurora ribbons and drifting snow crystals.
+  glacier_sanctum: {
+    lamps: [
+      ...lampRow([[192, 230], [324, 120], [348, 256], [530, 210]], 86, '#7dd3fc', 0.15, 0.25),
+      { x: 964, y: 210, radius: 145, color: '#93c5fd', alpha: 0.16, flicker: 0.15 },
+      { x: 730, y: 145, radius: 200, color: '#a78bfa', alpha: 0.14, flicker: 0.1 },
+      ...lampRow([[215, 456], [496, 456], [940, 456]], 64, '#38bdf8', 0.12, 0.2),
+    ],
+    sheen: [
+      ...sheenRow([200, 496, 730, 960], 58, '#7dd3fc', 0.15),
+    ],
+    wetness: 0.75,
+    back: {
+      kind: 'star', count: 28, colors: ['#e0f2fe', '#7dd3fc', '#d8b4fe'], vx: -0.35, vy: 0.55, sway: 0.5,
+      minSize: 2, maxSize: 3, alpha: 0.72, top: -20, bottom: 430, depth: 0.1,
+    },
+    front: {
+      kind: 'dust', count: 12, colors: ['#ffffff', '#bae6fd'], vx: -0.8, vy: 1.05, sway: 0.8,
+      minSize: 2, maxSize: 4, alpha: 0.48, top: -20, bottom: STAGE_HEIGHT + 10, depth: 0.6,
+    },
+    hazeColor: '#7dd3fc',
+    hazeAlpha: 0.06,
+  },
+
+  // Rain-slick lantern alley glowing with warm vermilion paper lanterns and neon signs.
+  kyoto_night_market: {
+    lamps: [
+      ...lampRow(
+        [[170, 278], [280, 290], [376, 294], [556, 348], [740, 348], [938, 318], [1046, 304], [1186, 272]],
+        66,
+        '#ff6a2a',
+        0.15,
+        0.45,
+      ),
+      { x: 934, y: 182, radius: 115, color: '#ff4a3a', alpha: 0.14, flicker: 0.2 },
+      { x: 294, y: 218, radius: 84, color: '#38bdf8', alpha: 0.11, flicker: 0.35 },
+      { x: 776, y: 326, radius: 78, color: '#c084fc', alpha: 0.11, flicker: 0.35 },
+    ],
+    sheen: [
+      ...sheenRow([170, 376, 556, 740, 938, 1180], 40, '#ff7a34', 0.16),
+      { x: 294, halfWidth: 36, color: '#38bdf8', alpha: 0.12 },
+      { x: 776, halfWidth: 34, color: '#c084fc', alpha: 0.11 },
+    ],
+    wetness: 1,
+    back: {
+      kind: 'rain', count: 30, colors: ['#9cc4e8', '#ffb380'], vx: -1.1, vy: 8.8, sway: 0,
+      minSize: 7, maxSize: 12, alpha: 0.2, top: -20, bottom: 380, depth: 0.12,
+    },
+    front: {
+      kind: 'rain', count: 14, colors: ['#d4ecff', '#ffbe86'], vx: -4.6, vy: 26, sway: 0,
+      minSize: 32, maxSize: 52, alpha: 0.17, top: -60, bottom: STAGE_HEIGHT + 20, depth: 0.7,
+    },
+    hazeColor: '#ff8a4c',
+    hazeAlpha: 0.065,
+  },
 };
 
 export interface Mote {
@@ -571,6 +651,65 @@ export class StageAtmosphere {
         // Moonbeam falling onto center stage; clouds light up from within during lightning.
         fillShaft(ctx, cx, y + 128 * scale, 46, cx + sway * 14, GROUND_Y, 168, '#ff2a4d', 0.045 + pulse * 0.022 + f.reactive * 0.04);
         break;
+
+      case 'voltaic_turbine': {
+        // Rising green-cyan generator under-glow along pit and alternating Tesla coil arc pulses.
+        const surge = f.calm ? pulse : lampFlicker(f.tick, 13, 0.85);
+        drawGlow(ctx, this.glows.soft('#39ff14'), cx, y + 478 * scale, 720 * scale, 66 * scale, 0.13 + surge * 0.07 + f.reactive * 0.07);
+        drawGlow(ctx, this.glows.soft('#00f5d4'), cx, y + 462 * scale, 540 * scale, 54 * scale, 0.08 + pulse * 0.04 + f.lightning * 0.08);
+        const leftPulse = 0.5 + 0.5 * Math.sin(f.tick * 0.09);
+        const rightPulse = 0.5 + 0.5 * Math.sin(f.tick * 0.09 + Math.PI);
+        const leftAlpha = (f.calm ? 0.06 : 0.07 + leftPulse * 0.08) + f.reactive * 0.06;
+        const rightAlpha = (f.calm ? 0.06 : 0.07 + rightPulse * 0.08) + f.reactive * 0.06;
+        drawGlow(ctx, this.glows.soft('#00f5d4'), x + 260 * scale, y + 258 * scale, 165 * scale, 92 * scale, leftAlpha);
+        drawGlow(ctx, this.glows.soft('#00f5d4'), x + 1020 * scale, y + 258 * scale, 165 * scale, 92 * scale, rightAlpha);
+        break;
+      }
+
+      case 'glacier_sanctum': {
+        // Slowly undulating aurora ribbons across the upper sky plus pale ice-blue light shafts.
+        const auroraColors = ['#34d399', '#7dd3fc', '#a78bfa'];
+        for (let i = 0; i < 3; i++) {
+          const drift = Math.sin(f.tick * 0.014 + i * 2.1) * 44;
+          const lift = Math.cos(f.tick * 0.019 + i * 1.5) * 14;
+          const ax = x + (420 + i * 240) * scale + drift;
+          const ay = y + (96 + i * 28) * scale + lift;
+          drawGlow(
+            ctx,
+            this.glows.soft(auroraColors[i]),
+            ax,
+            ay,
+            300 * scale,
+            56 * scale,
+            0.09 + 0.03 * Math.sin(f.tick * 0.025 + i * 1.8) + f.reactive * 0.03,
+          );
+        }
+        for (let i = -1; i <= 1; i++) {
+          fillShaft(
+            ctx,
+            cx + i * 125 + sway * 18,
+            -10,
+            26,
+            cx + i * 185 + sway * 24,
+            GROUND_Y,
+            72,
+            '#bae6fd',
+            0.032 + pulse * 0.016 + f.reactive * 0.03,
+          );
+        }
+        break;
+      }
+
+      case 'kyoto_night_market': {
+        // Warm lantern-street atmospheric bloom and low rain mist drifting along the alley.
+        drawGlow(ctx, this.glows.soft('#ff7a34'), cx, y + 324 * scale, 760 * scale, 118 * scale, 0.08 + pulse * 0.025 + f.reactive * 0.05);
+        const mist = this.glows.soft('#ffd1a6');
+        for (let i = 0; i < 5; i++) {
+          const mx = wrapX(i * 320 + f.tick * (0.2 + i * 0.04), f.left - 260, f.right + 260);
+          drawGlow(ctx, mist, mx, y + (448 + (i % 2) * 18) * scale, 250, 34, 0.065);
+        }
+        break;
+      }
     }
   }
 

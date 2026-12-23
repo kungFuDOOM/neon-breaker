@@ -538,6 +538,15 @@ export function drawSuperBackVfx(
     case 'kurogane':
       kuroganeBack(ctx, sf, choreo);
       break;
+    case 'volt':
+      voltBack(ctx, sf, choreo);
+      break;
+    case 'hana':
+      hanaBack(ctx, sf, choreo);
+      break;
+    case 'rexx':
+      rexxBack(ctx, sf, choreo);
+      break;
   }
   ctx.restore();
 }
@@ -579,6 +588,15 @@ export function drawSuperFrontVfx(
       break;
     case 'kurogane':
       kuroganeFront(ctx, sf, choreo);
+      break;
+    case 'volt':
+      voltFront(ctx, sf, choreo);
+      break;
+    case 'hana':
+      hanaFront(ctx, sf, choreo);
+      break;
+    case 'rexx':
+      rexxFront(ctx, sf, choreo);
       break;
   }
   drawLoadupFront(ctx, sf, choreo);
@@ -1964,6 +1982,219 @@ function kuroganeFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: Sup
 }
 
 // ---------------------------------------------------------------------------
+// 8. VOLT - MEGAVOLT OVERLOAD
+// ---------------------------------------------------------------------------
+
+function voltBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const bx = sf.offsetX;
+  const by = sf.offsetY - 118;
+  const strength = sf.stage === 'flash' ? 0.55 + 0.45 * sf.charge : sf.aura;
+
+  if (strength > 0.05) {
+    // Rotating Tesla coil rings around VOLT
+    for (let r = 0; r < c.vfx.ringCount; r++) {
+      const rx = (58 + r * 26) * (0.65 + 0.35 * strength);
+      const ry = rx * 0.32;
+      const y0 = by + 34 - r * 26;
+      strokeEllipse(ctx, bx, y0, rx, ry, Math.sin(sf.spin * 0.4 + r) * 0.14, 4, r % 2 === 0 ? p.primary : p.secondary, 0.65 * strength);
+      strokeEllipse(ctx, bx, y0, rx * 0.92, ry * 0.9, 0, 1.5, p.hot, 0.7 * strength);
+    }
+    // Crackling vertical Tesla arcs behind body
+    const seed = Math.floor(t / 2);
+    for (let i = 0; i < 4; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const ox = bx + side * (46 + (i >> 1) * 34);
+      strokeBolt(ctx, ox, 4, ox + side * 12, -230, 9, 14, seed * 7 + i * 11, i % 2 === 0 ? p.primary : p.secondary, 4, 0.55 * strength);
+      strokeBolt(ctx, ox, 4, ox + side * 12, -230, 9, 14, seed * 7 + i * 11, p.hot, 1.5, 0.85 * strength);
+    }
+    risingEmbers(ctx, bx, -10, 88, 220, pc(c.vfx.particleCount), t, p.primary, p.secondary, 0.75 * strength, 41);
+  }
+}
+
+function voltFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+  const t = tt(sf);
+
+  // Barrage shockwave punches on strikes 0..2
+  for (let i = 0; i < 3; i++) {
+    const age = strikeAge(sf, i);
+    if (age < 0) continue;
+    const st = c.strikes[i];
+    const u = age / st.life;
+    const fade = 1 - u;
+    const reach = st.reach * (0.75 + 0.35 * easeOut(u));
+    fillCone(ctx, st.x, st.y, st.angle, reach, 26 * fade + 6, i % 2 === 0 ? p.primary : p.secondary, 0.52 * fade);
+    fillCone(ctx, st.x + 12, st.y, st.angle, reach * 0.84, 11 * fade + 3, p.hot, 0.9 * fade);
+    const tx = st.x + Math.cos(st.angle) * reach;
+    const ty = st.y + Math.sin(st.angle) * reach;
+    strokeBolt(ctx, st.x, st.y, tx, ty, 8, 16, Math.floor(t) + i * 19, p.secondary, 4, 0.78 * fade);
+    strokeBolt(ctx, st.x, st.y, tx, ty, 8, 16, Math.floor(t) + i * 19, p.hot, 1.5, 0.95 * fade);
+    strokeRing(ctx, tx, ty, 24 + 54 * easeOut(u), 5 * fade + 1, p.primary, 0.8 * fade);
+  }
+
+  // Climactic overhead gigavolt bolt + discharge burst at strike 3 (finisherFrame 26)
+  const fAge = strikeAge(sf, 3);
+  if (fAge >= 0) {
+    const u = fAge / c.strikes[3].life;
+    const fade = 1 - u;
+    const fx = c.vfx.impactX;
+    const fy = c.vfx.impactY;
+    const seed = Math.floor(t / 2) + 53;
+    strokeBolt(ctx, fx - 12, -460, fx, 6, 14, 24, seed, p.primary, 16 * fade + 3, 0.55 * fade);
+    strokeBolt(ctx, fx - 12, -460, fx, 6, 14, 24, seed, p.secondary, 8 * fade + 2, 0.78 * fade);
+    strokeBolt(ctx, fx - 12, -460, fx, 6, 14, 24, seed, p.hot, 3.5 * fade + 1, fade);
+    fillStar(ctx, fx, fy, 18, 145 * easeOut(Math.min(1, u * 2.5)), 10, sf.spin, p.hot, 0.9 * fade);
+    strokeEllipse(ctx, fx, 2, 48 + 210 * easeOut(u), 12 + 34 * easeOut(u), 0, 8 * fade + 1, p.secondary, 0.85 * fade);
+    radialDebris(ctx, fx, fy, pc(c.vfx.particleCount), 50 + fAge * 20, 0.35, fAge, 6, p.primary, p.secondary, 0.9 * fade, 71);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 9. HANA - ABSOLUTE ZERO BLOSSOM
+// ---------------------------------------------------------------------------
+
+function hanaBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const bx = sf.offsetX;
+  const by = sf.offsetY - 120;
+  const strength = sf.stage === 'flash' ? 0.55 + 0.45 * sf.charge : sf.aura;
+
+  if (strength > 0.05) {
+    // Rotating glacial lotus mandala behind HANA
+    const r = (92 + 24 * strength) * (0.9 + 0.1 * Math.sin(t * 0.25));
+    strokeRing(ctx, bx, by, r, 3, p.primary, 0.65 * strength);
+    strokeRing(ctx, bx, by, r * 0.72, 2, p.secondary, 0.55 * strength);
+    for (let i = 0; i < 8; i++) {
+      const ang = sf.spin * 0.45 + (i / 8) * TAU;
+      const px = bx + Math.cos(ang) * r;
+      const py = by + Math.sin(ang) * r;
+      fillDiamond(ctx, px, py, 34 * strength, 12 * strength, ang, i % 2 === 0 ? p.primary : p.secondary, 0.68 * strength);
+      fillDiamond(ctx, px, py, 18 * strength, 5 * strength, ang, p.hot, 0.85 * strength);
+    }
+    // Ground frost seal
+    strokeEllipse(ctx, bx, 2, 110 * strength, 22 * strength, 0, 3.5, p.primary, 0.62 * strength);
+    risingEmbers(ctx, bx, -12, 96, 230, pc(c.vfx.particleCount), t, p.primary, p.secondary, 0.7 * strength, 83);
+  }
+}
+
+function hanaFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+
+  // Piercing ice lance beams on strikes 0..2
+  for (let i = 0; i < 3; i++) {
+    const age = strikeAge(sf, i);
+    if (age < 0) continue;
+    const st = c.strikes[i];
+    const u = age / st.life;
+    const fade = 1 - u;
+    const reach = st.reach * (0.72 + 0.36 * easeOut(u));
+    const tx = st.x + Math.cos(st.angle) * reach;
+    const ty = st.y + Math.sin(st.angle) * reach;
+    fillRibbon(ctx, st.x, st.y, tx, ty, 24 * fade + 4, st.side * 12, i % 2 === 0 ? p.primary : p.secondary, 0.58 * fade);
+    fillRibbon(ctx, st.x + 8, st.y, tx, ty, 8 * fade + 2, st.side * 6, p.hot, 0.95 * fade);
+    fillDiamond(ctx, tx, ty, 38 * fade + 14, 14 * fade + 4, st.angle, p.hot, 0.9 * fade);
+    fillStar(ctx, tx, ty, 4, 34 * fade + 10, 4, sf.spin, p.primary, 0.85 * fade);
+  }
+
+  // Climactic frost spire eruption & glacial lotus shatter on strike 3 (finisherFrame 25)
+  const fAge = strikeAge(sf, 3);
+  if (fAge >= 0) {
+    const u = fAge / c.strikes[3].life;
+    const fade = 1 - u;
+    const fx = c.vfx.impactX;
+    const fy = c.vfx.impactY;
+    const e = easeOut(u);
+    // Rising crystalline ice spires
+    for (let s = -2; s <= 2; s++) {
+      const sx = fx + s * 28;
+      const sh = (180 - Math.abs(s) * 28) * (0.65 + 0.55 * e);
+      fillCone(ctx, sx, 6, -Math.PI * 0.5 + s * 0.08, sh, 20 * fade + 6, s % 2 === 0 ? p.primary : p.secondary, 0.65 * fade);
+      fillCone(ctx, sx, 6, -Math.PI * 0.5 + s * 0.08, sh * 0.85, 8 * fade + 2, p.hot, 0.92 * fade);
+    }
+    // 8-petal diamond lotus bloom
+    for (let k = 0; k < 8; k++) {
+      const ang = (k / 8) * TAU + sf.spin * 0.2;
+      const dist = 30 + 130 * e;
+      fillDiamond(ctx, fx + Math.cos(ang) * dist, fy + Math.sin(ang) * dist, 56 * fade + 16, 18 * fade + 4, ang, k % 2 === 0 ? p.primary : p.secondary, 0.82 * fade);
+    }
+    fillStar(ctx, fx, fy, 12, 140 * e, 8, sf.spin * 0.5, p.hot, 0.9 * fade);
+    radialDebris(ctx, fx, fy, pc(c.vfx.particleCount), 55 + fAge * 22, 0.25, fAge, 6, p.hot, p.primary, 0.9 * fade, 97);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 10. REXX - AMATERASU OVERDRIVE
+// ---------------------------------------------------------------------------
+
+function rexxBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const bx = sf.offsetX;
+  const by = sf.offsetY - 122;
+  const strength = sf.stage === 'flash' ? 0.55 + 0.45 * sf.charge : sf.aura;
+
+  if (strength > 0.05) {
+    // Blazing solar corona disc & spiked flare halo behind REXX
+    const r = (74 + 26 * strength) * (0.92 + 0.08 * Math.sin(t * 0.35));
+    fillDisc(ctx, bx, by, r * 1.15, p.primary, 0.22 * strength);
+    fillStar(ctx, bx, by, r * 0.72, r * 1.48, 12, sf.spin * 0.35, p.secondary, 0.38 * strength);
+    strokeRing(ctx, bx, by, r, 4, p.secondary, 0.72 * strength);
+    strokeRing(ctx, bx, by, r * 0.84, 2, p.hot, 0.8 * strength);
+    // Rising solar flame tongues
+    for (let i = 0; i < 6; i++) {
+      const fx = bx + (i - 2.5) * 28;
+      const fh = (70 + hash(i + 15) * 65) * strength;
+      fillFlame(ctx, fx, 6, 26, fh, Math.sin(t * 0.5 + i) * 10, i % 2 === 0 ? p.primary : p.accent, 0.48 * strength);
+    }
+    risingEmbers(ctx, bx, -8, 92, 230, pc(c.vfx.particleCount), t, p.secondary, p.primary, 0.8 * strength, 109);
+  }
+}
+
+function rexxFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
+  const p = c.palette;
+
+  // High-speed flaming crescent katana slashes on strikes 0..2
+  for (let i = 0; i < 3; i++) {
+    const age = strikeAge(sf, i);
+    if (age < 0) continue;
+    const st = c.strikes[i];
+    const u = age / st.life;
+    const fade = 1 - u;
+    const r = 92 + i * 16 + 34 * easeOut(u);
+    const a0 = st.angle - 1.15 * st.side;
+    const a1 = st.angle + 1.05 * st.side;
+    const lo = Math.min(a0, a1);
+    const hi = Math.max(a0, a1);
+    fillCrescent(ctx, st.x, st.y, r, 32 * fade + 8, lo, hi, p.primary, 0.62 * fade);
+    fillCrescent(ctx, st.x + 6, st.y, r * 0.94, 18 * fade + 5, lo + 0.06, hi - 0.06, p.secondary, 0.85 * fade);
+    fillCrescent(ctx, st.x + 10, st.y, r * 0.9, 8 * fade + 2, lo + 0.12, hi - 0.12, p.hot, fade);
+    const tx = st.x + Math.cos(st.angle) * st.reach;
+    const ty = st.y + Math.sin(st.angle) * st.reach;
+    fillRibbon(ctx, st.x - 16, st.y, tx, ty, 12 * fade + 2, st.side * 16, p.hot, 0.85 * fade);
+  }
+
+  // Climactic Amaterasu solar cleave & sunflare burst on strike 3 (finisherFrame 26)
+  const fAge = strikeAge(sf, 3);
+  if (fAge >= 0) {
+    const u = fAge / c.strikes[3].life;
+    const fade = 1 - u;
+    const fx = c.vfx.impactX;
+    const fy = c.vfx.impactY;
+    const e = easeOut(u);
+    const r = 135 + 95 * e;
+    fillCrescent(ctx, fx - 24, fy, r, 44 * fade + 12, -1.35, 1.25, p.primary, 0.68 * fade);
+    fillCrescent(ctx, fx - 16, fy, r * 0.93, 24 * fade + 6, -1.25, 1.15, p.secondary, 0.88 * fade);
+    fillCrescent(ctx, fx - 10, fy, r * 0.88, 10 * fade + 3, -1.15, 1.05, p.hot, fade);
+    fillStar(ctx, fx, fy, 18, 165 * e, 12, sf.spin, p.secondary, 0.78 * fade);
+    fillStar(ctx, fx, fy, 8, 105 * e, 8, -sf.spin, p.hot, 0.92 * fade);
+    radialDebris(ctx, fx, fy, pc(c.vfx.particleCount), 60 + fAge * 24, 0.35, fAge, 6, p.secondary, p.primary, 0.92 * fade, 127);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Super flash cut-in banner motifs (screen space, clipped to the banner by the caller)
 // ---------------------------------------------------------------------------
 
@@ -2045,6 +2276,31 @@ export function drawSuperCutInMotif(
       fillDisc(ctx, left + width * 0.82, cy, 46, p.primary, 0.3);
       fillStar(ctx, left + width * 0.82, cy, 44, 80, 14, elapsed * 0.04, p.secondary, 0.3);
       strokeBolt(ctx, left, top + 10, left + width, top + height - 10, 26, 16, Math.floor(elapsed / 2), p.primary, 2.5, 0.45);
+      break;
+    case 'volt':
+      for (let k = 0; k < 4; k++) {
+        const y = cy + (k - 1.5) * 22;
+        strokeBolt(ctx, left, y, left + width, y + (k % 2 === 0 ? -12 : 12), 24, 14, Math.floor(elapsed / 2) + k * 19, k % 2 === 0 ? p.primary : p.secondary, 3, 0.42);
+      }
+      strokeRing(ctx, left + width * 0.82, cy, 42 + Math.sin(elapsed * 0.25) * 6, 3, p.primary, 0.35);
+      break;
+    case 'hana':
+      fillRibbon(ctx, left, cy - 16, left + width, cy + 16, 22, Math.sin(elapsed * 0.14) * 18, p.secondary, 0.2);
+      fillRibbon(ctx, left, cy + 10, left + width, cy - 12, 16, -Math.sin(elapsed * 0.12) * 14, p.primary, 0.24);
+      for (let s = 0; s < 16; s++) {
+        const x = left + ((hash(s * 3.1) * width + elapsed * 4) % width);
+        const y = top + hash(s * 7.3 + 9) * height;
+        fillStar(ctx, x, y, 2, 7 + (s % 3) * 3, 4, elapsed * 0.05 + s, s % 2 === 0 ? p.hot : p.primary, 0.55);
+      }
+      break;
+    case 'rexx':
+      for (let i = -1; i < 16; i++) {
+        const x = left + (i / 16) * width + ((elapsed * 10) % (width / 16));
+        const h = height * (0.38 + 0.32 * hash(i + Math.floor(elapsed / 3)));
+        fillFlame(ctx, x, top + height + 6, 36, h, Math.sin(elapsed * 0.35 + i) * 12, i % 2 === 0 ? p.primary : p.secondary, 0.32);
+      }
+      fillRibbon(ctx, left, cy + 14, left + width, cy - 18, 8, -10, p.hot, 0.48);
+      fillStar(ctx, left + width * 0.82, cy - 8, 8, 44, 4, elapsed * 0.06, p.secondary, 0.45);
       break;
   }
   ctx.restore();
@@ -2293,6 +2549,15 @@ function drawSuperArenaBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, s
     case 'kurogane':
       kuroganeStormArena(ctx, sf, c, scene, k);
       break;
+    case 'volt':
+      voltTurbineArena(ctx, sf, c, scene, k);
+      break;
+    case 'hana':
+      hanaGlacierArena(ctx, sf, c, scene, k);
+      break;
+    case 'rexx':
+      rexxSolarArena(ctx, sf, c, scene, k);
+      break;
   }
   ctx.globalCompositeOperation = 'source-over';
 }
@@ -2322,6 +2587,15 @@ function drawSuperArenaFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, 
       break;
     case 'kurogane':
       kuroganeJudgmentSplit(ctx, sf, c, scene);
+      break;
+    case 'volt':
+      voltOverloadDischarge(ctx, sf, c, scene);
+      break;
+    case 'hana':
+      hanaGlacialShatter(ctx, sf, c, scene);
+      break;
+    case 'rexx':
+      rexxSolarDetonation(ctx, sf, c, scene);
       break;
   }
   ctx.globalCompositeOperation = 'source-over';
@@ -2940,4 +3214,193 @@ function kuroganeJudgmentSplit(
   }
   ctx.globalCompositeOperation = 'lighter';
   radialLines(ctx, px, scene.fighterY + c.vfx.impactY, 26, 80, 700 * B, 0, 4, p.hot, 0.6 * k, 233);
+}
+
+// --- VOLT: generator electric grid + full-viewport overload discharge ------
+
+function voltTurbineArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const top = scene.boundsTop;
+  const gy = scene.fighterY;
+  // Electric floor grid glow
+  fillEllipse(ctx, scene.fighterX, gy + 8, W * 0.52, 36, 0, p.primary, 0.16 * k);
+  if (alpha(ctx, 0.28 * k)) {
+    ctx.strokeStyle = p.primary;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    const step = 76;
+    const shift = (t * 4) % step;
+    for (let x = left - shift; x < left + W + step; x += step) {
+      ctx.moveTo(x, gy - 8);
+      ctx.lineTo(x + (x - scene.fighterX) * 0.25, gy + 58);
+    }
+    ctx.moveTo(left, gy + 4);
+    ctx.lineTo(left + W, gy + 4);
+    ctx.moveTo(left, gy + 24);
+    ctx.lineTo(left + W, gy + 24);
+    ctx.stroke();
+  }
+  // Twin background Tesla coil bolts
+  const period = scene.calm ? 28 : 4;
+  const seed = Math.floor(t / period);
+  const coilMul = scene.calm ? 0.55 * Math.sin(((t % period) / period) * Math.PI) : 1;
+  for (let side = -1; side <= 1; side += 2) {
+    const cx = scene.fighterX + side * 340;
+    strokeBolt(ctx, cx, top, cx + side * 16, gy, 12, 22, seed * 9 + side, side < 0 ? p.primary : p.secondary, 6, 0.5 * k * coilMul);
+    strokeBolt(ctx, cx, top, cx + side * 16, gy, 12, 22, seed * 9 + side, p.hot, 2, 0.88 * k * coilMul);
+    fillEllipse(ctx, cx + side * 16, gy + 2, 64, 10, 0, p.primary, 0.45 * k * coilMul);
+  }
+}
+
+function voltOverloadDischarge(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 18) return;
+  const p = c.palette;
+  const u = age / 18;
+  const k = u < 0.25 ? 1 : 1 - (u - 0.25) / 0.75;
+  const B = finisherMul;
+  const px = wx(sf, scene, c.vfx.impactX);
+  const py = scene.fighterY + c.vfx.impactY;
+  const e = easeOut(u);
+  // Full-viewport electric shock ring + forked bolts radiating from impact
+  strokeRing(ctx, px, py, (80 + 620 * e) * B, 18 * k + 2, p.primary, 0.85 * k);
+  strokeRing(ctx, px, py, (50 + 460 * e) * B, 10 * k + 1, p.secondary, 0.8 * k);
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * TAU + 0.25;
+    const len = (240 + 420 * e) * B;
+    const ex = px + Math.cos(ang) * len;
+    const ey = py + Math.sin(ang) * len;
+    strokeBolt(ctx, px, py, ex, ey, 10, 20, age * 7 + i * 13, i % 2 === 0 ? p.primary : p.secondary, 5 * k + 1, 0.78 * k);
+    strokeBolt(ctx, px, py, ex, ey, 10, 20, age * 7 + i * 13, p.hot, 2 * k + 0.5, 0.95 * k);
+  }
+  fillDisc(ctx, px, py, 140 * B * k, p.hot, 0.35 * k);
+}
+
+// --- HANA: aurora sanctum + screen-wide diamond frost-bloom shatter --------
+
+function hanaGlacierArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const top = scene.boundsTop;
+  const gy = scene.fighterY;
+  // Undulating aurora curtains across the upper sky
+  for (let b = 0; b < 3; b++) {
+    const y0 = top + 76 + b * 46;
+    const bend = Math.sin(t * 0.08 + b * 1.4) * 38;
+    fillRibbon(ctx, left, y0, left + W, y0 + 20, 32 - b * 5, bend, b % 2 === 0 ? p.primary : p.secondary, 0.2 * k);
+  }
+  // Rising crystalline ice spires flanking the arena
+  for (let i = 0; i < 6; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const tier = i >> 1;
+    const sx = scene.fighterX + side * (220 + tier * 130);
+    const sh = (130 + tier * 50) * k;
+    fillCone(ctx, sx, gy + 6, -Math.PI * 0.5 + side * 0.06, sh, 24 + tier * 4, i % 2 === 0 ? p.primary : p.secondary, 0.32 * k);
+    fillCone(ctx, sx, gy + 6, -Math.PI * 0.5 + side * 0.06, sh * 0.82, 8, p.hot, 0.55 * k);
+  }
+}
+
+function hanaGlacialShatter(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 18) return;
+  const p = c.palette;
+  const u = age / 18;
+  const k = u < 0.28 ? 1 : 1 - (u - 0.28) / 0.72;
+  const B = finisherMul;
+  const px = wx(sf, scene, c.vfx.impactX);
+  const py = scene.fighterY + c.vfx.impactY;
+  const e = easeOut(u);
+  // Screen-wide diamond frost-bloom & crystal shard shatter
+  fillStar(ctx, px, py, 24 * B, (220 + 380 * e) * B, 8, sf.spin * 0.2, p.primary, 0.35 * k);
+  strokeRing(ctx, px, py, (70 + 540 * e) * B, 14 * k + 2, p.primary, 0.8 * k);
+  strokeRing(ctx, px, py, (45 + 390 * e) * B, 8 * k + 1, p.secondary, 0.75 * k);
+  for (let i = 0; i < 12; i++) {
+    const ang = (i / 12) * TAU + 0.14;
+    const dist = (60 + 480 * e) * B * (0.7 + 0.3 * hash(i + 19));
+    fillDiamond(ctx, px + Math.cos(ang) * dist, py + Math.sin(ang) * dist, (62 + 24 * k) * B, 18 * k + 4, ang, i % 3 === 0 ? p.hot : i % 2 === 0 ? p.primary : p.secondary, 0.85 * k);
+  }
+}
+
+// --- REXX: blazing crimson-gold sun + massive horizontal solar detonation --
+
+function rexxSolarArena(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+  k: number,
+): void {
+  const p = c.palette;
+  const t = tt(sf);
+  const left = scene.boundsLeft;
+  const W = scene.boundsWidth;
+  const gy = scene.fighterY;
+  // Blazing crimson-gold sun disc in the sky
+  const sx = wx(sf, scene, 40);
+  const sy = scene.boundsTop + 148;
+  fillDisc(ctx, sx, sy, 210 * k, p.primary, 0.16 * k);
+  fillStar(ctx, sx, sy, 92 * k, 280 * k, 16, sf.spin * 0.06, p.secondary, 0.24 * k);
+  fillDisc(ctx, sx, sy, 86 * k, p.secondary, 0.36 * k);
+  fillDisc(ctx, sx, sy, 48 * k, p.hot, 0.65 * k);
+  // Rising ember flame curtains along the floor
+  const step = 64;
+  for (let x = left; x < left + W + step; x += step) {
+    const h = (70 + hash(Math.round(x * 0.1)) * 70) * k * (0.85 + 0.15 * Math.sin(t * 0.5 + x * 0.03));
+    fillFlame(ctx, x, gy + 10, 44, h, Math.sin(t * 0.4 + x * 0.02) * 12, Math.round(x / step) % 2 === 0 ? p.primary : p.accent, 0.36 * k);
+  }
+}
+
+function rexxSolarDetonation(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  scene: SuperVfxScene,
+): void {
+  const age = sf.timeline - c.finisherFrame;
+  if (age < 0 || age >= 18) return;
+  const p = c.palette;
+  const u = age / 18;
+  const k = u < 0.28 ? 1 : 1 - (u - 0.28) / 0.72;
+  const B = finisherMul;
+  const px = wx(sf, scene, c.vfx.impactX);
+  const py = scene.fighterY + c.vfx.impactY;
+  const left = scene.boundsLeft - 40;
+  const right = scene.boundsLeft + scene.boundsWidth + 40;
+  const e = easeOut(u);
+  // Massive horizontal solar flame cleave slashing across the entire viewport
+  const H = (86 + 74 * (1 - u)) * B * easeOut(Math.min(1, (age + 1) / 3));
+  fillRibbon(ctx, left, py + 24, right, py - 24, H, -18, p.primary, 0.52 * k);
+  fillRibbon(ctx, left, py + 24, right, py - 24, H * 0.52, -14, p.secondary, 0.76 * k);
+  fillRibbon(ctx, left, py + 24, right, py - 24, H * 0.16, -10, p.hot, k);
+  // Sunflare burst at the center
+  fillStar(ctx, px, py, 24 * B, (220 + 420 * e) * B, 14, sf.spin * 0.25, p.secondary, 0.55 * k);
+  strokeRing(ctx, px, py, (70 + 560 * e) * B, 16 * k + 2, p.primary, 0.85 * k);
+  strokeRing(ctx, px, py, (45 + 380 * e) * B, 8 * k + 1, p.hot, 0.9 * k);
 }

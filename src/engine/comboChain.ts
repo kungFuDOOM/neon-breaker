@@ -404,6 +404,9 @@ const KICK_FINISHERS: Readonly<Record<FighterId, KickFinisherSpec>> = {
   kage: { style: 'flip', windup: specials(2), strike: specials(2) },
   raja: { style: 'whirl', windup: specials(1), strike: attacks(2) },
   kurogane: { style: 'overhead', windup: specials(2), strike: specials(0) },
+  volt: { style: 'smash', windup: specials(2), strike: specials(1) },
+  hana: { style: 'cleave', windup: specials(2), strike: attacks(3) },
+  rexx: { style: 'rising', windup: specials(0), strike: specials(1) },
 };
 
 export function getChainStyle(fighterId: FighterId, moveId: MoveId, tier: ChainTier): ChainStyle {
@@ -454,6 +457,9 @@ const ARC_REACH: Readonly<Record<FighterId, number>> = {
   kage: 0.98,
   raja: 1.02,
   kurogane: 1.12,
+  volt: 1.04,
+  hana: 1.14,
+  rexx: 1.06,
 };
 
 /** Arc for a chain hit. Repeated cross links alternate direction, so strings never look looped. */

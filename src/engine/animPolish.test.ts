@@ -32,6 +32,9 @@ describe('animPolish', () => {
       expect(getFootAnchorOffsetY('raja', 'specials', 2, true, false)).toBe(0);
       expect(getFootAnchorOffsetY('kurogane', 'specials', 2, true, false)).toBe(0);
       expect(getFootAnchorOffsetY('kael', 'idle', 0, true, false)).toBe(0);
+      expect(getFootAnchorOffsetY('volt', 'idle', 0, true, false)).toBe(0);
+      expect(getFootAnchorOffsetY('hana', 'idle', 0, true, false)).toBe(0);
+      expect(getFootAnchorOffsetY('rexx', 'idle', 0, true, false)).toBe(0);
     });
 
     it('seats Nyx and Kage grounded knockdown/KO reactions[2] flush on the floor', () => {
@@ -192,8 +195,8 @@ describe('animPolish', () => {
   });
 
   describe('STAGE_ATMOSPHERE_PROFILES', () => {
-    it('covers all 7 stages with valid reflection tints and particle modes', () => {
-      expect(STAGE_ORDER.length).toBe(7);
+    it('covers all 10 stages with valid reflection tints and particle modes', () => {
+      expect(STAGE_ORDER.length).toBe(10);
       for (const stageId of STAGE_ORDER) {
         const profile = getStageAtmosphereProfile(stageId);
         expect(STAGE_ATMOSPHERE_PROFILES[stageId]).toBe(profile);

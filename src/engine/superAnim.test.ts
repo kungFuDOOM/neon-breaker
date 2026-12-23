@@ -282,6 +282,9 @@ describe('sampleSuperAnim: active multi-phase progression', () => {
       ['kage', 'clone-blitz'],
       ['raja', 'elbow-storm'],
       ['kurogane', 'crescent-obliteration'],
+      ['volt', 'volt-barrage'],
+      ['hana', 'lotus-flurry'],
+      ['rexx', 'sunflare-cuts'],
     ];
     for (const [id, name] of rushPhases) {
       const p = getSuperChoreography(id).phases.find((ph) => ph.name === name)!;

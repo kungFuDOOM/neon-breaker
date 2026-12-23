@@ -2793,6 +2793,99 @@ function updateFighterPreMove(
           0.62,
         );
       }
+    } else if (fighter.fighterId === 'volt') {
+      if (
+        (fighter.currentMove === 'special2' && fighter.moveFrame === 14) ||
+        (fighter.currentMove === 'exSpecial2' && fighter.moveFrame === 12) ||
+        (fighter.currentMove === 'super' && fighter.moveFrame === 26)
+      ) {
+        emitVfx(
+          state,
+          'mineDetonate',
+          fighter.x + fighter.facing * 72,
+          fighter.y - (fighter.currentMove === 'super' ? 116 : 86),
+          {
+            facing: fighter.facing,
+            strength: move.strength,
+            color: move.isEx ? '#ffd700' : def.accentColor,
+            owner: fighter.playerIndex,
+          },
+        );
+        if (fighter.currentMove === 'super' && fighter.moveFrame === 26) {
+          triggerScreenShake(state, 13, 12, fighter.facing, 1);
+        }
+      }
+    } else if (fighter.fighterId === 'hana') {
+      if (
+        (fighter.currentMove === 'heavy' && fighter.moveFrame === 8) ||
+        (fighter.currentMove === 'special2' && fighter.moveFrame === 5) ||
+        (fighter.currentMove === 'exSpecial2' &&
+          (fighter.moveFrame === 4 || fighter.moveFrame === 15)) ||
+        (fighter.currentMove === 'super' &&
+          (fighter.moveFrame === 6 ||
+            fighter.moveFrame === 12 ||
+            fighter.moveFrame === 18 ||
+            fighter.moveFrame === 25))
+      ) {
+        emitVfx(
+          state,
+          'slashTrail',
+          fighter.x + fighter.facing * 84,
+          fighter.y - (fighter.moveFrame === 25 ? 118 : 88),
+          {
+            facing: fighter.facing,
+            strength: move.strength,
+            color: move.isEx ? '#ffd700' : '#7dd3fc',
+            owner: fighter.playerIndex,
+          },
+        );
+        if (fighter.currentMove === 'super' && fighter.moveFrame === 25) {
+          triggerScreenShake(state, 11, 10, fighter.facing, -1);
+        }
+      }
+    } else if (fighter.fighterId === 'rexx') {
+      if (
+        (fighter.currentMove === 'special2' && fighter.moveFrame === 6) ||
+        (fighter.currentMove === 'exSpecial2' &&
+          (fighter.moveFrame === 4 || fighter.moveFrame === 15)) ||
+        (fighter.currentMove === 'super' &&
+          (fighter.moveFrame === 6 ||
+            fighter.moveFrame === 12 ||
+            fighter.moveFrame === 18 ||
+            fighter.moveFrame === 26))
+      ) {
+        const isFinisher = fighter.currentMove === 'super' && fighter.moveFrame === 26;
+        emitVfx(
+          state,
+          isFinisher || fighter.currentMove === 'exSpecial2' ? 'flameBurst' : 'slashTrail',
+          fighter.x + fighter.facing * 82,
+          fighter.y - (isFinisher ? 112 : 84),
+          {
+            facing: fighter.facing,
+            strength: move.strength,
+            color: move.isEx ? '#ffd700' : def.accentColor,
+            owner: fighter.playerIndex,
+          },
+        );
+        if (isFinisher) {
+          triggerScreenShake(state, 13, 12, fighter.facing, 0);
+        }
+      }
+      if (
+        (fighter.currentMove === 'special2' || fighter.currentMove === 'exSpecial2') &&
+        fighter.moveFrame >= 5 &&
+        fighter.moveFrame <= 17 &&
+        fighter.moveFrame % 2 === 0
+      ) {
+        emitAfterimage(
+          state,
+          fighter,
+          'specials',
+          fighter.currentMove === 'exSpecial2' ? 1 : 2,
+          move.isEx ? '#ffd700' : def.accentColor,
+          0.6,
+        );
+      }
     }
 
     if (move.velocityImpulses) {

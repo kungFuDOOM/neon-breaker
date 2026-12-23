@@ -187,13 +187,23 @@ const SFX_PITCH_VARIED: ReadonlySet<SfxClipKey> = new Set<SfxClipKey>([
   'land_thud',
 ]);
 
-const BLADE_FIGHTERS: ReadonlySet<FighterId> = new Set<FighterId>(['yumi', 'kage', 'kurogane']);
+const BLADE_FIGHTERS: ReadonlySet<FighterId> = new Set<FighterId>([
+  'yumi',
+  'kage',
+  'kurogane',
+  'hana',
+  'rexx',
+]);
 
 const BLADE_PROJECTILES: ReadonlySet<ProjectileVisualType> = new Set<ProjectileVisualType>([
   'phaseSlash',
   'exPhaseSlash',
   'crimsonCrescent',
   'exCrimsonHorizon',
+  'iceLance',
+  'exIceLance',
+  'solarWave',
+  'exSolarWave',
 ]);
 
 const HEAVY_WHIFF_MOVES: ReadonlySet<MoveId> = new Set<MoveId>([
@@ -1733,7 +1743,11 @@ export class ArcadeAudio {
           f.currentMove === 'specialDown' ||
           f.currentMove === 'airSpecial2'
         ) {
-          if (f.fighterId === 'kurogane') {
+          if (
+            f.fighterId === 'kurogane' ||
+            (f.fighterId === 'rexx' &&
+              (f.currentMove === 'special2' || f.currentMove === 'specialDown'))
+          ) {
             this.playBladeSlash(false);
           } else {
             this.playRisingUppercut(BLADE_FIGHTERS.has(f.fighterId));

@@ -36,11 +36,11 @@ function createMockCtx(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
-describe('victoryEmote — 7 unique fighter celebrations & knockdown frame mapping', () => {
-  it('assigns a distinct victory emote ID to all 7 fighters', () => {
-    expect(ROSTER_ORDER).toHaveLength(7);
+describe('victoryEmote - 10 unique fighter celebrations & knockdown frame mapping', () => {
+  it('assigns a distinct victory emote ID to all 10 fighters', () => {
+    expect(ROSTER_ORDER).toHaveLength(10);
     const ids = ROSTER_ORDER.map((id) => VICTORY_EMOTE_IDS[id]);
-    expect(new Set(ids).size).toBe(7);
+    expect(new Set(ids).size).toBe(10);
   });
 
   it('never selects the grounded knockdown frame for any fighter during victory celebration', () => {
@@ -48,6 +48,9 @@ describe('victoryEmote — 7 unique fighter celebrations & knockdown frame mappi
     expect(getGroundedKnockdownFrameIndex('kage')).toBe(3);
     expect(getGroundedKnockdownFrameIndex('kael')).toBe(2);
     expect(getGroundedKnockdownFrameIndex('gaius')).toBe(2);
+    expect(getGroundedKnockdownFrameIndex('volt')).toBe(2);
+    expect(getGroundedKnockdownFrameIndex('hana')).toBe(2);
+    expect(getGroundedKnockdownFrameIndex('rexx')).toBe(2);
 
     for (const fighterId of ROSTER_ORDER) {
       const kdFrame = getGroundedKnockdownFrameIndex(fighterId);
@@ -71,7 +74,7 @@ describe('victoryEmote — 7 unique fighter celebrations & knockdown frame mappi
     }
   });
 
-  it('produces deterministic animated motion and renders back & front VFX cleanly for all 7 fighters', () => {
+  it('produces deterministic animated motion and renders back & front VFX cleanly for all 10 fighters', () => {
     for (const fighterId of ROSTER_ORDER) {
       const a = sampleVictoryEmote(fighterId, 24);
       const b = sampleVictoryEmote(fighterId, 24);

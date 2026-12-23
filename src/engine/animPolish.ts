@@ -27,7 +27,9 @@ export type StageParticleMode =
   | 'foundry_rise'
   | 'astral_drift'
   | 'bangkok_sparks'
-  | 'citadel_ash';
+  | 'citadel_ash'
+  | 'voltaic_sparks'
+  | 'glacier_snow';
 
 export interface StageAtmosphereProfile {
   /** Floor reflection sprite tint hex color (applied via offscreen source-atop). */
@@ -466,7 +468,7 @@ export function computeSmearArcWindow(
 
 /**
  * Tailored per-stage lighting, floor reflection tint, ambient ground bounce, and atmospheric
- * particle drift profiles across all 7 stages.
+ * particle drift profiles across all 10 stages.
  */
 export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphereProfile>> = {
   neon_rooftop: {
@@ -545,6 +547,39 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     driftVx: -0.55,
     driftVy: 0.38,
     swayAmp: 0.42,
+  },
+  voltaic_turbine: {
+    reflectionTint: '#39f5d4',
+    reflectionTintAlpha: 0.32,
+    reflectionBaseAlpha: 0.19,
+    groundBounceColor: 'rgba(0, 245, 212, 0.16)',
+    groundBounceAlpha: 0.18,
+    particleMode: 'voltaic_sparks',
+    driftVx: 0.15,
+    driftVy: -0.95,
+    swayAmp: 0.42,
+  },
+  glacier_sanctum: {
+    reflectionTint: '#93e0ff',
+    reflectionTintAlpha: 0.3,
+    reflectionBaseAlpha: 0.2,
+    groundBounceColor: 'rgba(125, 211, 252, 0.16)',
+    groundBounceAlpha: 0.17,
+    particleMode: 'glacier_snow',
+    driftVx: -0.42,
+    driftVy: 0.55,
+    swayAmp: 0.52,
+  },
+  kyoto_night_market: {
+    reflectionTint: '#ff9648',
+    reflectionTintAlpha: 0.32,
+    reflectionBaseAlpha: 0.2,
+    groundBounceColor: 'rgba(255, 118, 48, 0.16)',
+    groundBounceAlpha: 0.18,
+    particleMode: 'rain',
+    driftVx: -1.5,
+    driftVy: 0.95,
+    swayAmp: 0,
   },
 };
 

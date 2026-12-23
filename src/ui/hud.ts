@@ -104,7 +104,7 @@ const SPLASH_MODES: Array<{
   {
     id: 'arcade',
     label: 'ARCADE',
-    sub: '6-STAGE LADDER · BOSS KUROGANE',
+    sub: '9-STAGE LADDER · BOSS KUROGANE',
     featured: true,
   },
   {
@@ -1120,7 +1120,7 @@ export class ArcadeHud {
               </h1>
               <div class="splash-slash-bar" aria-hidden="true"></div>
               <div class="splash-features">
-                7 FIGHTERS · PERFECT PARRY · EX OVERDRIVE · FINAL BOSS KUROGANE
+                10 FIGHTERS · PERFECT PARRY · EX OVERDRIVE · FINAL BOSS KUROGANE
               </div>
             </div>
 
@@ -1492,7 +1492,7 @@ export class ArcadeHud {
             ${this.renderFighterInfoPanel(rivalDef, 1, p2RoleLabel, activeSlot === 1, arcadeNote)}
           </section>
 
-          <!-- Lower Half: Slot Toggle + Single Shared 7-Fighter Roster Strip + Stage/Diff/FIGHT -->
+          <!-- Lower Half: Slot Toggle + Single Shared 10-Fighter Roster Strip + Stage/Diff/FIGHT -->
           <section class="cs-lower">
             <div class="cs-slot-bar">
               ${slotControlsHtml}

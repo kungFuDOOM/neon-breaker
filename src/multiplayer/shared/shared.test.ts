@@ -69,6 +69,9 @@ describe('protocol validation', () => {
     expect(d({ t: 'in', f: 1.5, m: 5 }).ok).toBe(false);
     expect(d({ t: 'in', f: 1, m: 1 << 12 }).ok).toBe(false);
     expect(d({ t: 'pick', fighter: 'kael', stage: 'neon_rooftop' }).ok).toBe(true);
+    expect(d({ t: 'pick', fighter: 'volt', stage: 'voltaic_turbine' }).ok).toBe(true);
+    expect(d({ t: 'pick', fighter: 'hana', stage: 'glacier_sanctum' }).ok).toBe(true);
+    expect(d({ t: 'pick', fighter: 'rexx', stage: 'kyoto_night_market' }).ok).toBe(true);
     expect(d({ t: 'pick', fighter: 'hax', stage: 'neon_rooftop' }).ok).toBe(false);
     expect(d({ t: 'result', w: 0, r: [2, 1], fr: 3000 }).ok).toBe(true);
     expect(d({ t: 'result', w: 2, r: [2, 1], fr: 3000 }).ok).toBe(false);

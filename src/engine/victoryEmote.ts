@@ -22,6 +22,9 @@ export const VICTORY_EMOTE_IDS: Readonly<Record<FighterId, string>> = {
   kage: 'smoke_kunai_spin',
   raja: 'wai_kru_tiger_roar',
   kurogane: 'odachi_plant_billow',
+  volt: 'voltaic_fist_surge',
+  hana: 'frost_lotus_flourish',
+  rexx: 'solar_blade_sheathe',
 };
 
 /**
@@ -436,6 +439,166 @@ export function sampleVictoryEmote(
       };
     }
 
+    case 'volt': {
+      // Windup crouch into electric surge hop and triumphant raised-fist stance
+      if (f < 10) {
+        const u = smoothstep(0, 10, f);
+        return {
+          emoteId,
+          sheet: 'idle',
+          frameIndex: 1,
+          offsetX: 0,
+          offsetY: 5 * u,
+          scaleX: 1 + 0.06 * u,
+          scaleY: 1 - 0.07 * u,
+          skewX: 0.03 * u,
+          rotate: 0,
+          vfxIntensity: 0.4 + 0.35 * u,
+          hideGroundShadowFactor: 1,
+        };
+      }
+      if (f < 22) {
+        const u = (f - 10) / 12;
+        const hop = Math.sin(u * Math.PI);
+        return {
+          emoteId,
+          sheet: 'specials',
+          frameIndex: 3,
+          offsetX: 2 * hop,
+          offsetY: -15 * hop,
+          scaleX: 1 - 0.04 * hop,
+          scaleY: 1 + 0.08 * hop,
+          skewX: -0.04 * hop,
+          rotate: -0.02 * hop,
+          vfxIntensity: 0.75 + 0.25 * hop,
+          hideGroundShadowFactor: clamp(1 - hop * 0.22, 0.76, 1),
+        };
+      }
+      const settle = clamp(1 - (f - 22) / 10, 0, 1);
+      const loopCycle = (f - 22) % 44;
+      const pump = loopCycle < 12 ? Math.sin((loopCycle / 12) * Math.PI) : 0;
+      const breath = Math.sin((f - 22) * 0.13);
+      return {
+        emoteId,
+        sheet: 'reactions',
+        frameIndex: 3,
+        offsetX: 0,
+        offsetY: 4 * settle - 4 * pump,
+        scaleX: 1 + 0.06 * settle - 0.025 * pump,
+        scaleY: 1 - 0.05 * settle + 0.05 * pump + 0.016 * breath,
+        skewX: -0.025 * pump,
+        rotate: 0,
+        vfxIntensity: 0.68 + 0.32 * Math.max(settle, pump),
+        hideGroundShadowFactor: 1,
+      };
+    }
+
+    case 'hana': {
+      // Graceful naginata lift into frost crystal flourish and poised lotus stance
+      if (f < 14) {
+        const u = (f - 0) / 14;
+        const lift = Math.sin(u * Math.PI);
+        return {
+          emoteId,
+          sheet: 'specials',
+          frameIndex: 1,
+          offsetX: 3 * lift,
+          offsetY: -14 * lift,
+          scaleX: 1 - 0.03 * lift,
+          scaleY: 1 + 0.06 * lift,
+          skewX: -0.05 * lift,
+          rotate: -0.03 * lift,
+          vfxIntensity: 0.5 + 0.35 * lift,
+          hideGroundShadowFactor: clamp(1 - lift * 0.2, 0.78, 1),
+        };
+      }
+      if (f < 28) {
+        const u = (f - 14) / 14;
+        const flourish = Math.sin(u * Math.PI);
+        return {
+          emoteId,
+          sheet: 'specials',
+          frameIndex: 3,
+          offsetX: -2 * flourish,
+          offsetY: 2 * flourish,
+          scaleX: 1 + 0.03 * flourish,
+          scaleY: 1 - 0.03 * flourish,
+          skewX: 0.04 * flourish,
+          rotate: -0.025 * flourish,
+          vfxIntensity: 0.65 + 0.35 * smoothstep(0.45, 1, u),
+          hideGroundShadowFactor: 1,
+        };
+      }
+      const poiseSnap = clamp(1 - (f - 28) / 9, 0, 1);
+      const sway = Math.sin((f - 28) * 0.085);
+      return {
+        emoteId,
+        sheet: 'reactions',
+        frameIndex: 3,
+        offsetX: 0,
+        offsetY: 2 * poiseSnap,
+        scaleX: 1 + 0.02 * poiseSnap,
+        scaleY: 1 - 0.02 * poiseSnap + 0.014 * sway,
+        skewX: 0.018 * sway,
+        rotate: -0.012 * sway,
+        vfxIntensity: 0.6 + 0.4 * poiseSnap,
+        hideGroundShadowFactor: 1,
+      };
+    }
+
+    case 'rexx': {
+      // Flaming overhead katana flourish into decisive draw-sheathe and ronin stance
+      if (f < 14) {
+        const u = (f - 0) / 14;
+        const swing = Math.sin(u * Math.PI);
+        return {
+          emoteId,
+          sheet: 'specials',
+          frameIndex: 1,
+          offsetX: 5 * swing,
+          offsetY: -10 * swing,
+          scaleX: 1 - 0.03 * swing,
+          scaleY: 1 + 0.06 * swing,
+          skewX: -0.06 * swing,
+          rotate: -0.03 * swing,
+          vfxIntensity: 0.55 + 0.35 * swing,
+          hideGroundShadowFactor: clamp(1 - swing * 0.16, 0.82, 1),
+        };
+      }
+      if (f < 26) {
+        const u = (f - 14) / 12;
+        const slash = Math.sin(u * Math.PI);
+        return {
+          emoteId,
+          sheet: 'attacks',
+          frameIndex: 3,
+          offsetX: 6 * (1 - u),
+          offsetY: 2 * slash,
+          scaleX: 1 + 0.05 * slash,
+          scaleY: 1 - 0.04 * slash,
+          skewX: -0.07 * (1 - u),
+          rotate: 0.02 * slash,
+          vfxIntensity: 0.7 + 0.3 * smoothstep(0.5, 1, u),
+          hideGroundShadowFactor: 1,
+        };
+      }
+      const click = clamp(1 - (f - 26) / 8, 0, 1);
+      const breath = Math.sin((f - 26) * 0.1);
+      return {
+        emoteId,
+        sheet: 'reactions',
+        frameIndex: 3,
+        offsetX: 0,
+        offsetY: 3 * click,
+        scaleX: 1 + 0.035 * click,
+        scaleY: 1 - 0.035 * click + 0.016 * breath,
+        skewX: -0.018 * breath,
+        rotate: 0,
+        vfxIntensity: 0.65 + 0.35 * click,
+        hideGroundShadowFactor: 1,
+      };
+    }
+
   }
 }
 
@@ -802,6 +965,182 @@ export function drawVictoryEmoteVfx(
           ctx.lineTo(14, -72 + (seed % 2) * 10);
           ctx.lineTo(26, -24);
           ctx.stroke();
+        }
+      }
+      break;
+    }
+
+    case 'volt': {
+      // Back cyan/green Tesla arc pillars + front crackling electric sparks orbiting raised fist
+      if (layer === 'back') {
+        const surge = f >= 14 && f <= 38 ? Math.sin(((f - 14) / 24) * Math.PI) : 0;
+        const pillarH = 154 + surge * 52 + Math.sin(t * 2.1) * 12;
+        const grad = ctx.createLinearGradient(0, 0, 0, -pillarH);
+        grad.addColorStop(0, 'rgba(0, 245, 212, 0.4)');
+        grad.addColorStop(0.55, 'rgba(57, 255, 20, 0.24)');
+        grad.addColorStop(1, 'rgba(165, 243, 252, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(-46 - surge * 16, -pillarH, 92 + surge * 32, pillarH);
+
+        // Twin vertical jagged Tesla arc bolts flanking VOLT
+        const seed = Math.floor(f / 3);
+        for (let side = -1; side <= 1; side += 2) {
+          ctx.globalAlpha = (0.55 + 0.35 * Math.abs(Math.sin(t * 2 + side))) * intensity;
+          ctx.strokeStyle = side < 0 ? '#00f5d4' : '#39ff14';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(side * 34, -4);
+          ctx.lineTo(side * (28 + ((seed + side) % 3) * 6), -48);
+          ctx.lineTo(side * (40 - (seed % 2) * 8), -96);
+          ctx.lineTo(side * 30, -148);
+          ctx.stroke();
+        }
+
+        // Ground voltaic shock ring
+        if (f >= 16) {
+          const ringAge = (f - 16) % 54;
+          const prog = clamp(ringAge / 26, 0, 1);
+          if (prog < 1) {
+            ctx.globalAlpha = (1 - prog) * 0.72;
+            ctx.strokeStyle = '#00f5d4';
+            ctx.lineWidth = 3.5;
+            ctx.beginPath();
+            ctx.ellipse(0, -6, 26 + prog * 74, 8 + prog * 14, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      } else {
+        // Front: crackling electric star & orbiting sparks around raised fist
+        const fistPulse = f >= 18 ? 0.58 + 0.42 * Math.abs(Math.sin((f - 18) * 0.2)) : 0;
+        const fy = -156 + sample.offsetY;
+        if (fistPulse > 0.05) {
+          drawPixelStar(ctx, 16, fy, 28 * fistPulse, 24 * fistPulse, '#00f5d4', 0.85 * fistPulse);
+          drawPixelStar(ctx, 16, fy, 14 * fistPulse, 14 * fistPulse, '#ffffff', 0.92 * fistPulse);
+        }
+        for (let i = 0; i < 6; i++) {
+          const ang = t * 1.4 + (i * Math.PI * 2) / 6;
+          const sx = 14 + Math.cos(ang) * (24 + (i % 2) * 10);
+          const sy = fy + 10 + Math.sin(ang) * 14;
+          ctx.globalAlpha = 0.82 * intensity;
+          ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#00f5d4' : '#39ff14';
+          ctx.fillRect(Math.round(sx - 2), Math.round(sy - 2), 4, 4);
+        }
+      }
+      break;
+    }
+
+    case 'hana': {
+      // Back aurora veil + pale-blue frost lotus ring beneath feet + front drifting ice petals
+      if (layer === 'back') {
+        const veilH = 166 + Math.sin(t * 1.1) * 10;
+        const grad = ctx.createLinearGradient(0, 0, 0, -veilH);
+        grad.addColorStop(0, 'rgba(125, 211, 252, 0.34)');
+        grad.addColorStop(0.55, 'rgba(192, 132, 252, 0.22)');
+        grad.addColorStop(1, 'rgba(224, 242, 254, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(-52, -veilH, 104, veilH);
+
+        // Rotating pale-blue frost lotus seal beneath feet
+        ctx.save();
+        ctx.translate(0, -4);
+        ctx.scale(1, 0.3);
+        ctx.rotate(t * 0.28);
+        ctx.globalAlpha = 0.65 * intensity;
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, 56, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#c084fc';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const r = i % 2 === 0 ? 52 : 28;
+          const x = Math.cos(a) * r;
+          const y = Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        // Front: drifting 4-point frost crystals & spear-tip diamond glint
+        const glint = f >= 24 && f <= 48 ? Math.sin(((f - 24) / 24) * Math.PI) : 0.35 + 0.25 * Math.sin(t * 1.2);
+        drawPixelStar(ctx, 22, -138 + sample.offsetY, 26 * glint, 26 * glint, '#7dd3fc', 0.85 * glint);
+        drawPixelStar(ctx, 22, -138 + sample.offsetY, 12 * glint, 12 * glint, '#ffffff', 0.92 * glint);
+
+        for (let i = 0; i < 7; i++) {
+          const prog = ((f * 1.6 + i * 13) % 78) / 78;
+          const cx = -42 + i * 14 + Math.sin(t + i * 1.4) * 12;
+          const cy = -164 + prog * 150;
+          const sz = 4 + (i % 3) * 2;
+          drawPixelStar(
+            ctx,
+            cx,
+            cy,
+            sz,
+            sz,
+            i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#7dd3fc' : '#c084fc',
+            Math.sin(prog * Math.PI) * 0.85,
+          );
+        }
+      }
+      break;
+    }
+
+    case 'rexx': {
+      // Back blazing solar halo + rising ember stream + front warm golden-vermilion sword glint
+      if (layer === 'back') {
+        const flare = f >= 18 && f <= 42 ? Math.sin(((f - 18) / 24) * Math.PI) : 0;
+        const haloR = 58 + flare * 24 + Math.sin(t * 1.5) * 5;
+        const grad = ctx.createRadialGradient(0, -96, 8, 0, -96, haloR);
+        grad.addColorStop(0, 'rgba(255, 213, 79, 0.38)');
+        grad.addColorStop(0.55, 'rgba(255, 87, 34, 0.24)');
+        grad.addColorStop(1, 'rgba(255, 87, 34, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, -96, haloR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp solar ring behind REXX
+        ctx.globalAlpha = (0.45 + 0.35 * flare) * intensity;
+        ctx.strokeStyle = '#ffd54f';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, -96, 46 + flare * 16, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Rising solar embers
+        for (let i = 0; i < 6; i++) {
+          const prog = ((f * 2.3 + i * 15) % 68) / 68;
+          const ex = Math.sin(i * 1.9 + t) * 38;
+          const ey = -12 - prog * 152;
+          ctx.globalAlpha = (1 - prog) * 0.78 * intensity;
+          ctx.fillStyle = i % 2 === 0 ? '#ff5722' : '#ffd54f';
+          ctx.fillRect(Math.round(ex - 2), Math.round(ey - 2), 4, 5);
+        }
+      } else {
+        // Front: golden-vermilion katana cross-glint streak + hot spark trail
+        const mainGlint = f >= 22 && f <= 44 ? Math.sin(((f - 22) / 22) * Math.PI) : 0;
+        const loopGlint = f > 44 && (f - 44) % 68 < 18 ? Math.sin((((f - 44) % 68) / 18) * Math.PI) * 0.72 : 0;
+        const g = Math.max(mainGlint, loopGlint);
+        if (g > 0.02) {
+          const gx = 18;
+          const gy = -110 + sample.offsetY;
+          drawPixelStar(ctx, gx, gy, 56 * g, 15 * g, '#ff5722', 0.85 * g);
+          drawPixelStar(ctx, gx, gy, 22 * g, 38 * g, '#ffd54f', 0.75 * g);
+          drawPixelStar(ctx, gx, gy, 26 * g, 9 * g, '#ffffff', 0.95 * g);
+        }
+        for (let i = 0; i < 6; i++) {
+          const prog = ((f * 2.1 + i * 11) % 60) / 60;
+          const sx = 36 - prog * 78;
+          const sy = -132 + i * 18 + Math.sin(t + i) * 5;
+          ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.72;
+          ctx.fillStyle = i % 2 === 0 ? '#ffd54f' : '#ff5722';
+          ctx.fillRect(Math.round(sx), Math.round(sy), 12, 3);
         }
       }
       break;
