@@ -9,10 +9,10 @@ export const STAGE_ORDER: readonly StageId[] = [
   'astral_observatory',
   'midnight_bamboo_shrine',
   'bangkok_neon_ring',
-  'crimson_citadel',
   'voltaic_turbine',
   'glacier_sanctum',
   'kyoto_night_market',
+  'crimson_citadel',
 ] as const;
 
 export const DEFAULT_STAGE_ID: StageId = 'neon_rooftop';

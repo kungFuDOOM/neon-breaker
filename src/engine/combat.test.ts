@@ -641,10 +641,10 @@ describe('Fighter 3: GAIUS "IRON ONI"', () => {
       'nyx',
       'kage',
       'raja',
-      'kurogane',
       'volt',
       'hana',
       'rexx',
+      'kurogane',
     ]);
     expect(ROSTER_ORDER).toEqual([
       'kael',
@@ -653,10 +653,10 @@ describe('Fighter 3: GAIUS "IRON ONI"', () => {
       'nyx',
       'kage',
       'raja',
-      'kurogane',
       'volt',
       'hana',
       'rexx',
+      'kurogane',
     ]);
     expect(FIGHTERS.gaius).toBe(GAIUS_DEF);
     expect(GAIUS_DEF.archetype).toBe('POWER');

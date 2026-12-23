@@ -8944,10 +8944,10 @@ export const ROSTER_ORDER: readonly FighterId[] = [
   'nyx',
   'kage',
   'raja',
-  'kurogane',
   'volt',
   'hana',
   'rexx',
+  'kurogane',
 ] as const;
 
 export const FIGHTER_LIST: readonly FighterDefinition[] = [
@@ -8957,10 +8957,10 @@ export const FIGHTER_LIST: readonly FighterDefinition[] = [
   NYX_DEF,
   KAGE_DEF,
   RAJA_DEF,
-  KUROGANE_DEF,
   VOLT_DEF,
   HANA_DEF,
   REXX_DEF,
+  KUROGANE_DEF,
 ] as const;
 
 export const ARCADE_FINAL_BOSS_ID: FighterId = 'kurogane';

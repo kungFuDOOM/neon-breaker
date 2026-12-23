@@ -8,10 +8,10 @@ export const ONLINE_FIGHTERS = [
   'nyx',
   'kage',
   'raja',
-  'kurogane',
   'volt',
   'hana',
   'rexx',
+  'kurogane',
 ] as const;
 export const ONLINE_STAGES = [
   'neon_rooftop',
@@ -20,10 +20,10 @@ export const ONLINE_STAGES = [
   'astral_observatory',
   'midnight_bamboo_shrine',
   'bangkok_neon_ring',
-  'crimson_citadel',
   'voltaic_turbine',
   'glacier_sanctum',
   'kyoto_night_market',
+  'crimson_citadel',
 ] as const;
 
 export function isOnlineFighter(id: unknown): id is (typeof ONLINE_FIGHTERS)[number] {
