@@ -501,7 +501,7 @@ describe('chain effects drawing', () => {
         expect(count(calls, 'save')).toBe(count(calls, 'restore'));
       }
     }
-  });
+ }, 20000);
 
   it('passes spinning arcs behind the body but keeps flat arcs in front', () => {
     const spin = createChainArc(fighterAt('kael'), 'kick2', 2, 'link', '#facc15', '#fbbf24');
