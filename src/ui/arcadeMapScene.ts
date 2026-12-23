@@ -12,6 +12,7 @@ import {
   TRAVEL_START,
 } from '../engine/arcadeMap';
 import { getFighterDef } from '../engine/fighters';
+import { prefersReducedMotion } from '../engine/renderUtil';
 import { getStageDef } from '../engine/stages';
 import { FighterId, StageId } from '../engine/types';
 
@@ -46,13 +47,38 @@ function loadImage(url: string): Promise<HTMLImageElement | null> {
     p = new Promise((resolve) => {
       const img = new Image();
       img.decoding = 'async';
-      img.onload = () => resolve(img);
+      img.onload = () => {
+        if (typeof img.decode === 'function') {
+          img.decode().then(
+            () => resolve(img),
+            () => resolve(img),
+          );
+        } else {
+          resolve(img);
+        }
+      };
       img.onerror = () => resolve(null);
       img.src = url;
     });
     imageCache.set(url, p);
   }
   return p;
+}
+
+function attachBgImage(el: HTMLImageElement, img: HTMLImageElement | null): Promise<boolean> {
+  if (!img || img.naturalWidth <= 0) {
+    el.hidden = true;
+    return Promise.resolve(false);
+  }
+  el.hidden = false;
+  el.src = img.src;
+  if (typeof el.decode === 'function') {
+    return el.decode().then(
+      () => true,
+      () => true,
+    );
+  }
+  return Promise.resolve(true);
 }
 
 function esc(text: string): string {
@@ -129,16 +155,24 @@ function segHitsRect(p: MapPoint, q: MapPoint, rc: Rect): boolean {
 export class ArcadeMapScene {
   private readonly opts: ArcadeMapSceneOptions;
   private readonly root: HTMLElement;
+  private readonly bgWrap: HTMLElement;
+  private readonly bgFromEl: HTMLImageElement;
+  private readonly bgToEl: HTMLImageElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly wrap: HTMLElement;
   private readonly route: StageId[];
   private readonly fromStage: StageId;
   private readonly toStage: StageId;
+  private readonly panDirX: number;
+  private readonly panDirY: number;
   private readonly accent: string;
   private readonly isBoss: boolean;
   private resizeObserver: ResizeObserver | null = null;
   private bg: HTMLCanvasElement | null = null;
+  private hasFromBg = false;
+  private hasToBg = false;
+  private hasBackdrop = false;
   private raf = 0;
   private startTime = 0;
   private cssW = 0;
@@ -150,7 +184,7 @@ export class ArcadeMapScene {
   private arrived = false;
   private done = false;
   private disposed = false;
-  /** Resolves once portraits have loaded and the first frame is drawn (used by tests / screenshots). */
+  /** Resolves once portrait and stage backdrops have loaded/decoded and the first frame is drawn. */
   public readonly ready: Promise<void>;
 
   constructor(opts: ArcadeMapSceneOptions) {
@@ -160,10 +194,18 @@ export class ArcadeMapScene {
     this.route = getArcadeRoute(opts.playerId, opts.ladder);
     this.fromStage = leg.fromStage;
     this.toStage = leg.toStage;
+    const fromPt = MAP_NODE_POSITIONS[this.fromStage];
+    const toPt = MAP_NODE_POSITIONS[this.toStage];
+    const pdx = toPt.x - fromPt.x;
+    const pdy = toPt.y - fromPt.y;
+    const plen = Math.hypot(pdx, pdy) || 1;
+    this.panDirX = pdx / plen;
+    this.panDirY = pdy / plen;
     this.isBoss = leg.isFinalBoss;
     this.accent = this.isBoss ? RED : getStageDef(leg.toStage).accentColor;
 
     const foe = getFighterDef(leg.opponentId);
+    const fromStageDef = getStageDef(leg.fromStage);
     const stage = getStageDef(leg.toStage);
     const frozen = opts.freeze !== undefined;
 
@@ -178,6 +220,11 @@ export class ArcadeMapScene {
       return `<i class="amap-pip ${cls}"></i>`;
     }).join('');
     this.root.innerHTML = `
+      <div class="amap-bg" aria-hidden="true" hidden>
+        <img class="amap-bg-img amap-bg-from" alt="" draggable="false" hidden />
+        <img class="amap-bg-img amap-bg-to" alt="" draggable="false" hidden />
+        <div class="amap-scrim"></div>
+      </div>
       <div class="amap-main">
         <div class="amap-head">
           <span class="amap-head-title">ARCADE ROUTE</span>
@@ -208,6 +255,9 @@ export class ArcadeMapScene {
         </div>
         <button type="button" class="amap-skip">SKIP &#9656; FIGHT NOW</button>
       </aside>`;
+    this.bgWrap = this.root.querySelector('.amap-bg') as HTMLElement;
+    this.bgFromEl = this.root.querySelector('.amap-bg-from') as HTMLImageElement;
+    this.bgToEl = this.root.querySelector('.amap-bg-to') as HTMLImageElement;
     this.canvas = this.root.querySelector('.amap-canvas') as HTMLCanvasElement;
     this.wrap = this.root.querySelector('.amap-canvas-wrap') as HTMLElement;
     this.ctx = this.canvas.getContext('2d');
@@ -217,9 +267,28 @@ export class ArcadeMapScene {
     });
     document.body.appendChild(this.root);
 
-    this.ready = loadImage(assetUrl(`sprites/${opts.playerId}/portrait.png`)).then((img) => {
-      this.token = img;
+    const tokenUrl = assetUrl(`sprites/${opts.playerId}/portrait.png`);
+    const fromBgUrl = assetUrl(fromStageDef.imageFile);
+    const toBgUrl = assetUrl(stage.imageFile);
+
+    this.ready = Promise.all([
+      loadImage(tokenUrl),
+      loadImage(fromBgUrl),
+      loadImage(toBgUrl),
+    ]).then(async ([tokenImg, fromImg, toImg]) => {
       if (this.disposed) return;
+      this.token = tokenImg;
+      const [hasFrom, hasTo] = await Promise.all([
+        attachBgImage(this.bgFromEl, fromImg),
+        attachBgImage(this.bgToEl, toImg),
+      ]);
+      if (this.disposed) return;
+      this.hasFromBg = hasFrom;
+      this.hasToBg = hasTo;
+      this.hasBackdrop = hasFrom || hasTo;
+      this.bgWrap.hidden = !this.hasBackdrop;
+      this.root.classList.toggle('amap-has-bg', this.hasBackdrop);
+      this.bg = null;
       this.resize();
       this.redraw();
     });
@@ -342,65 +411,91 @@ export class ArcadeMapScene {
     const g = c.getContext('2d');
     if (!g) return c;
     g.scale(this.dpr, this.dpr);
-    const grad = g.createRadialGradient(w * 0.5, h * 0.45, 10, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
-    grad.addColorStop(0, '#12183f');
-    grad.addColorStop(1, '#050714');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, w, h);
 
-    // Topographic contours around a few district centres
-    g.lineWidth = 1;
-    const centres: Array<[number, number, number]> = [
-      [0.3, 0.45, 0],
-      [0.72, 0.65, 1.7],
-      [0.6, 0.2, 3.1],
-    ];
-    for (const [cx, cy, ph] of centres) {
-      for (let ring = 1; ring <= 6; ring += 1) {
-        g.beginPath();
-        for (let s = 0; s <= 64; s += 1) {
-          const a = (s / 64) * Math.PI * 2;
-          const wob = 1 + 0.12 * Math.sin(a * 3 + ph + ring * 0.4) + 0.06 * Math.sin(a * 5 - ph);
-          const rx = ring * 0.055 * w * wob;
-          const ry = ring * 0.075 * h * wob;
-          const x = cx * w + Math.cos(a) * rx;
-          const y = cy * h + Math.sin(a) * ry;
-          if (s === 0) g.moveTo(x, y);
-          else g.lineTo(x, y);
+    if (!this.hasBackdrop) {
+      const grad = g.createRadialGradient(
+        w * 0.5,
+        h * 0.45,
+        10,
+        w * 0.5,
+        h * 0.5,
+        Math.max(w, h) * 0.75,
+      );
+      grad.addColorStop(0, '#12183f');
+      grad.addColorStop(1, '#050714');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+
+      // Topographic contours around a few district centres
+      g.lineWidth = 1;
+      const centres: Array<[number, number, number]> = [
+        [0.3, 0.45, 0],
+        [0.72, 0.65, 1.7],
+        [0.6, 0.2, 3.1],
+      ];
+      for (const [cx, cy, ph] of centres) {
+        for (let ring = 1; ring <= 6; ring += 1) {
+          g.beginPath();
+          for (let s = 0; s <= 64; s += 1) {
+            const a = (s / 64) * Math.PI * 2;
+            const wob =
+              1 + 0.12 * Math.sin(a * 3 + ph + ring * 0.4) + 0.06 * Math.sin(a * 5 - ph);
+            const rx = ring * 0.055 * w * wob;
+            const ry = ring * 0.075 * h * wob;
+            const x = cx * w + Math.cos(a) * rx;
+            const y = cy * h + Math.sin(a) * ry;
+            if (s === 0) g.moveTo(x, y);
+            else g.lineTo(x, y);
+          }
+          g.closePath();
+          g.strokeStyle = `rgba(80, 120, 255, ${0.16 - ring * 0.018})`;
+          g.stroke();
         }
-        g.closePath();
-        g.strokeStyle = `rgba(80, 120, 255, ${0.16 - ring * 0.018})`;
-        g.stroke();
       }
-    }
 
-    // Grid
-    const step = Math.max(18, Math.round(Math.min(w, h) / 12));
-    g.strokeStyle = 'rgba(0, 229, 255, 0.07)';
-    g.beginPath();
-    for (let x = 0; x <= w; x += step) {
-      g.moveTo(x + 0.5, 0);
-      g.lineTo(x + 0.5, h);
-    }
-    for (let y = 0; y <= h; y += step) {
-      g.moveTo(0, y + 0.5);
-      g.lineTo(w, y + 0.5);
-    }
-    g.stroke();
+      // Grid
+      const step = Math.max(18, Math.round(Math.min(w, h) / 12));
+      g.strokeStyle = 'rgba(0, 229, 255, 0.07)';
+      g.beginPath();
+      for (let x = 0; x <= w; x += step) {
+        g.moveTo(x + 0.5, 0);
+        g.lineTo(x + 0.5, h);
+      }
+      for (let y = 0; y <= h; y += step) {
+        g.moveTo(0, y + 0.5);
+        g.lineTo(w, y + 0.5);
+      }
+      g.stroke();
 
-    // City-district blocks
-    g.strokeStyle = 'rgba(255, 61, 242, 0.12)';
-    g.fillStyle = 'rgba(120, 90, 255, 0.045)';
-    const blocks: Array<[number, number, number, number]> = [
-      [0.05, 0.1, 0.16, 0.2],
-      [0.55, 0.42, 0.14, 0.14],
-      [0.3, 0.8, 0.18, 0.12],
-      [0.88, 0.8, 0.08, 0.14],
-      [0.68, 0.06, 0.1, 0.1],
-    ];
-    for (const [bx, by, bw, bh] of blocks) {
-      g.fillRect(bx * w, by * h, bw * w, bh * h);
-      g.strokeRect(bx * w + 0.5, by * h + 0.5, bw * w, bh * h);
+      // City-district blocks
+      g.strokeStyle = 'rgba(255, 61, 242, 0.12)';
+      g.fillStyle = 'rgba(120, 90, 255, 0.045)';
+      const blocks: Array<[number, number, number, number]> = [
+        [0.05, 0.1, 0.16, 0.2],
+        [0.55, 0.42, 0.14, 0.14],
+        [0.3, 0.8, 0.18, 0.12],
+        [0.88, 0.8, 0.08, 0.14],
+        [0.68, 0.06, 0.1, 0.1],
+      ];
+      for (const [bx, by, bw, bh] of blocks) {
+        g.fillRect(bx * w, by * h, bw * w, bh * h);
+        g.strokeRect(bx * w + 0.5, by * h + 0.5, bw * w, bh * h);
+      }
+    } else {
+      // Faint tactical grid overlay when real stage art forms the backdrop
+      const step = Math.max(24, Math.round(Math.min(w, h) / 10));
+      g.strokeStyle = 'rgba(0, 229, 255, 0.045)';
+      g.lineWidth = 1;
+      g.beginPath();
+      for (let x = step; x < w; x += step) {
+        g.moveTo(x + 0.5, 0);
+        g.lineTo(x + 0.5, h);
+      }
+      for (let y = step; y < h; y += step) {
+        g.moveTo(0, y + 0.5);
+        g.lineTo(w, y + 0.5);
+      }
+      g.stroke();
     }
 
     // Frame
@@ -428,6 +523,48 @@ export class ArcadeMapScene {
     g.lineTo(tick, h - 1);
     g.stroke();
     return c;
+  }
+
+  private updateBackdrop(progress: number, ph: ReturnType<typeof getTravelPhase>): void {
+    if (!this.hasBackdrop) return;
+    const t = ph.route;
+    const hold = progress > TRAVEL_END ? Math.min(1, (progress - TRAVEL_END) / (1 - TRAVEL_END)) : 0;
+    const reduced = prefersReducedMotion();
+
+    let fromOpacity = 0;
+    let toOpacity = 0;
+    if (this.hasFromBg && this.hasToBg) {
+      fromOpacity = t >= 1 ? 0 : 1;
+      toOpacity = t;
+    } else if (this.hasFromBg) {
+      fromOpacity = 1;
+    } else if (this.hasToBg) {
+      toOpacity = 1;
+    }
+
+    if (this.hasFromBg) {
+      this.bgFromEl.style.opacity = String(fromOpacity);
+      if (reduced) {
+        this.bgFromEl.style.transform = 'none';
+      } else {
+        const fromScale = 1 + 0.01 * ph.intro + 0.04 * t;
+        const fromTx = -this.panDirX * 1.4 * t;
+        const fromTy = -this.panDirY * 1.4 * t;
+        this.bgFromEl.style.transform = `translate3d(${fromTx.toFixed(3)}%, ${fromTy.toFixed(3)}%, 0) scale(${fromScale.toFixed(4)})`;
+      }
+    }
+
+    if (this.hasToBg) {
+      this.bgToEl.style.opacity = String(toOpacity);
+      if (reduced) {
+        this.bgToEl.style.transform = 'none';
+      } else {
+        const toScale = 1.07 - 0.055 * t - 0.015 * hold;
+        const toTx = this.panDirX * 1.4 * (1 - t);
+        const toTy = this.panDirY * 1.4 * (1 - t);
+        this.bgToEl.style.transform = `translate3d(${toTx.toFixed(3)}%, ${toTy.toFixed(3)}%, 0) scale(${toScale.toFixed(4)})`;
+      }
+    }
   }
 
   private strokeLeg(g: CanvasRenderingContext2D, a: MapPoint, b: MapPoint, upTo: number): void {
@@ -622,11 +759,12 @@ export class ArcadeMapScene {
   }
 
   private draw(progress: number, timeMs: number): void {
+    const ph = getTravelPhase(progress);
+    this.updateBackdrop(progress, ph);
     const g = this.ctx;
     if (!g || this.cssW < 2 || this.cssH < 2) return;
     const w = this.cssW;
     const h = this.cssH;
-    const ph = getTravelPhase(progress);
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     if (!this.bg) this.bg = this.buildBackground();
@@ -647,15 +785,16 @@ export class ArcadeMapScene {
       if (i < fight) {
         g.setLineDash([]);
         g.lineWidth = 3;
-        g.strokeStyle = 'rgba(255, 212, 71, 0.85)';
+        g.strokeStyle = 'rgba(255, 212, 71, 0.88)';
         g.shadowColor = GOLD;
         g.shadowBlur = 8;
         this.strokeLeg(g, a, b, 1);
       } else if (i === fight) {
         g.setLineDash([5, 7]);
-        g.lineWidth = 1.5;
-        g.shadowBlur = 0;
-        g.strokeStyle = 'rgba(0, 229, 255, 0.28)';
+        g.lineWidth = this.hasBackdrop ? 2 : 1.5;
+        g.shadowColor = this.hasBackdrop ? 'rgba(3, 5, 16, 0.85)' : 'transparent';
+        g.shadowBlur = this.hasBackdrop ? 4 : 0;
+        g.strokeStyle = this.hasBackdrop ? 'rgba(0, 229, 255, 0.48)' : 'rgba(0, 229, 255, 0.28)';
         this.strokeLeg(g, a, b, 1);
         g.setLineDash([]);
         const drawn = ph.route * ph.intro;
@@ -673,9 +812,12 @@ export class ArcadeMapScene {
         }
       } else {
         g.setLineDash([3, 8]);
-        g.lineWidth = 1.2;
-        g.shadowBlur = 0;
-        g.strokeStyle = 'rgba(154, 167, 199, 0.28)';
+        g.lineWidth = this.hasBackdrop ? 1.5 : 1.2;
+        g.shadowColor = this.hasBackdrop ? 'rgba(3, 5, 16, 0.85)' : 'transparent';
+        g.shadowBlur = this.hasBackdrop ? 4 : 0;
+        g.strokeStyle = this.hasBackdrop
+          ? 'rgba(210, 224, 255, 0.44)'
+          : 'rgba(154, 167, 199, 0.28)';
         this.strokeLeg(g, a, b, 1);
       }
       g.setLineDash([]);
@@ -742,7 +884,7 @@ export class ArcadeMapScene {
       if (!rc) continue;
       const { isBossNode, isDest, isStart, cleared, sub } = this.nodeInfo(sid);
       const lit = cleared || isDest || isStart;
-      g.fillStyle = 'rgba(4, 7, 20, 0.88)';
+      g.fillStyle = this.hasBackdrop ? 'rgba(4, 7, 20, 0.92)' : 'rgba(4, 7, 20, 0.88)';
       g.strokeStyle = cleared
         ? 'rgba(56, 245, 165, 0.55)'
         : isBossNode
@@ -778,7 +920,7 @@ export class ArcadeMapScene {
     this.drawToken(g, ph, r, pad, timeMs);
 
     // Scanlines + sweeping sheen
-    g.fillStyle = 'rgba(0, 0, 0, 0.16)';
+    g.fillStyle = this.hasBackdrop ? 'rgba(0, 0, 0, 0.09)' : 'rgba(0, 0, 0, 0.16)';
     for (let y = 0; y < h; y += 3) g.fillRect(0, y, w, 1);
     const sweep = ((timeMs / 2600) % 1) * (h + 120) - 60;
     const sheen = g.createLinearGradient(0, sweep - 50, 0, sweep + 50);

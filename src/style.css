@@ -5890,7 +5890,58 @@ body {
   }
 }
 
+.amap-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.amap-bg[hidden] {
+  display: none;
+}
+
+.amap-bg-img {
+  position: absolute;
+  inset: -3%;
+  width: 106%;
+  height: 106%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  opacity: 0;
+  transform-origin: center center;
+  will-change: opacity, transform;
+  user-select: none;
+}
+
+.amap-bg-img[hidden] {
+  display: none;
+}
+
+.amap-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse 72% 68% at 44% 50%,
+      rgba(5, 8, 22, 0.34) 0%,
+      rgba(5, 8, 22, 0.56) 62%,
+      rgba(3, 5, 14, 0.84) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(3, 5, 15, 0.64) 0%,
+      rgba(3, 5, 15, 0.14) 16%,
+      rgba(3, 5, 15, 0.14) 84%,
+      rgba(3, 5, 15, 0.56) 100%
+    );
+}
+
 .amap-main {
+  position: relative;
+  z-index: 1;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
@@ -5913,12 +5964,15 @@ body {
 .amap-head-title {
   font-size: clamp(14px, 3.6vh, 26px);
   color: var(--cyan);
-  text-shadow: 0 0 10px var(--cyan-glow);
+  text-shadow:
+    0 0 10px var(--cyan-glow),
+    0 2px 6px rgba(0, 0, 0, 0.85);
 }
 
 .amap-head-sub {
   font-size: clamp(9px, 2.1vh, 13px);
-  color: var(--text-dim);
+  color: rgba(220, 230, 255, 0.88);
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.9);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -5934,6 +5988,10 @@ body {
     0 0 36px rgba(255, 61, 242, 0.14);
 }
 
+.amap-has-bg .amap-canvas-wrap {
+  background: rgba(4, 7, 20, 0.18);
+}
+
 .amap-canvas {
   position: absolute;
   inset: 0;
@@ -5941,6 +5999,8 @@ body {
 }
 
 .amap-card {
+  position: relative;
+  z-index: 1;
   flex: 0 0 clamp(210px, 33vw, 340px);
   min-height: 0;
   display: flex;
@@ -5949,8 +6009,12 @@ body {
   padding: clamp(6px, 1.6vh, 14px);
   border: 2px solid var(--amap-accent);
   border-radius: 8px;
-  background: linear-gradient(160deg, rgba(14, 20, 48, 0.96), rgba(6, 9, 22, 0.98));
-  box-shadow: 0 0 20px color-mix(in srgb, var(--amap-accent) 45%, transparent);
+  background: linear-gradient(160deg, rgba(10, 15, 36, 0.68), rgba(5, 8, 20, 0.78));
+  backdrop-filter: blur(12px) saturate(1.18);
+  -webkit-backdrop-filter: blur(12px) saturate(1.18);
+  box-shadow:
+    0 0 20px color-mix(in srgb, var(--amap-accent) 45%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
   animation: amap-card-in 0.5s 0.1s cubic-bezier(0.2, 0.9, 0.3, 1) both;
 }
 
@@ -6165,12 +6229,40 @@ body {
   .amap {
     flex-direction: column;
   }
+  .amap-head-title {
+    font-size: clamp(14px, 5vw, 22px);
+  }
+  .amap-head-sub {
+    font-size: clamp(9px, 2.7vw, 12px);
+  }
   .amap-card {
     flex: 0 0 auto;
     height: 46%;
   }
   .amap-dest {
     min-height: 60px;
+  }
+  .amap-scrim {
+    background:
+      radial-gradient(
+        ellipse 82% 58% at 50% 32%,
+        rgba(5, 8, 22, 0.34) 0%,
+        rgba(5, 8, 22, 0.58) 62%,
+        rgba(3, 5, 14, 0.85) 100%
+      ),
+      linear-gradient(
+        180deg,
+        rgba(3, 5, 15, 0.64) 0%,
+        rgba(3, 5, 15, 0.14) 16%,
+        rgba(3, 5, 15, 0.2) 84%,
+        rgba(3, 5, 15, 0.6) 100%
+      );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .amap-bg-img {
+    transform: none !important;
   }
 }
 

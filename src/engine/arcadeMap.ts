@@ -104,9 +104,10 @@ export function pointOnLeg(from: MapPoint, to: MapPoint, t: number): MapPoint {
 
 // ---- Cutscene timeline -------------------------------------------------------
 
-export const ARCADE_TRAVEL_MS = 3200;
-export const TRAVEL_START = 0.12;
-export const TRAVEL_END = 0.72;
+export const ARCADE_TRAVEL_MS = 3700;
+export const TRAVEL_START = 384 / ARCADE_TRAVEL_MS;
+export const TRAVEL_END = 2304 / ARCADE_TRAVEL_MS;
+export const TRAVEL_IMPACT_SPAN = 640 / ARCADE_TRAVEL_MS;
 
 export interface TravelPhase {
   /** 0..1 progress along the route leg (eased). */
@@ -123,7 +124,7 @@ export function getTravelPhase(progress: number): TravelPhase {
   const p = Math.min(1, Math.max(0, progress));
   const raw = Math.min(1, Math.max(0, (p - TRAVEL_START) / (TRAVEL_END - TRAVEL_START)));
   const route = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2;
-  const impact = p >= TRAVEL_END ? Math.min(1, (p - TRAVEL_END) / 0.2) : 0;
+  const impact = p >= TRAVEL_END ? Math.min(1, (p - TRAVEL_END) / TRAVEL_IMPACT_SPAN) : 0;
   return {
     route,
     impact,
