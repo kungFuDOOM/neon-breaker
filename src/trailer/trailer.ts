@@ -53,8 +53,9 @@ const T_END = bt(52);
  * Which edit to build: 'launch' (the 27s hype cut on neo-tokyo.mp3) or 'gameplay'
  * (the ~51s follow-up on shibuya.mp3 built from longer fight takes and split screens).
  */
-type CutId = 'launch' | 'gameplay';
-const CUT: CutId = new URLSearchParams(location.search).get('cut') === 'gameplay' ? 'gameplay' : 'launch';
+type CutId = 'launch' | 'gameplay' | 'challengers';
+const CUT_PARAM = new URLSearchParams(location.search).get('cut');
+const CUT: CutId = CUT_PARAM === 'gameplay' || CUT_PARAM === 'challengers' ? CUT_PARAM : 'launch';
 
 // Gameplay cut: shibuya.mp3 at ~91.8 BPM (bar = 2.6144s). Bar-aligned music points:
 const G_BEAT = 2.6144 / 4;
@@ -69,7 +70,21 @@ const G_T_KO = gb(56);
 const G_T_LOGO = G_T_KO + 1.5 * G_BEAT;
 const G_T_END = G_T_LOGO + 8.6;
 
-const DURATION = CUT === 'gameplay' ? G_T_END : T_END;
+// New-challengers cut: neo-tokyo.mp3 opening (124 BPM, bars on 0.26 + k * 1.9355s).
+const C_BAR = (60 / 124) * 4;
+const C_BEAT = C_BAR / 4;
+const C_INTRO = 0.26 + 4 * C_BAR; // quiet 4-bar tension
+const C_DROP = 0.26 + 8 * C_BAR; // 16-bar loud section
+const C_T_DROP = C_DROP - C_INTRO;
+const cb = (n: number): number => C_T_DROP + n * C_BEAT;
+const C_T_KO = cb(54);
+const C_T_LOGO = cb(56);
+const C_T_END = C_T_LOGO + 6.4;
+
+/** The three fighters this cut reveals, in reveal order. */
+const NEW_FIGHTERS: FighterId[] = ['volt', 'hana', 'rexx'];
+
+const DURATION = CUT === 'gameplay' ? G_T_END : CUT === 'challengers' ? C_T_END : T_END;
 const TOTAL_FRAMES = Math.round(DURATION * OUT_FPS);
 const AUDIO_RATE = 48000;
 
@@ -247,12 +262,14 @@ async function initAudio(): Promise<void> {
     keys.map(async (k) => announcerBuffers.set(k, await decode(`${BASE}audio/announcer/${k}.mp3`))),
   );
   musicBuffer = await decode(`${BASE}audio/music/${CUT === 'gameplay' ? 'shibuya' : 'neo-tokyo'}.mp3`);
+  if (CUT === 'challengers') await document.fonts.ready;
 
   const t0 = performance.now();
   while (gameAudioAny.sfxBuffers.size < SFX_CLIP_KEYS.length && performance.now() - t0 < 15000) {
     await new Promise((r) => setTimeout(r, 50));
   }
   if (CUT === 'gameplay') scheduleGameplayMusic();
+  else if (CUT === 'challengers') scheduleChallengerMusic();
   else scheduleMusic();
 }
 
@@ -417,6 +434,62 @@ function scheduleGameplayMusic(): void {
   subBoom(G_T_LOGO, 1.0, 120, 26, 2.2);
 }
 
+function scheduleChallengerMusic(): void {
+  if (!musicBuffer) return;
+  const play = (at: number, offset: number, stopAt: number) => {
+    const src = actx.createBufferSource();
+    src.buffer = musicBuffer;
+    src.connect(musicGain);
+    src.start(at, offset);
+    src.stop(stopAt);
+  };
+  // Tension bars (filtered, opening up into the drop) -> 16-bar section -> hard stop on the K.O.
+  play(0, C_INTRO, C_T_KO + 0.06);
+  // Logo lands on the drop again.
+  play(C_T_LOGO, C_DROP, C_T_END + 1);
+  musicGain.gain.setValueAtTime(0.0001, 0);
+  musicGain.gain.exponentialRampToValueAtTime(MUSIC_LEVEL * 0.9, 0.8);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL * 0.9, C_T_DROP - 0.03);
+  musicGain.gain.linearRampToValueAtTime(MUSIC_LEVEL, C_T_DROP);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL, C_T_KO - 0.01);
+  musicGain.gain.linearRampToValueAtTime(0, C_T_KO + 0.05);
+  musicGain.gain.setValueAtTime(0, C_T_LOGO - 0.01);
+  musicGain.gain.linearRampToValueAtTime(MUSIC_LEVEL, C_T_LOGO + 0.02);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL, C_T_END - 2.4);
+  musicGain.gain.linearRampToValueAtTime(0, C_T_END);
+  musicFilter.frequency.setValueAtTime(700, 0);
+  musicFilter.frequency.setValueAtTime(700, cb(-8));
+  musicFilter.frequency.exponentialRampToValueAtTime(2400, cb(-2));
+  musicFilter.frequency.exponentialRampToValueAtTime(20000, C_T_DROP);
+
+  // Terminal glitch blips + silhouette slams
+  subBoom(0.15, 0.7, 70, 28, 2.0);
+  for (const at of [0.35, 1.3, 2.25]) stinger('block_guard', at, { gain: 0.45, rate: 1.6 });
+  for (const n of [-8, -6, -4]) {
+    stinger('hit_heavy', cb(n), { gain: 0.8, rate: 0.8 });
+    subBoom(cb(n), 0.7, 90, 30, 0.9);
+  }
+  riser(cb(-2) - 0.6, C_T_DROP, 0.2);
+  stinger('super_flash', cb(-2), { gain: 0.9 });
+  // Reveals land one beat into each card
+  for (const n of [1, 13, 25]) {
+    stinger('ex_flash', cb(n), { gain: 1.0 });
+    stinger('ko_impact', cb(n), { gain: 0.8 });
+    subBoom(cb(n), 0.95, 120, 28, 1.4);
+  }
+  stinger('ko_impact', C_T_DROP, { gain: 0.6 });
+  for (const n of [36, 38, 40]) {
+    stinger('hit_heavy', cb(n), { gain: 0.55, rate: 0.9 });
+    subBoom(cb(n), 0.45, 90, 34, 0.6);
+  }
+  stinger('ko_impact', C_T_KO, { gain: 1.0, rate: 0.8 });
+  subBoom(C_T_KO, 1.0, 80, 24, 2.6);
+  riser(C_T_LOGO - 0.8, C_T_LOGO, 0.16);
+  stinger('ko_impact', C_T_LOGO, { gain: 1.0 });
+  stinger('ex_flash', C_T_LOGO, { gain: 0.9 });
+  subBoom(C_T_LOGO, 1.0, 120, 26, 2.2);
+}
+
 /** Beats (from the drop) that get a full-screen word slam. */
 const WORD_BEATS = [6, 11, 14, 17];
 
@@ -425,7 +498,7 @@ const WORD_BEATS = [6, 11, 14, 17];
 // ---------------------------------------------------------------------------
 
 type Want =
-  | { kind: 'combo'; min: number }
+  | { kind: 'combo'; min: number; owner?: PlayerIndex }
   | { kind: 'callout'; text: string }
   | { kind: 'superHit'; owner: PlayerIndex; minDamage: number }
   | { kind: 'superKo'; owner: PlayerIndex };
@@ -527,6 +600,7 @@ function searchMoment(cfg: MatchCfg, want: Want, seedBase: number, minFrame = 40
       }
       if (want.kind === 'combo') {
         for (const i of [0, 1] as const) {
+          if (want.owner !== undefined && want.owner !== i) continue;
           const c = s.fighters[i].comboCount;
           if (c >= 2 && comboStart[i] < 0) comboStart[i] = f;
           if (c === 0) comboStart[i] = -1;
@@ -733,6 +807,9 @@ interface SplitPanel {
   /** Seconds into the shot this panel slams in. */
   appearIn?: number;
   zoom?: number;
+  /** Overrides the panel's bottom label (default: matchup, or the super's name). */
+  label?: string;
+  sublabel?: string;
 }
 
 interface SplitShot extends ShotBase {
@@ -785,7 +862,13 @@ function drawFighterBig(id: FighterId, facing: 1 | -1, frame: number, anim: 'idl
   fx.restore();
 }
 
-function rosterCard(id: FighterId, index: number, total: number, boss: boolean) {
+interface CardOpts {
+  tag?: string;
+  counter?: string;
+  extra?: string;
+}
+
+function rosterCard(id: FighterId, index: number, total: number, boss: boolean, opts: CardOpts = {}) {
   return (tl: number, dur: number): void => {
     const def = getFighterDef(id);
     const stage = getStageDef(def.homeStageId);
@@ -860,7 +943,7 @@ function rosterCard(id: FighterId, index: number, total: number, boss: boolean) 
       fx.globalAlpha = tagIn;
       setFont(30, 800, MONO);
       spaced(8);
-      const tag = boss ? '★ FINAL BOSS ★' : def.archetype;
+      const tag = opts.tag ?? (boss ? '★ FINAL BOSS ★' : def.archetype);
       const tw = fx.measureText(tag).width + 44;
       const bx = left ? tx : tx - tw;
       const by = nameY - nameSize * 0.5 - 70;
@@ -875,6 +958,10 @@ function rosterCard(id: FighterId, index: number, total: number, boss: boolean) 
       fx.fillStyle = 'rgba(255,255,255,0.86)';
       fx.textAlign = align;
       fx.fillText(`SUPER  //  ${def.moves.super?.name?.toUpperCase() ?? ''}`, tx, nameY + 238);
+      if (opts.extra) {
+        fx.fillStyle = accent;
+        fx.fillText(opts.extra, tx, nameY + 288);
+      }
       fx.restore();
     }
     // Index counter
@@ -883,7 +970,7 @@ function rosterCard(id: FighterId, index: number, total: number, boss: boolean) 
     spaced(8);
     fx.fillStyle = 'rgba(255,255,255,0.55)';
     fx.textAlign = left ? 'right' : 'left';
-    fx.fillText(`${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`, left ? W - 70 : 70, 90);
+    fx.fillText(opts.counter ?? `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`, left ? W - 70 : 70, 90);
     fx.restore();
 
     if (boss) {
@@ -952,7 +1039,7 @@ function fightCard(tl: number): void {
   flash('#ffffff', 0.9 - clamp01(k / 0.08));
 }
 
-function logoCard(tl: number, dur: number): void {
+function logoCard(tl: number, dur: number, features = '7 FIGHTERS  ·  PERFECT PARRY  ·  EX OVERDRIVE  ·  FINAL BOSS KUROGANE'): void {
   // Background is the live game (idle Neo Tokyo standoff) darkened.
   fx.fillStyle = 'rgba(3,5,12,0.58)';
   fx.fillRect(0, 0, W, H);
@@ -1003,7 +1090,7 @@ function logoCard(tl: number, dur: number): void {
   spaced(6);
   fx.textAlign = 'center';
   fx.fillStyle = 'rgba(235,245,255,0.92)';
-  fx.fillText('7 FIGHTERS  ·  PERFECT PARRY  ·  EX OVERDRIVE  ·  FINAL BOSS KUROGANE', W / 2, cy + 318);
+  fx.fillText(features, W / 2, cy + 318);
   fx.restore();
 
   const ctaIn = easeOutExpo(clamp01((tl - 1.9) / 0.35));
@@ -1564,6 +1651,288 @@ function buildGameplayShots(): Shot[] {
   return shots;
 }
 
+// ---- New-challengers cut -----------------------------------------------------
+
+const silCanvas = document.createElement('canvas');
+silCanvas.width = 360;
+silCanvas.height = 360;
+const silCtx = silCanvas.getContext('2d')!;
+
+/** A fighter as a black silhouette with an accent rim glow; reveal 0..1 fades the real colors in. */
+function drawSilhouette(id: FighterId, facing: 1 | -1, frame: number, cx: number, footY: number, scale: number, reveal = 0, alpha = 1): void {
+  const def = getFighterDef(id);
+  renderer.renderFighterPreview(previewCanvas, id, facing, frame, 'idle');
+  silCtx.clearRect(0, 0, 360, 360);
+  silCtx.globalCompositeOperation = 'source-over';
+  silCtx.drawImage(previewCanvas, 0, 0);
+  silCtx.globalCompositeOperation = 'source-in';
+  silCtx.fillStyle = '#020309';
+  silCtx.fillRect(0, 0, 360, 360);
+  silCtx.globalCompositeOperation = 'source-over';
+  const dw = 360 * scale;
+  const dh = 360 * scale;
+  const dx = Math.round(cx - dw / 2);
+  const dy = Math.round(footY - dh * 0.87);
+  fx.save();
+  fx.globalAlpha = alpha;
+  fx.imageSmoothingEnabled = false;
+  fx.shadowColor = def.accentColor;
+  fx.shadowBlur = 46;
+  fx.drawImage(silCanvas, dx, dy, dw, dh);
+  fx.shadowBlur = 16;
+  fx.drawImage(silCanvas, dx, dy, dw, dh);
+  fx.shadowBlur = 0;
+  if (reveal > 0) {
+    fx.globalAlpha = alpha * clamp01(reveal);
+    fx.drawImage(previewCanvas, dx, dy, dw, dh);
+  }
+  fx.restore();
+}
+
+function terminalCard(tl: number): void {
+  fx.fillStyle = '#000';
+  fx.fillRect(0, 0, W, H);
+  // glitch slices of the three new arenas
+  NEW_FIGHTERS.forEach((id, k) => {
+    const img = stageImages.get(getFighterDef(id).homeStageId);
+    if (!img) return;
+    const on = hash(Math.floor(tl * 12) * 7 + k) > 0.55;
+    if (!on) return;
+    const y = hash(Math.floor(tl * 12) + k * 3) * H * 0.8;
+    const h = 60 + hash(Math.floor(tl * 12) + k * 5) * 160;
+    fx.save();
+    fx.globalAlpha = 0.42;
+    fx.beginPath();
+    fx.rect(0, y, W, h);
+    fx.clip();
+    drawCover(img, 1.1, (hash(k + Math.floor(tl * 12)) - 0.5) * 120, 1);
+    fx.restore();
+  });
+  const lines: Array<[number, string, string]> = [
+    [0.25, '> INCOMING SIGNAL ...', '#5ff2ff'],
+    [1.2, '> ROSTER EXPANSION DETECTED', '#5ff2ff'],
+    [2.15, '> WARNING: 3 NEW CHALLENGERS', '#ff3355'],
+  ];
+  fx.save();
+  setFont(66, 400, MONO);
+  spaced(2);
+  fx.textAlign = 'left';
+  fx.textBaseline = 'middle';
+  const x0 = W / 2 - 660;
+  lines.forEach(([at, text, color], k) => {
+    if (tl < at) return;
+    const n = Math.floor(clamp01((tl - at) / 0.55) * text.length);
+    const blink = k === 2 && tl > at + 0.6 && Math.floor(tl * 6) % 2 === 0;
+    if (blink) return;
+    fx.fillStyle = color;
+    fx.shadowColor = color;
+    fx.shadowBlur = 24;
+    fx.fillText(text.slice(0, n), x0, H / 2 - 120 + k * 120);
+  });
+  fx.restore();
+  scanlines(0.28);
+  vignette(0.7);
+}
+
+function silhouetteLineup(tl: number): void {
+  fx.fillStyle = '#04050b';
+  fx.fillRect(0, 0, W, H);
+  const xs = [W * 0.2, W * 0.5, W * 0.8];
+  NEW_FIGHTERS.forEach((id, k) => {
+    const at = k * 2 * C_BEAT;
+    if (tl < at) return;
+    const def = getFighterDef(id);
+    const kk = tl - at;
+    // accent column behind each silhouette
+    fx.save();
+    fx.translate(xs[k], 0);
+    fx.transform(1, 0, -0.3, 1, 0, 0);
+    const bw = lerp(0, 300, easeOutExpo(clamp01(kk / 0.18)));
+    const g = fx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, hexA(def.accentColor, 0.05));
+    g.addColorStop(0.6, hexA(def.accentColor, 0.32));
+    g.addColorStop(1, hexA(def.secondaryColor, 0.12));
+    fx.fillStyle = g;
+    fx.fillRect(-bw / 2, 0, bw, H);
+    fx.restore();
+    const drop = (1 - easeOutExpo(clamp01(kk / 0.14))) * -120;
+    drawSilhouette(id, k === 2 ? -1 : 1, Math.floor(tl * 60) + k * 11, xs[k], H - 150 + drop, 2.5);
+    headline('???', xs[k], H - 92, 64, { fill: def.accentColor, glow: def.accentColor, alpha: clamp01(kk / 0.1) });
+    flash('#ffffff', (0.55 - clamp01(kk / 0.1) * 0.55) * 0.6);
+  });
+  const slamAt = 6 * C_BEAT;
+  if (tl >= slamAt) {
+    const k = tl - slamAt;
+    fx.save();
+    fx.globalAlpha = 0.55;
+    fx.fillStyle = '#000';
+    fx.fillRect(0, H / 2 - 190, W, 300);
+    fx.restore();
+    const g = fx.createLinearGradient(0, H / 2 - 150, 0, H / 2 + 100);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.5, '#ffd36b');
+    g.addColorStop(1, '#ff3b30');
+    headline('NEW CHALLENGERS', W / 2, H / 2 - 40, 210, {
+      fill: g,
+      scale: lerp(1.8, 1, easeOutExpo(clamp01(k / 0.12))) + k * 0.06,
+      split: lerp(30, 6, clamp01(k / 0.25)),
+      stroke: '#2a0610',
+      glow: 'rgba(255,80,40,0.85)',
+      spacing: 6,
+    });
+    flash('#ffffff', 0.9 - clamp01(k / 0.08) * 0.9);
+  }
+  scanlines(0.12);
+  vignette(0.6);
+}
+
+function newChallengerCard(id: FighterId, k: number) {
+  const def = getFighterDef(id);
+  const stage = getStageDef(def.homeStageId);
+  const card = rosterCard(id, k, 3, false, {
+    tag: `NEW CHALLENGER · ${def.archetype}`,
+    counter: `NEW  ${String(k + 1).padStart(2, '0')} / 03`,
+    extra: `HOME STAGE  //  ${stage.name}`,
+  });
+  return (tl: number, dur: number): void => {
+    if (tl >= C_BEAT) {
+      card(tl - C_BEAT, dur - C_BEAT);
+      return;
+    }
+    // One beat of silhouette before the reveal hit
+    fx.fillStyle = '#04050b';
+    fx.fillRect(0, 0, W, H);
+    const left = k % 2 === 0;
+    speedLines(k + 40, tl, def.accentColor, 0.35, left ? 1 : -1, 22);
+    drawSilhouette(id, left ? 1 : -1, Math.floor(tl * 60) + 20, left ? 560 : W - 560, H - 40, 3.25, clamp01((tl - C_BEAT * 0.75) / (C_BEAT * 0.25)));
+    fx.save();
+    setFont(30, 400, MONO);
+    spaced(8);
+    fx.textAlign = left ? 'left' : 'right';
+    fx.fillStyle = def.accentColor;
+    const msg = `NEW CHALLENGER ${String(k + 1).padStart(2, '0')}`;
+    fx.fillText(msg.slice(0, Math.floor(clamp01(tl / 0.3) * msg.length)), left ? 1010 : W - 1010, H / 2);
+    fx.restore();
+    scanlines(0.1);
+    vignette(0.6);
+  };
+}
+
+function buildChallengerShots(): Shot[] {
+  const shots: Shot[] = [];
+  const grit = () => {
+    vignette(0.4);
+    scanlines(0.05);
+  };
+  shots.push({ kind: 'card', start: 0, end: cb(-8), draw: (tl) => terminalCard(tl) });
+  shots.push({ kind: 'card', start: cb(-8), end: cb(0), draw: (tl) => silhouetteLineup(tl) });
+
+  const rivals: Record<string, FighterId> = { volt: 'kael', hana: 'yumi', rexx: 'raja' };
+  NEW_FIGHTERS.forEach((id, k) => {
+    const base = 12 * k;
+    const def = getFighterDef(id);
+    const stage = def.homeStageId;
+    shots.push({ kind: 'card', start: cb(base), end: cb(base + 4), draw: newChallengerCard(id, k) });
+    shots.push({
+      kind: 'game',
+      start: cb(base + 4),
+      end: cb(base + 8),
+      match: { p1: id, p2: rivals[id], stage, meter: [70, 30], diff: ['hard', 'easy'] },
+      seed: 2101 + k * 100,
+      want: { kind: 'combo', min: 3, owner: 0 },
+      eventAt: cb(base + 4) + 0.2,
+      hud: true,
+      sfx: true,
+      announcer: ['counter'],
+      cutFlash: true,
+      cam: { zoom: (tl) => 1.14 + tl * 0.02, focus: 0 },
+      overlay: (tl, dur) => {
+        grit();
+        const sp = `${def.moves.special1?.name ?? ''} · ${def.moves.special2?.name ?? ''}`.toUpperCase();
+        chapterTag(k + 1, sp, def.accentColor, tl - 0.1, dur - 0.1);
+      },
+    });
+    const sup = superShot(cb(base + 8), cb(base + 12), id, rivals[id], stage, 2151 + k * 100);
+    sup.announcer = ['super'];
+    shots.push(sup);
+  });
+
+  // Three new arenas, live, slamming in on the beat
+  const stageName = (id: FighterId) => getStageDef(getFighterDef(id).homeStageId).name;
+  shots.push({
+    kind: 'split',
+    start: cb(36),
+    end: cb(44),
+    layout: 'tri3',
+    panels: [
+      { match: { p1: 'volt', p2: 'hana', stage: 'voltaic_turbine', meter: [60, 60] }, seed: 2401, want: { kind: 'combo', min: 3 }, eventIn: 0.15, appearIn: 0, zoom: 1.05, label: stageName('volt'), sublabel: 'VOLT VS HANA' },
+      { match: { p1: 'hana', p2: 'rexx', stage: 'glacier_sanctum', meter: [60, 60] }, seed: 2411, want: { kind: 'combo', min: 3 }, eventIn: 2 * C_BEAT + 0.15, appearIn: 2 * C_BEAT, zoom: 1.05, label: stageName('hana'), sublabel: 'HANA VS REXX' },
+      { match: { p1: 'rexx', p2: 'volt', stage: 'kyoto_night_market', meter: [60, 60] }, seed: 2421, want: { kind: 'combo', min: 3 }, eventIn: 4 * C_BEAT + 0.15, appearIn: 4 * C_BEAT, zoom: 1.05, label: stageName('rexx'), sublabel: 'REXX VS VOLT' },
+    ],
+    overlay: (tl, dur) => chapterTag(4, '3 NEW STAGES', '#ffd54f', tl - 0.1, dur - 0.1, 60),
+  });
+
+  // REXX takes on the Final Boss: one long take ending on his super K.O.
+  shots.push({
+    kind: 'game',
+    start: cb(44),
+    end: C_T_LOGO,
+    match: {
+      p1: 'rexx',
+      p2: 'kurogane',
+      stage: 'crimson_citadel',
+      hp: [900, 520],
+      meter: [60, 40],
+      forceSuper: 0,
+      diff: ['hard', 'normal'],
+    },
+    seed: 2501,
+    want: { kind: 'superKo', owner: 0 },
+    eventAt: C_T_KO,
+    hideBanner: true,
+    speed: (tl, dur) => {
+      const ko = C_T_KO - cb(44);
+      if (tl < ko - 0.05) return 1;
+      return tl < dur - 0.4 ? 0.3 : 0.15;
+    },
+    hud: true,
+    boss: true,
+    sfx: true,
+    announcer: ['super', 'ko', 'counter'],
+    cutFlash: true,
+    cam: {
+      zoom: (tl) => {
+        const ko = C_T_KO - cb(44);
+        return tl < ko ? 1.1 : 1.1 + easeOutExpo(clamp01((tl - ko) / 0.5)) * 0.3;
+      },
+      focus: 'mid',
+    },
+    overlay: (tl) => {
+      grit();
+      if (tl < 2.2) chapterTag(5, 'REXX VS THE FINAL BOSS', '#ff5722', tl - 0.2, 2.0);
+      const ko = C_T_KO - cb(44);
+      if (tl >= ko) koSlam(tl - ko);
+    },
+  });
+
+  // Logo over the Kyoto Night Market standoff
+  shots.push({
+    kind: 'game',
+    start: C_T_LOGO,
+    end: C_T_END,
+    match: { p1: 'rexx', p2: 'hana', stage: 'kyoto_night_market', idle: true },
+    seed: 4,
+    warmup: 60,
+    hud: false,
+    cam: { zoom: (tl) => 1.1 + tl * 0.02, focus: 'mid', anchorY: 0.62 },
+    overlay: (tl, dur) => {
+      logoCard(tl, dur, 'NEW  ·  VOLT  ·  HANA  ·  REXX  ·  NOW 10 FIGHTERS  ·  10 STAGES');
+      scanlines(0.05);
+    },
+  });
+  return shots;
+}
+
 // ---------------------------------------------------------------------------
 // Frame driver
 // ---------------------------------------------------------------------------
@@ -1736,7 +2105,8 @@ function drawSplit(shot: SplitShot, tl: number, dur: number): void {
     const d1 = getFighterDef(lp.cfg.match.p2);
     const isSuper = lp.cfg.want?.kind === 'superHit';
     const by = H - 96;
-    const label = isSuper ? (d0.moves.super?.name?.toUpperCase() ?? d0.name) : `${d0.name} VS ${d1.name}`;
+    const label = lp.cfg.label ?? (isSuper ? (d0.moves.super?.name?.toUpperCase() ?? d0.name) : `${d0.name} VS ${d1.name}`);
+    const sublabel = lp.cfg.sublabel ?? (isSuper ? d0.name : null);
     const gradV = fx.createLinearGradient(0, H - 260, 0, H);
     gradV.addColorStop(0, 'rgba(0,0,0,0)');
     gradV.addColorStop(1, 'rgba(0,0,0,0.75)');
@@ -1748,14 +2118,14 @@ function drawSplit(shot: SplitShot, tl: number, dur: number): void {
       skew: -0.15,
       alpha: k01,
     });
-    if (isSuper) {
+    if (sublabel) {
       fx.save();
       setFont(20, 400, MONO);
       spaced(4);
       fx.textAlign = 'center';
       fx.fillStyle = d0.accentColor;
       fx.globalAlpha = k01;
-      fx.fillText(d0.name, g.center[0] - 24, by - 54);
+      fx.fillText(sublabel, g.center[0] - 24, by - 54);
       fx.restore();
     }
     flash('#ffffff', 0.9 - k01 * 0.9);
@@ -1991,8 +2361,8 @@ async function init(): Promise<void> {
   await document.fonts.load(`900 100px ${FONT}`);
   await document.fonts.load(`700 30px ${MONO}`);
   await initAudio();
-  shots = CUT === 'gameplay' ? buildGameplayShots() : buildShots();
-  if (CUT === 'gameplay') {
+  shots = CUT === 'gameplay' ? buildGameplayShots() : CUT === 'challengers' ? buildChallengerShots() : buildShots();
+  if (CUT !== 'launch') {
     for (let k = 0; k < 3; k++) await panelRenderer(k).r.preloadAll();
   }
   statusEl.textContent = 'searching moments…';

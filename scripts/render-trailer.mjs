@@ -4,6 +4,7 @@
  *
  *   npm run trailer                      # full 1080p60 render -> trailer-out/neon-breaker-trailer.mp4
  *   npm run trailer -- --cut gameplay    # the gameplay follow-up -> trailer-out/neon-breaker-gameplay-trailer.mp4
+ *   npm run trailer -- --cut challengers # VOLT / HANA / REXX reveal -> trailer-out/neon-breaker-challengers-trailer.mp4
  *   npm run trailer -- --from 22 --to 30 # render a time range only (seconds) for quick checks
  *   npm run trailer -- --stills 2        # dump a JPEG every 2s into trailer-out/stills (no video)
  *
@@ -32,7 +33,7 @@ const from = Number(arg('from', 0));
 const to = arg('to') !== undefined ? Number(arg('to')) : undefined;
 const stillsEvery = arg('stills') !== undefined ? Number(arg('stills')) : 0;
 const cut = arg('cut', 'launch');
-const outFile = resolve(arg('out', join(outDir, cut === 'gameplay' ? 'neon-breaker-gameplay-trailer.mp4' : 'neon-breaker-trailer.mp4')));
+const outFile = resolve(arg('out', join(outDir, cut === 'launch' ? 'neon-breaker-trailer.mp4' : `neon-breaker-${cut}-trailer.mp4`)));
 
 const server = await createServer({ root, server: { port: 5199, strictPort: false }, logLevel: 'error' });
 await server.listen();
@@ -58,7 +59,7 @@ const last = Math.min(totalFrames, to !== undefined ? Math.ceil(to * fps) : tota
 const shouldCapture = (i) => i >= first && i < last && (!stillsEvery || i % Math.round(stillsEvery * fps) === 0);
 
 let ff = null;
-const tmpTag = cut === 'gameplay' ? '.gameplay' : '';
+const tmpTag = cut === 'launch' ? '' : `.${cut}`;
 const videoTmp = join(outDir, `video${tmpTag}.tmp.mp4`);
 if (!stillsEvery) {
   ff = spawn(
