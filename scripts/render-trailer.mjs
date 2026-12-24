@@ -5,8 +5,11 @@
  *   npm run trailer                      # full 1080p60 render -> trailer-out/neon-breaker-trailer.mp4
  *   npm run trailer -- --cut gameplay    # the gameplay follow-up -> trailer-out/neon-breaker-gameplay-trailer.mp4
  *   npm run trailer -- --cut challengers # VOLT / HANA / REXX reveal -> trailer-out/neon-breaker-challengers-trailer.mp4
+ *   npm run trailer -- --cut online      # online 1v1 + all ten fighters -> trailer-out/neon-breaker-online-trailer.mp4
  *   npm run trailer -- --from 22 --to 30 # render a time range only (seconds) for quick checks
  *   npm run trailer -- --stills 2        # dump a JPEG every 2s into trailer-out/stills (no video)
+ *   npm run trailer -- --from 22 --to 30 --video-only  # silent; starts at the shot containing --from, so ranges can render in parallel
+ *   npm run trailer -- --audio-only      # just the WAV soundtrack
  *
  * Needs ffmpeg on PATH and Playwright's Chromium. Starts its own Vite dev server.
  */
@@ -33,6 +36,8 @@ const from = Number(arg('from', 0));
 const to = arg('to') !== undefined ? Number(arg('to')) : undefined;
 const stillsEvery = arg('stills') !== undefined ? Number(arg('stills')) : 0;
 const cut = arg('cut', 'launch');
+const videoOnly = args.includes('--video-only');
+const audioOnly = args.includes('--audio-only');
 const outFile = resolve(arg('out', join(outDir, cut === 'launch' ? 'neon-breaker-trailer.mp4' : `neon-breaker-${cut}-trailer.mp4`)));
 
 const server = await createServer({ root, server: { port: 5199, strictPort: false }, logLevel: 'error' });
@@ -49,19 +54,22 @@ await page.goto(url);
 await page.waitForFunction(() => window.trailer !== undefined, null, { timeout: 60000 });
 await page.evaluate(() => window.trailer.ready());
 const { fps, totalFrames } = await page.evaluate(() => ({ fps: window.trailer.fps, totalFrames: window.trailer.totalFrames }));
-console.log('shots:', JSON.stringify(await page.evaluate(() => window.trailer.shotsInfo())));
+const shots = await page.evaluate(() => window.trailer.shotsInfo());
+console.log('shots:', JSON.stringify(shots));
 
-const first = Math.max(0, Math.floor(from * fps));
-const last = Math.min(totalFrames, to !== undefined ? Math.ceil(to * fps) : totalFrames);
+const first = Math.max(0, Math.floor(from * fps + 0.01));
+const last = Math.min(totalFrames, to !== undefined ? Math.ceil(to * fps - 0.01) : totalFrames);
 
 // Frames must be rendered in order from the start of a shot, so a partial render still walks from frame 0
-// but only captures the requested range.
-const shouldCapture = (i) => i >= first && i < last && (!stillsEvery || i % Math.round(stillsEvery * fps) === 0);
+// but only captures the requested range. Sound accumulates across the whole walk; picture only needs the shot start.
+const shotFrames = shots.map((s) => Math.ceil(s.start * fps - 0.06)).filter((f) => f <= first);
+const walkFrom = videoOnly ? Math.max(0, ...shotFrames) : 0;
+const shouldCapture = (i) => !audioOnly && i >= first && i < last && (!stillsEvery || i % Math.round(stillsEvery * fps) === 0);
 
 let ff = null;
 const tmpTag = cut === 'launch' ? '' : `.${cut}`;
-const videoTmp = join(outDir, `video${tmpTag}.tmp.mp4`);
-if (!stillsEvery) {
+const videoTmp = videoOnly ? outFile : join(outDir, `video${tmpTag}.tmp.mp4`);
+if (!stillsEvery && !audioOnly) {
   ff = spawn(
     'ffmpeg',
     ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
@@ -72,7 +80,7 @@ if (!stillsEvery) {
 if (stillsEvery) mkdirSync(join(outDir, `stills${tmpTag}`), { recursive: true });
 
 const t0 = Date.now();
-for (let i = 0; i < last; i++) {
+for (let i = walkFrom; i < last; i++) {
   await page.evaluate((n) => window.trailer.renderFrame(n), i);
   if (!shouldCapture(i)) continue;
   const jpg = await page.screenshot({ type: 'jpeg', quality: 95 });
@@ -91,6 +99,11 @@ for (let i = 0; i < last; i++) {
 if (ff) {
   ff.stdin.end();
   await new Promise((r) => ff.on('close', r));
+}
+if (videoOnly || audioOnly) {
+  if (audioOnly) writeFileSync(outFile, Buffer.from(await page.evaluate(() => window.trailer.renderAudioWav()), 'base64'));
+  console.log('wrote', outFile);
+} else if (ff) {
   console.log('rendering audio…');
   const b64 = await page.evaluate(() => window.trailer.renderAudioWav());
   const wav = join(outDir, `audio${tmpTag}.tmp.wav`);

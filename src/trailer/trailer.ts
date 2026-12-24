@@ -53,9 +53,12 @@ const T_END = bt(52);
  * Which edit to build: 'launch' (the 27s hype cut on neo-tokyo.mp3) or 'gameplay'
  * (the ~51s follow-up on shibuya.mp3 built from longer fight takes and split screens).
  */
-type CutId = 'launch' | 'gameplay' | 'challengers';
+type CutId = 'launch' | 'gameplay' | 'challengers' | 'online';
 const CUT_PARAM = new URLSearchParams(location.search).get('cut');
-const CUT: CutId = CUT_PARAM === 'gameplay' || CUT_PARAM === 'challengers' ? CUT_PARAM : 'launch';
+const CUT: CutId = CUT_PARAM === 'gameplay' || CUT_PARAM === 'challengers' || CUT_PARAM === 'online' ? CUT_PARAM : 'launch';
+
+/** Where the end card sends people. */
+const SITE_URL = 'NEONBREAKER.XYZ';
 
 // Gameplay cut: shibuya.mp3 at ~91.8 BPM (bar = 2.6144s). Bar-aligned music points:
 const G_BEAT = 2.6144 / 4;
@@ -81,10 +84,20 @@ const C_T_KO = cb(54);
 const C_T_LOGO = cb(56);
 const C_T_END = C_T_LOGO + 6.4;
 
-/** The three fighters this cut reveals, in reveal order. */
+// Online cut: shibuya.mp3's opening section. Its real tempo is 153 BPM: drop at 6.59s, then a
+// two-beat break at beats 14-15 that comes back in on beat 16.
+const O_BEAT = 60 / 153;
+const O_DROP = 6.59;
+const O_T_DROP = 8 * O_BEAT;
+const ob = (n: number): number => O_T_DROP + n * O_BEAT;
+const O_T_KO = ob(80);
+const O_T_LOGO = ob(84);
+const O_T_END = O_T_LOGO + 6.4;
+
+/** The three fighters the challengers cut reveals, in reveal order. */
 const NEW_FIGHTERS: FighterId[] = ['volt', 'hana', 'rexx'];
 
-const DURATION = CUT === 'gameplay' ? G_T_END : CUT === 'challengers' ? C_T_END : T_END;
+const DURATION = CUT === 'gameplay' ? G_T_END : CUT === 'challengers' ? C_T_END : CUT === 'online' ? O_T_END : T_END;
 const TOTAL_FRAMES = Math.round(DURATION * OUT_FPS);
 const AUDIO_RATE = 48000;
 
@@ -261,7 +274,7 @@ async function initAudio(): Promise<void> {
   await Promise.all(
     keys.map(async (k) => announcerBuffers.set(k, await decode(`${BASE}audio/announcer/${k}.mp3`))),
   );
-  musicBuffer = await decode(`${BASE}audio/music/${CUT === 'gameplay' ? 'shibuya' : 'neo-tokyo'}.mp3`);
+  musicBuffer = await decode(`${BASE}audio/music/${CUT === 'gameplay' || CUT === 'online' ? 'shibuya' : 'neo-tokyo'}.mp3`);
   if (CUT === 'challengers') await document.fonts.ready;
 
   const t0 = performance.now();
@@ -270,6 +283,7 @@ async function initAudio(): Promise<void> {
   }
   if (CUT === 'gameplay') scheduleGameplayMusic();
   else if (CUT === 'challengers') scheduleChallengerMusic();
+  else if (CUT === 'online') scheduleOnlineMusic();
   else scheduleMusic();
 }
 
@@ -488,6 +502,59 @@ function scheduleChallengerMusic(): void {
   stinger('ko_impact', C_T_LOGO, { gain: 1.0 });
   stinger('ex_flash', C_T_LOGO, { gain: 0.9 });
   subBoom(C_T_LOGO, 1.0, 120, 26, 2.2);
+}
+
+function scheduleOnlineMusic(): void {
+  if (!musicBuffer) return;
+  musicFilter.frequency.value = 20000;
+  const play = (at: number, offset: number, stopAt: number) => {
+    const src = actx.createBufferSource();
+    src.buffer = musicBuffer;
+    src.connect(musicGain);
+    src.start(at, offset);
+    src.stop(stopAt);
+  };
+  play(0, O_DROP - O_T_DROP, O_T_KO + 0.06);
+  play(O_T_LOGO, O_DROP, O_T_END + 1);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL * 1.2, 0);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL * 1.2, O_T_DROP - 0.03);
+  musicGain.gain.linearRampToValueAtTime(MUSIC_LEVEL, O_T_DROP);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL, O_T_KO - 0.01);
+  musicGain.gain.linearRampToValueAtTime(0, O_T_KO + 0.05);
+  musicGain.gain.setValueAtTime(0, O_T_LOGO - 0.01);
+  musicGain.gain.linearRampToValueAtTime(MUSIC_LEVEL, O_T_LOGO + 0.02);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL, O_T_END - 2.2);
+  musicGain.gain.linearRampToValueAtTime(0, O_T_END);
+
+  // Versus screen: P1, P2, VS, FIGHT!
+  for (const n of [-8, -6]) {
+    stinger('hit_heavy', ob(n), { gain: 0.9, rate: 0.85 });
+    subBoom(ob(n), 0.7, 100, 30, 0.8);
+  }
+  stinger('super_flash', ob(-4), { gain: 0.9 });
+  subBoom(ob(-4), 0.8, 110, 30, 1.0);
+  announce('fight', ob(-2), 1.15);
+  riser(ob(-4), O_T_DROP, 0.16);
+  stinger('ko_impact', O_T_DROP, { gain: 0.9 });
+  subBoom(O_T_DROP, 0.9, 110, 30, 1.2);
+  // The music drops out for NOW, and comes back on ONLINE
+  subBoom(ob(14), 0.8, 70, 26, 0.8);
+  stinger('ex_flash', ob(16), { gain: 1.0 });
+  stinger('ko_impact', ob(16), { gain: 0.9 });
+  subBoom(ob(16), 1.0, 120, 28, 1.4);
+  // Online card lines, split panels, word slams
+  for (const n of [18, 20, 22, 24, 26, 28, 34, 72]) {
+    stinger('hit_heavy', ob(n), { gain: 0.6, rate: 0.9 });
+    subBoom(ob(n), 0.45, 90, 34, 0.6);
+  }
+  // One thump per fighter in the roll call
+  for (let k = 0; k < 10; k++) subBoom(ob(36 + k * 2), 0.4, 90, 36, 0.5);
+  stinger('ko_impact', O_T_KO, { gain: 1.0, rate: 0.8 });
+  subBoom(O_T_KO, 1.0, 80, 24, 2.4);
+  riser(O_T_LOGO - 0.8, O_T_LOGO, 0.16);
+  stinger('ko_impact', O_T_LOGO, { gain: 1.0 });
+  stinger('ex_flash', O_T_LOGO, { gain: 0.9 });
+  subBoom(O_T_LOGO, 1.0, 120, 26, 2.2);
 }
 
 /** Beats (from the drop) that get a full-screen word slam. */
@@ -1046,7 +1113,7 @@ function logoCard(tl: number, dur: number, features = '7 FIGHTERS  ·  PERFECT P
   vignette(0.85);
   const slam = clamp01(tl / 0.16);
   const sc = lerp(2.2, 1, easeOutExpo(slam)) - Math.min(0.03, tl * 0.004);
-  const cy = 430;
+  const cy = 372;
   const neon = fx.createLinearGradient(0, cy - 270, 0, cy - 40);
   neon.addColorStop(0, '#ffffff');
   neon.addColorStop(0.44, '#c8f9ff');
@@ -1093,36 +1160,45 @@ function logoCard(tl: number, dur: number, features = '7 FIGHTERS  ·  PERFECT P
   fx.fillText(features, W / 2, cy + 318);
   fx.restore();
 
-  const ctaIn = easeOutExpo(clamp01((tl - 1.9) / 0.35));
+  // The site address is the call to action: big, early and on screen until the fade.
+  const ctaIn = easeOutExpo(clamp01((tl - 0.9) / 0.3));
   if (ctaIn > 0) {
+    const by = cy + 372 + (1 - ctaIn) * 40;
+    const bh = 168;
+    const pulse = 0.5 + 0.5 * Math.sin((tl - 0.9) * 5);
     fx.save();
     fx.globalAlpha = ctaIn;
-    const by = cy + 400 + (1 - ctaIn) * 30;
     fx.translate(W / 2, by);
     fx.transform(1, 0, -0.3, 1, 0, 0);
-    const g = fx.createLinearGradient(-430, 0, 430, 0);
-    g.addColorStop(0, '#ff3b30');
+    const g = fx.createLinearGradient(-600, 0, 600, 0);
+    g.addColorStop(0, '#ff264d');
     g.addColorStop(1, '#ffb52e');
     fx.fillStyle = g;
-    fx.shadowColor = 'rgba(255,90,40,0.7)';
-    fx.shadowBlur = 30;
-    fx.fillRect(-430, 0, 860, 92);
+    fx.shadowColor = 'rgba(255,90,40,0.8)';
+    fx.shadowBlur = 30 + pulse * 26;
+    fx.fillRect(-600, 0, 1200, bh);
     fx.restore();
-    headline('PLAY FREE IN YOUR BROWSER', W / 2, by + 47, 54, { fill: '#ffffff', alpha: ctaIn, spacing: 4, stroke: 'rgba(80,10,0,0.4)' });
+    headline(SITE_URL, W / 2, by + bh / 2 + 14, 138, {
+      fill: '#ffffff',
+      alpha: ctaIn,
+      spacing: 6,
+      scale: lerp(1.25, 1, ctaIn),
+      stroke: 'rgba(80,10,0,0.45)',
+    });
     fx.save();
     fx.globalAlpha = ctaIn;
-    setFont(30, 700, MONO);
-    spaced(5);
+    setFont(36, 700, MONO);
+    spaced(6);
     fx.textAlign = 'center';
     fx.fillStyle = '#5ff2ff';
     fx.shadowColor = '#00e5ff';
     fx.shadowBlur = 14;
-    fx.fillText('kungfudoom.github.io/neon-breaker', W / 2, by + 148);
-    setFont(22, 700, MONO);
-    spaced(8);
+    fx.fillText('PLAY FREE IN YOUR BROWSER', W / 2, by + bh + 62);
+    setFont(24, 700, MONO);
+    spaced(6);
     fx.shadowBlur = 0;
-    fx.fillStyle = 'rgba(255,255,255,0.6)';
-    fx.fillText('KEYBOARD  ·  XBOX CONTROLLER  ·  TOUCH', W / 2, by + 196);
+    fx.fillStyle = 'rgba(255,255,255,0.65)';
+    fx.fillText('KEYBOARD  ·  XBOX CONTROLLER  ·  TOUCH', W / 2, by + bh + 108);
     fx.restore();
   }
   // ARCADE EDITION tag top-left
@@ -1132,9 +1208,9 @@ function logoCard(tl: number, dur: number, features = '7 FIGHTERS  ·  PERFECT P
   fx.transform(1, 0, -0.25, 1, 0, 0);
   fx.strokeStyle = '#00e5ff';
   fx.lineWidth = 2;
-  fx.strokeRect(0, 0, 360, 46);
   setFont(22, 800, MONO);
   spaced(6);
+  fx.strokeRect(0, 0, fx.measureText('ARCADE EDITION // V3.0').width + 36, 46);
   fx.fillStyle = '#5ff2ff';
   fx.textBaseline = 'middle';
   fx.fillText('ARCADE EDITION // V3.0', 20, 24);
@@ -1933,6 +2009,351 @@ function buildChallengerShots(): Shot[] {
   return shots;
 }
 
+// ---- Online cut ----------------------------------------------------------------
+
+/** PLAYER 1 and PLAYER 2 slam in from each side, then VS, then FIGHT!. */
+function versusCard(p1: FighterId, p2: FighterId) {
+  return (tl: number): void => {
+    fx.fillStyle = '#04050b';
+    fx.fillRect(0, 0, W, H);
+    const sides = [
+      { id: p1, at: 0, dir: 1 as const, cx: 470, poly: [[0, 0], [W * 0.58, 0], [W * 0.42, H], [0, H]] as Pt[] },
+      { id: p2, at: 2 * O_BEAT, dir: -1 as const, cx: W - 470, poly: [[W * 0.58, 0], [W, 0], [W, H], [W * 0.42, H]] as Pt[] },
+    ];
+    sides.forEach((sd, k) => {
+      if (tl < sd.at) return;
+      const def = getFighterDef(sd.id);
+      const kk = tl - sd.at;
+      const inT = easeOutExpo(clamp01(kk / 0.18));
+      fx.save();
+      tracePoly(sd.poly);
+      fx.clip();
+      const img = stageImages.get(def.homeStageId);
+      if (img) drawCover(img, 1.1 + kk * 0.03, sd.dir * (-200 - kk * 30), 0.5);
+      const g = fx.createLinearGradient(k === 0 ? 0 : W, 0, W / 2, 0);
+      g.addColorStop(0, hexA(def.accentColor, 0.6));
+      g.addColorStop(1, 'rgba(4,5,11,0.55)');
+      fx.fillStyle = g;
+      fx.fillRect(0, 0, W, H);
+      speedLines(k + 60, kk, def.accentColor, 0.6, sd.dir, 26);
+      drawFighterBig(sd.id, sd.dir, Math.floor(kk * 60) + k * 17, 'idle', sd.cx - sd.dir * (1 - inT) * 700, H - 60, 2.9);
+      // Softer on the very first frame: it doubles as the video's thumbnail
+      const hit = k === 0 ? 0.3 : 0.85;
+      flash('#ffffff', hit - clamp01(kk / 0.1) * hit);
+      fx.restore();
+      const align: CanvasTextAlign = k === 0 ? 'left' : 'right';
+      const tx = k === 0 ? 70 : W - 70;
+      headline(def.name, tx, H - 130, 190, { align, fill: '#ffffff', glow: def.accentColor, stroke: 'rgba(0,0,0,0.6)', alpha: inT, split: lerp(24, 4, inT) });
+      fx.save();
+      setFont(40, 400, MONO);
+      spaced(6);
+      fx.textAlign = align;
+      fx.fillStyle = def.accentColor;
+      fx.globalAlpha = inT;
+      fx.fillText(`PLAYER ${k + 1}`, tx, 110);
+      fx.restore();
+    });
+    const vsAt = 4 * O_BEAT;
+    if (tl >= vsAt) {
+      const k = tl - vsAt;
+      const fight = tl >= 6 * O_BEAT;
+      const kk = fight ? tl - 6 * O_BEAT : k;
+      const g = fx.createLinearGradient(0, H / 2 - 200, 0, H / 2 + 200);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.5, '#ffd36b');
+      g.addColorStop(1, '#ff3b30');
+      headline(fight ? 'FIGHT!' : 'VS', W / 2, H / 2 - 40, fight ? 420 : 340, {
+        fill: g,
+        scale: lerp(2, 1, easeOutExpo(clamp01(kk / 0.12))) + kk * 0.06,
+        split: lerp(34, 6, clamp01(kk / 0.2)),
+        stroke: '#2a0610',
+        glow: 'rgba(255,80,40,0.9)',
+      });
+      flash('#ffffff', 0.8 - clamp01(kk / 0.08) * 0.8);
+    }
+    scanlines(0.1);
+    vignette(0.5);
+  };
+}
+
+/** The music cuts out: one word alone on black. */
+function nowCard(tl: number): void {
+  fx.fillStyle = '#000';
+  fx.fillRect(0, 0, W, H);
+  headline('NOW', W / 2, H / 2, 260, { fill: '#ffffff', scale: 1 + tl * 0.12, split: 6 + (hash(Math.floor(tl * 20)) > 0.7 ? 22 : 0), spacing: 30 });
+  scanlines(0.25);
+}
+
+const ROOM_CODE = 'BREAK';
+const CODE_CHARS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+
+/** How online works, one line per two beats, with a room code locking in. */
+function onlineCard(tl: number): void {
+  fx.fillStyle = '#04060e';
+  fx.fillRect(0, 0, W, H);
+  const img = stageImages.get('neon_rooftop');
+  if (img) drawCover(img, 1.12 + tl * 0.03, tl * -30, 0.32);
+  speedLines(77, tl, '#00e5ff', 0.4, 1, 26);
+  const steps: Array<[string, string]> = [
+    ['MAKE A ROOM', '#ffffff'],
+    ['SHARE THE CODE', '#ffffff'],
+    ['FIGHT A FRIEND', '#ffffff'],
+    ['OR FIND A MATCH', '#ffc83d'],
+  ];
+  steps.forEach(([text, color], k) => {
+    const kk = tl - k * 2 * O_BEAT;
+    if (kk < 0) return;
+    const inT = easeOutExpo(clamp01(kk / 0.16));
+    const y = 215 + k * 215;
+    fx.save();
+    fx.translate(0, y - 78);
+    fx.transform(1, 0, -0.3, 1, 0, 0);
+    fx.fillStyle = hexA(k === 3 ? '#ff264d' : '#00e5ff', 0.22);
+    fx.fillRect(0, 0, 1010 * inT, 156);
+    fx.fillStyle = k === 3 ? '#ff264d' : '#00e5ff';
+    fx.fillRect(80, 0, 14, 156);
+    fx.restore();
+    headline(text, 120 - (1 - inT) * 500, y, 138, { align: 'left', fill: color, alpha: inT, glow: k === 3 ? '#ff264d' : 'rgba(0,229,255,0.7)', split: lerp(20, 3, inT) });
+  });
+  // Room code: letters spin, then lock left to right while SHARE THE CODE lands
+  const inBox = easeOutExpo(clamp01(tl / 0.25));
+  const cw = 138;
+  const x0 = 1130;
+  fx.save();
+  fx.globalAlpha = inBox;
+  setFont(36, 400, MONO);
+  spaced(6);
+  fx.textAlign = 'center';
+  fx.fillStyle = '#5ff2ff';
+  fx.fillText('ROOM CODE', x0 + cw * 2.5, H / 2 - 150);
+  fx.restore();
+  for (let k = 0; k < 5; k++) {
+    const lockAt = 2 * O_BEAT + k * 0.09;
+    const locked = tl >= lockAt;
+    const pop = locked ? 1 - clamp01((tl - lockAt) / 0.15) : 0;
+    const ch = locked ? ROOM_CODE[k] : CODE_CHARS[Math.floor(hash(Math.floor(tl * 24) * 5 + k * 31) * CODE_CHARS.length)];
+    fx.save();
+    fx.globalAlpha = inBox;
+    fx.fillStyle = locked ? 'rgba(0,229,255,0.2)' : 'rgba(8,14,30,0.9)';
+    fx.strokeStyle = locked ? '#5ff2ff' : 'rgba(95,242,255,0.4)';
+    fx.lineWidth = 5;
+    fx.fillRect(x0 + k * cw + 6, H / 2 - 100, cw - 12, 190);
+    fx.strokeRect(x0 + k * cw + 6, H / 2 - 100, cw - 12, 190);
+    fx.restore();
+    headline(ch, x0 + (k + 0.5) * cw, H / 2, 132, { fill: locked ? '#ffffff' : 'rgba(255,255,255,0.5)', alpha: inBox, skew: 0, scale: 1 + pop * 0.35, glow: locked ? '#00e5ff' : undefined });
+  }
+  if (tl >= 6 * O_BEAT) flash('#ff264d', 0.35 - clamp01((tl - 6 * O_BEAT) / 0.2) * 0.35);
+  scanlines(0.1);
+  vignette(0.5);
+  flash('#ffffff', 0.8 - clamp01(tl / 0.09) * 0.8);
+}
+
+/** Center-top slab for split screens. */
+function topSlab(text: string, color: string, tl: number): void {
+  if (tl < 0) return;
+  const inT = easeOutExpo(clamp01(tl / 0.18));
+  fx.save();
+  setFont(76);
+  spaced(4);
+  const bw = (fx.measureText(text).width + 140) * inT;
+  fx.translate(W / 2, 48);
+  fx.transform(1, 0, -0.3, 1, 0, 0);
+  fx.fillStyle = 'rgba(3,5,12,0.9)';
+  fx.fillRect(-bw / 2, 0, bw, 116);
+  fx.fillStyle = color;
+  fx.fillRect(-bw / 2, 108, bw, 8);
+  fx.restore();
+  headline(text, W / 2, 104, 76, { fill: '#ffffff', alpha: inT, spacing: 4, glow: color });
+}
+
+/** Two beats of a fighter landing hits, with their name across the bottom. */
+function rollCallShot(k: number, id: FighterId, rival: FighterId): GameShot {
+  const def = getFighterDef(id);
+  const boss = id === 'kurogane';
+  const color = boss ? '#ff2a3d' : def.accentColor;
+  const start = ob(36 + k * 2);
+  return {
+    kind: 'game',
+    start,
+    end: ob(38 + k * 2),
+    match: { p1: id, p2: rival, stage: def.homeStageId, meter: [80, 20], diff: ['hard', 'easy'] },
+    seed: (id === 'gaius' ? 3331 : 3301) + k * 100,
+    want: { kind: 'combo', min: 3, owner: 0 },
+    eventAt: start + 0.12,
+    hud: false,
+    sfx: true,
+    cutFlash: true,
+    cam: { zoom: (tl) => 1.32 + tl * 0.1, focus: 'mid', anchorY: 0.44 },
+    overlay: (tl) => {
+      vignette(0.4);
+      const g = fx.createLinearGradient(0, H - 380, 0, H);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(1, 'rgba(0,0,0,0.85)');
+      fx.fillStyle = g;
+      fx.fillRect(0, H - 380, W, 380);
+      const left = k % 2 === 0;
+      const inT = easeOutExpo(clamp01(tl / 0.14));
+      const x = left ? 80 : W - 80;
+      headline(def.name, x + (left ? -1 : 1) * (1 - inT) * 600, H - 130, 230, {
+        align: left ? 'left' : 'right',
+        fill: '#ffffff',
+        glow: color,
+        stroke: 'rgba(0,0,0,0.7)',
+        split: lerp(30, 5, inT),
+      });
+      fx.save();
+      setFont(34, 400, MONO);
+      spaced(6);
+      fx.textAlign = left ? 'right' : 'left';
+      fx.fillStyle = color;
+      fx.shadowColor = '#000';
+      fx.shadowBlur = 12;
+      fx.fillText(boss ? 'FINAL BOSS' : def.title, left ? W - 80 : 80, H - 110);
+      fx.fillStyle = 'rgba(255,255,255,0.8)';
+      fx.fillText(`${String(k + 1).padStart(2, '0')}/10`, left ? W - 80 : 80, H - 62);
+      fx.restore();
+      scanlines(0.05);
+    },
+  };
+}
+
+function buildOnlineShots(): Shot[] {
+  const shots: Shot[] = [];
+  const grit = () => {
+    vignette(0.4);
+    scanlines(0.05);
+  };
+  const word = (n: number, len: number, text: string, color: string, sub: string) =>
+    shots.push({ kind: 'card', start: ob(n), end: ob(n + len), draw: wordCard(text, color, sub) });
+
+  // ---- PLAYER 1 vs PLAYER 2, straight into their fight on the drop ----
+  shots.push({ kind: 'card', start: 0, end: ob(0), draw: versusCard('kael', 'rexx') });
+  shots.push({
+    kind: 'game',
+    start: ob(0),
+    end: ob(8),
+    match: { p1: 'kael', p2: 'rexx', stage: 'neon_rooftop', meter: [70, 70] },
+    seed: 3001,
+    want: { kind: 'combo', min: 5 },
+    eventAt: ob(0) + 0.12,
+    hud: true,
+    sfx: true,
+    announcer: ['counter'],
+    cutFlash: true,
+    cam: { zoom: (tl) => 1.14 + tl * 0.02, focus: 'mid' },
+    overlay: grit,
+  });
+  const quick = (n: number, p1: FighterId, p2: FighterId, stage: StageId, seed: number): void => {
+    shots.push({
+      kind: 'game',
+      start: ob(n),
+      end: ob(n + 2),
+      match: { p1, p2, stage, meter: [80, 80] },
+      seed,
+      want: { kind: 'combo', min: 4 },
+      eventAt: ob(n) + 0.1,
+      hud: false,
+      sfx: true,
+      cutFlash: true,
+      cam: { zoom: (tl) => 1.28 + tl * 0.08, focus: 'mid' },
+      overlay: grit,
+    });
+  };
+  quick(8, 'yumi', 'volt', 'shibuya_skyrail', 3051);
+  quick(10, 'hana', 'kage', 'midnight_bamboo_shrine', 3061);
+  quick(12, 'nyx', 'gaius', 'astral_observatory', 3071);
+
+  // ---- The music stops for NOW, and slams back on ONLINE ----
+  shots.push({ kind: 'card', start: ob(14), end: ob(16), draw: nowCard });
+  word(16, 2, 'ONLINE', '#00e5ff', '1 V 1  ·  LIVE  ·  FREE');
+  shots.push({ kind: 'card', start: ob(18), end: ob(26), draw: onlineCard });
+  shots.push({
+    kind: 'split',
+    start: ob(26),
+    end: ob(34),
+    layout: 'diag2',
+    panels: [
+      { match: { p1: 'volt', p2: 'raja', stage: 'voltaic_turbine', meter: [70, 70] }, seed: 3101, want: { kind: 'combo', min: 4 }, eventIn: 0.15, appearIn: 0, zoom: 1.2 },
+      { match: { p1: 'hana', p2: 'yumi', stage: 'glacier_sanctum', meter: [70, 70] }, seed: 3111, want: { kind: 'combo', min: 4 }, eventIn: 2 * O_BEAT + 0.15, appearIn: 2 * O_BEAT, zoom: 1.2 },
+    ],
+    overlay: (tl) => {
+      if (tl < 4 * O_BEAT) topSlab('NO ACCOUNT', '#00e5ff', tl - 0.1);
+      else topSlab('NO DOWNLOAD', '#ff264d', tl - 4 * O_BEAT);
+    },
+  });
+
+  // ---- Roll call: all ten, two beats each, landing hits on their home stage ----
+  word(34, 2, '10 FIGHTERS', '#ff264d', 'PICK ONE. MASTER IT.');
+  const rivals: Partial<Record<FighterId, FighterId>> = {
+    kael: 'nyx', yumi: 'raja', gaius: 'hana', nyx: 'rexx', kage: 'volt', raja: 'kael', volt: 'gaius', hana: 'kage', rexx: 'yumi', kurogane: 'kael',
+  };
+  ROSTER_ORDER.forEach((id, k) => shots.push(rollCallShot(k, id, rivals[id] ?? 'kael')));
+
+  // ---- Supers ----
+  shots.push(superShot(ob(56), ob(60), 'volt', 'rexx', 'kyoto_night_market', 3501));
+  shots.push(superShot(ob(60), ob(64), 'hana', 'nyx', 'astral_observatory', 3521));
+  shots.push(superShot(ob(64), ob(68), 'yumi', 'gaius', 'ironclad_foundry', 3541));
+
+  // ---- The rematch: this time Kael takes the Final Boss down ----
+  shots.push({
+    kind: 'game',
+    start: ob(68),
+    end: O_T_LOGO,
+    match: {
+      p1: 'kael',
+      p2: 'kurogane',
+      stage: 'crimson_citadel',
+      hp: [260, 480],
+      meter: [70, 40],
+      forceSuper: 0,
+      diff: ['hard', 'normal'],
+    },
+    seed: 3601,
+    want: { kind: 'superKo', owner: 0 },
+    eventAt: O_T_KO,
+    hideBanner: true,
+    speed: (tl, dur) => {
+      const ko = O_T_KO - ob(68);
+      if (tl < ko - 0.05) return 1;
+      return tl < dur - 0.4 ? 0.3 : 0.15;
+    },
+    hud: true,
+    boss: true,
+    sfx: true,
+    announcer: ['super', 'ko', 'counter'],
+    cutFlash: true,
+    cam: {
+      zoom: (tl) => {
+        const ko = O_T_KO - ob(68);
+        return tl < ko ? 1.1 : 1.1 + easeOutExpo(clamp01((tl - ko) / 0.5)) * 0.3;
+      },
+      focus: 'mid',
+    },
+    overlay: (tl) => {
+      grit();
+      const ko = O_T_KO - ob(68);
+      if (tl >= ko) koSlam(tl - ko);
+    },
+  });
+
+  // ---- Logo + address over the opening pair's standoff ----
+  shots.push({
+    kind: 'game',
+    start: O_T_LOGO,
+    end: O_T_END,
+    match: { p1: 'kael', p2: 'rexx', stage: 'neon_rooftop', idle: true },
+    seed: 5,
+    warmup: 60,
+    hud: false,
+    cam: { zoom: (tl) => 1.1 + tl * 0.02, focus: 'mid', anchorY: 0.62 },
+    overlay: (tl, dur) => {
+      logoCard(tl, dur, 'NOW ONLINE  ·  10 FIGHTERS  ·  10 STAGES');
+      scanlines(0.05);
+    },
+  });
+  return shots;
+}
+
 // ---------------------------------------------------------------------------
 // Frame driver
 // ---------------------------------------------------------------------------
@@ -1968,7 +2389,7 @@ function resolveShot(shot: GameShot): { seed: number; startFrame: number } {
   if (shot.want) {
     const before = ticksBetween(shot, shot.start, shot.eventAt ?? shot.start + 0.4);
     // The gameplay cut insists the moment lands exactly on its beat (no clamped early start).
-    const found = searchMoment(shot.match, shot.want, shot.seed, CUT === 'gameplay' ? Math.max(40, before + 1) : 40);
+    const found = searchMoment(shot.match, shot.want, shot.seed, CUT === 'gameplay' || CUT === 'online' ? Math.max(40, before + 1) : 40);
     if (found) {
       out = { seed: found.seed, startFrame: Math.max(0, found.frame + 1 - before) };
     } else {
@@ -2361,7 +2782,7 @@ async function init(): Promise<void> {
   await document.fonts.load(`900 100px ${FONT}`);
   await document.fonts.load(`700 30px ${MONO}`);
   await initAudio();
-  shots = CUT === 'gameplay' ? buildGameplayShots() : CUT === 'challengers' ? buildChallengerShots() : buildShots();
+  shots = CUT === 'gameplay' ? buildGameplayShots() : CUT === 'challengers' ? buildChallengerShots() : CUT === 'online' ? buildOnlineShots() : buildShots();
   if (CUT !== 'launch') {
     for (let k = 0; k < 3; k++) await panelRenderer(k).r.preloadAll();
   }
