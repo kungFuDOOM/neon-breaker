@@ -4,3 +4,15 @@ dist/
 screenshots/
 pixel_chars/
 trailer-out/
+ios/NeonBreaker/www/
+ios/build/
+ios/DerivedData/
+**/xcuserdata/
+**/*.xcuserstate
+**/.DS_Store
+
+# Cloudflare worker
+worker/node_modules/
+worker/.wrangler/
+worker/.dev.vars
+.wrangler/

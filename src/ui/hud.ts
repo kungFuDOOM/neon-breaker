@@ -2,6 +2,13 @@ import { AiDifficulty } from '../engine/ai';
 import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import { STAGE_LIST } from '../engine/stages';
+import { getTitleStageForPair } from '../engine/titleRotation';
+import {
+  createDamageTrail,
+  resetDamageTrail,
+  stepDamageTrail,
+  type DamageTrail,
+} from '../engine/hudPolish';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
 import {
   FighterDefinition,
@@ -23,6 +30,8 @@ export interface PreviewCanvasRefs {
 
 export interface HudCallbacks {
   onEnterModeSelect: (mode: GameMode) => void;
+  /** Opens the (lazily loaded) Online multiplayer hub. */
+  onOpenOnline: () => void;
   onBackToTitle: () => void;
   onSelectMode: (mode: GameMode) => void;
   onSelectDifficulty: (diff: AiDifficulty) => void;
@@ -82,6 +91,8 @@ export interface UiConfigSnapshot {
   showMatchEndModal: boolean;
   matchEndTitle: string;
   matchEndSubtitle: string;
+  /** Set only during an online match: HUD name tags for [P1, P2]. */
+  onlineTags?: [string, string];
 }
 
 const SPLASH_MODES: Array<{
@@ -93,7 +104,7 @@ const SPLASH_MODES: Array<{
   {
     id: 'arcade',
     label: 'ARCADE',
-    sub: '6-STAGE LADDER · BOSS KUROGANE',
+    sub: '9-STAGE LADDER · BOSS KUROGANE',
     featured: true,
   },
   {
@@ -360,6 +371,7 @@ export class ArcadeHud {
   private p1FighterRoot!: HTMLElement;
   private p2FighterRoot!: HTMLElement;
 
+  private healthTrackEls: [HTMLElement, HTMLElement] = [null!, null!];
   private healthFillEls: [HTMLElement, HTMLElement] = [null!, null!];
   private healthDrainEls: [HTMLElement, HTMLElement] = [null!, null!];
   private pipContainers: [HTMLElement, HTMLElement] = [null!, null!];
@@ -397,10 +409,14 @@ export class ArcadeHud {
   private splashProgressPctEl: HTMLElement | null = null;
   private splashProgressLabelEl: HTMLElement | null = null;
 
-  // Smooth red delayed-damage drain state
-  private drainRatio: [number, number] = [1, 1];
-  private lastHealthRatio: [number, number] = [1, 1];
-  private drainHoldFrames: [number, number] = [0, 0];
+  // Smooth red delayed-damage trail, advanced by real elapsed time
+  private readonly damageTrails: [DamageTrail, DamageTrail] = [
+    createDamageTrail(),
+    createDamageTrail(),
+  ];
+  private lastHudUpdateMs = 0;
+  /** Which of the two identical hit-flash classes was used last (alternating restarts the flash). */
+  private hitFlashAlt: [boolean, boolean] = [false, false];
 
   private lastMountedFighters: [FighterId | null, FighterId | null] = [null, null];
   private lastOverlaySignature = '';
@@ -428,7 +444,8 @@ export class ArcadeHud {
   private lastDummyGuard: boolean | null = null;
   private lastHealthFillWidth: [string, string] = ['', ''];
   private lastHealthDanger: [boolean | null, boolean | null] = [null, null];
-  private lastHealthDrainWidth: [string, string] = ['', ''];
+  private lastTrailTransform: [string, string] = ['', ''];
+  private lastMeterEx: [boolean | null, boolean | null] = [null, null];
   private lastPipHidden: [boolean | null, boolean | null] = [null, null];
   private lastRoundWins: [number, number] = [-1, -1];
   private lastRoundsToWin: [number, number] = [-1, -1];
@@ -595,6 +612,10 @@ export class ArcadeHud {
     this.p1TagEl = this.hudLayer.querySelector('#hud-p1-tag')!;
     this.p2TagEl = this.hudLayer.querySelector('#hud-p2-tag')!;
 
+    this.healthTrackEls = [
+      this.hudLayer.querySelector('#hud-p1 .hud-health-track')!,
+      this.hudLayer.querySelector('#hud-p2 .hud-health-track')!,
+    ];
     this.healthFillEls = [
       this.hudLayer.querySelector('#hud-p1-fill')!,
       this.hudLayer.querySelector('#hud-p2-fill')!,
@@ -653,9 +674,11 @@ export class ArcadeHud {
   }
 
   public resetDrainBars(): void {
-    this.drainRatio = [1, 1];
-    this.lastHealthRatio = [1, 1];
-    this.drainHoldFrames = [0, 0];
+    for (let i = 0; i < 2; i++) {
+      resetDamageTrail(this.damageTrails[i]);
+      // Left in place, the class would replay its flash when the hidden HUD is shown again
+      this.healthTrackEls[i].classList.remove('hit-a', 'hit-b');
+    }
   }
 
   public updateFightHud(state: GameState, config: UiConfigSnapshot): void {
@@ -698,12 +721,15 @@ export class ArcadeHud {
       this.hudLayer.classList.toggle('boss-match', isFinalBoss);
     }
 
-    if (this.lastP1Tag !== 'P1') {
-      this.lastP1Tag = 'P1';
-      this.p1TagEl.textContent = 'P1';
+    const p1Label = config.onlineTags?.[0] ?? 'P1';
+    if (this.lastP1Tag !== p1Label) {
+      this.lastP1Tag = p1Label;
+      this.p1TagEl.textContent = p1Label;
     }
     const p2Tag =
-      config.mode === 'local2p'
+      config.onlineTags
+        ? config.onlineTags[1]
+        : config.mode === 'local2p'
         ? 'P2'
         : isTraining
           ? 'DUMMY'
@@ -849,24 +875,19 @@ export class ArcadeHud {
     }
 
     // Update health bars, smooth delayed drain, round pips, and super meters (dirty-checked)
+    const now = performance.now();
+    const dtMs = Math.max(0, Math.min(100, now - this.lastHudUpdateMs));
+    this.lastHudUpdateMs = now;
     for (let i = 0; i < 2; i++) {
       const f = state.fighters[i];
       const ratio = Math.max(0, Math.min(1, f.health / f.maxHealth));
 
-      if (ratio > this.lastHealthRatio[i] + 0.05) {
-        this.drainRatio[i] = Math.max(this.drainRatio[i], ratio);
-        this.drainHoldFrames[i] = 0;
-      } else if (ratio < this.lastHealthRatio[i]) {
-        this.drainHoldFrames[i] = 18;
-      }
-      this.lastHealthRatio[i] = ratio;
-
-      if (this.drainHoldFrames[i] > 0) {
-        this.drainHoldFrames[i] -= 1;
-      } else if (this.drainRatio[i] > ratio) {
-        this.drainRatio[i] = Math.max(ratio, this.drainRatio[i] - 0.011);
-      } else {
-        this.drainRatio[i] = ratio;
+      const trail = this.damageTrails[i];
+      if (stepDamageTrail(trail, ratio, dtMs) > 0) {
+        const alt = !this.hitFlashAlt[i];
+        this.hitFlashAlt[i] = alt;
+        this.healthTrackEls[i].classList.toggle('hit-a', alt);
+        this.healthTrackEls[i].classList.toggle('hit-b', !alt);
       }
 
       const healthWidth = `${(ratio * 100).toFixed(2)}%`;
@@ -881,10 +902,11 @@ export class ArcadeHud {
         this.healthFillEls[i].classList.toggle('danger', isDanger);
       }
 
-      const drainWidth = `${(this.drainRatio[i] * 100).toFixed(2)}%`;
-      if (this.lastHealthDrainWidth[i] !== drainWidth) {
-        this.lastHealthDrainWidth[i] = drainWidth;
-        this.healthDrainEls[i].style.width = drainWidth;
+      // Scaled instead of resized, so the draining trail never triggers layout
+      const trailTransform = `scaleX(${trail.ratio.toFixed(4)})`;
+      if (this.lastTrailTransform[i] !== trailTransform) {
+        this.lastTrailTransform[i] = trailTransform;
+        this.healthDrainEls[i].style.transform = trailTransform;
       }
 
       // Round win pips (hidden in training mode)
@@ -917,7 +939,8 @@ export class ArcadeHud {
       }
 
       // Segmented Super Meter
-      const meterPct = Math.round((f.superMeter / MAX_SUPER_METER) * 100);
+      // Floored so the readout only says 100% once the super is really available
+      const meterPct = Math.floor((f.superMeter / MAX_SUPER_METER) * 100);
       const meterWidth = `${meterPct}%`;
       if (this.lastMeterWidth[i] !== meterWidth) {
         this.lastMeterWidth[i] = meterWidth;
@@ -929,6 +952,11 @@ export class ArcadeHud {
         this.lastMeterReady[i] = ready;
         this.meterTrackEls[i].classList.toggle('ready', ready);
         this.meterLabelEls[i].classList.toggle('ready', ready);
+      }
+      const exReady = !ready && f.superMeter >= 50;
+      if (this.lastMeterEx[i] !== exReady) {
+        this.lastMeterEx[i] = exReady;
+        this.meterTrackEls[i].classList.toggle('ex', exReady);
       }
 
       const meterLabel = ready
@@ -1038,15 +1066,25 @@ export class ArcadeHud {
       `,
     ).join('');
 
+    const onlineButtonHtml = `
+        <button type="button" class="splash-mode-btn splash-online-btn" data-splash-action="online">
+          <span class="splash-mode-inner">
+            <span class="splash-mode-title">ONLINE</span>
+            <span class="splash-mode-sub">PLAY A FRIEND · FIND A MATCH</span>
+          </span>
+        </button>
+      `;
+
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop splash-backdrop">
         <div id="splash-screen" class="splash-screen ${config.preloadReady ? 'is-ready' : ''}">
-          <img
-            class="splash-bg-img"
-            src="${base}sprites/stage_neon_rooftop.jpg?v=${SPRITE_ASSET_VERSION}"
-            alt=""
-            draggable="false"
-          />
+          <div class="splash-stage-bg" aria-hidden="true">
+            <div
+              class="splash-stage-layer is-active"
+              style="background-image:url('${base}${getTitleStageForPair(0).imageFile}?v=${SPRITE_ASSET_VERSION}')"
+            ></div>
+            <div class="splash-stage-layer"></div>
+          </div>
           <div class="splash-vignette" aria-hidden="true"></div>
           <div class="splash-scanlines" aria-hidden="true"></div>
 
@@ -1068,7 +1106,7 @@ export class ArcadeHud {
           </div>
 
           <div class="splash-hero">
-            <div class="splash-fighter-art left" aria-hidden="true">
+            <div class="splash-fighter-art left" style="--swap-dir:-1" aria-hidden="true">
               <div class="splash-fighter-glow crimson"></div>
               <canvas id="splash-preview-left" class="splash-preview-canvas" width="220" height="220"></canvas>
               <div class="splash-fighter-tag p1">KAEL · BLAZE FIST</div>
@@ -1082,11 +1120,11 @@ export class ArcadeHud {
               </h1>
               <div class="splash-slash-bar" aria-hidden="true"></div>
               <div class="splash-features">
-                7 FIGHTERS · PERFECT PARRY · EX OVERDRIVE · FINAL BOSS KUROGANE
+                10 FIGHTERS · PERFECT PARRY · EX OVERDRIVE · FINAL BOSS KUROGANE
               </div>
             </div>
 
-            <div class="splash-fighter-art right" aria-hidden="true">
+            <div class="splash-fighter-art right" style="--swap-dir:1" aria-hidden="true">
               <div class="splash-fighter-glow cyan"></div>
               <canvas id="splash-preview-right" class="splash-preview-canvas" width="220" height="220"></canvas>
               <div class="splash-fighter-tag p2">YUMI · NEON EDGE</div>
@@ -1107,6 +1145,7 @@ export class ArcadeHud {
             <div class="splash-mode-panel">
               <div class="splash-mode-grid">
                 ${modeButtonsHtml}
+                ${onlineButtonHtml}
               </div>
               <div class="splash-press-hint">
                 CHOOSE A MODE TO ENTER CHARACTER SELECT · PRESS <strong>ENTER</strong> FOR ARCADE
@@ -1133,6 +1172,9 @@ export class ArcadeHud {
       });
     });
 
+    this.overlayLayer
+      .querySelector('[data-splash-action="online"]')
+      ?.addEventListener('click', () => this.cb.onOpenOnline());
     this.overlayLayer
       .querySelector('[data-splash-action="moves"]')
       ?.addEventListener('click', () => this.cb.onOpenMoveList(0));
@@ -1450,7 +1492,7 @@ export class ArcadeHud {
             ${this.renderFighterInfoPanel(rivalDef, 1, p2RoleLabel, activeSlot === 1, arcadeNote)}
           </section>
 
-          <!-- Lower Half: Slot Toggle + Single Shared 7-Fighter Roster Strip + Stage/Diff/FIGHT -->
+          <!-- Lower Half: Slot Toggle + Single Shared 10-Fighter Roster Strip + Stage/Diff/FIGHT -->
           <section class="cs-lower">
             <div class="cs-slot-bar">
               ${slotControlsHtml}

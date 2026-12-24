@@ -20,20 +20,26 @@ export const MAP_NODE_LABELS: Record<StageId, string> = {
   midnight_bamboo_shrine: 'SHRINE',
   bangkok_neon_ring: 'BANGKOK',
   crimson_citadel: 'CITADEL',
+  voltaic_turbine: 'TURBINE',
+  glacier_sanctum: 'GLACIER',
+  kyoto_night_market: 'KYOTO',
 };
 
 /**
- * Positions are tuned so that the ladder routes of all seven fighters (home stage, the other
+ * Positions are tuned so that the ladder routes of all ten fighters (home stage, the other
  * stages in roster order, then the final boss) cross each other as little as possible.
  */
 export const MAP_NODE_POSITIONS: Record<StageId, MapPoint> = {
-  neon_rooftop: { x: 0.79, y: 0.88 },
-  shibuya_skyrail: { x: 0.72, y: 0.48 },
-  ironclad_foundry: { x: 0.92, y: 0.1 },
-  astral_observatory: { x: 0.5, y: 0.57 },
-  midnight_bamboo_shrine: { x: 0.53, y: 0.12 },
-  bangkok_neon_ring: { x: 0.28, y: 0.62 },
-  crimson_citadel: { x: 0.08, y: 0.76 },
+  neon_rooftop: { x: 0.88, y: 0.88 },
+  shibuya_skyrail: { x: 0.86, y: 0.50 },
+  ironclad_foundry: { x: 0.90, y: 0.12 },
+  astral_observatory: { x: 0.64, y: 0.74 },
+  midnight_bamboo_shrine: { x: 0.62, y: 0.14 },
+  bangkok_neon_ring: { x: 0.60, y: 0.44 },
+  voltaic_turbine: { x: 0.36, y: 0.86 },
+  glacier_sanctum: { x: 0.34, y: 0.16 },
+  kyoto_night_market: { x: 0.34, y: 0.50 },
+  crimson_citadel: { x: 0.10, y: 0.66 },
 };
 
 export interface ArcadeLeg {
@@ -98,9 +104,10 @@ export function pointOnLeg(from: MapPoint, to: MapPoint, t: number): MapPoint {
 
 // ---- Cutscene timeline -------------------------------------------------------
 
-export const ARCADE_TRAVEL_MS = 3200;
-export const TRAVEL_START = 0.12;
-export const TRAVEL_END = 0.72;
+export const ARCADE_TRAVEL_MS = 3700;
+export const TRAVEL_START = 384 / ARCADE_TRAVEL_MS;
+export const TRAVEL_END = 2304 / ARCADE_TRAVEL_MS;
+export const TRAVEL_IMPACT_SPAN = 640 / ARCADE_TRAVEL_MS;
 
 export interface TravelPhase {
   /** 0..1 progress along the route leg (eased). */
@@ -117,7 +124,7 @@ export function getTravelPhase(progress: number): TravelPhase {
   const p = Math.min(1, Math.max(0, progress));
   const raw = Math.min(1, Math.max(0, (p - TRAVEL_START) / (TRAVEL_END - TRAVEL_START)));
   const route = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2;
-  const impact = p >= TRAVEL_END ? Math.min(1, (p - TRAVEL_END) / 0.2) : 0;
+  const impact = p >= TRAVEL_END ? Math.min(1, (p - TRAVEL_END) / TRAVEL_IMPACT_SPAN) : 0;
   return {
     route,
     impact,

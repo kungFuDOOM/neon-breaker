@@ -1,6 +1,8 @@
 import { DASH_BACKWARD_FRAME_INDEX, dashForwardFrameIndex } from './walkAnim';
 import { ARCADE_FINAL_BOSS_ID, buildArcadeLadder, getFighterDef } from './fighters';
 import { DEFAULT_STAGE_ID, getArcadeStageForOpponent } from './stages';
+import { nextChainLink } from './comboChain';
+import { comboHitstopBonus } from './comboIntensity';
 
 export { getArcadeStageForOpponent } from './stages';
 
@@ -1537,6 +1539,8 @@ function startMove(
     gainMeter(fighter, move.meterGainOnWhiff);
   }
 
+  fighter.chainLink = nextChainLink(prevMove, fighter.chainLink, moveId, isCancel);
+
   if (moveId === 'light') {
     fighter.lightChainCount =
       isCancel && prevMove === 'light' ? fighter.lightChainCount + 1 : 1;
@@ -1953,7 +1957,10 @@ function applyHitResolution(
   const scale = getComboDamageScale(defender.comboHitsTaken, payload.strength);
   const scaledDamage = Math.max(1, Math.round(payload.damage * counterMultiplier * scale));
   const effectiveHitstun = payload.hitstun + (isCounterHit ? 6 : 0);
-  let effectiveHitstop = payload.hitstop + (isCounterHit ? 4 : 0);
+  // Long combos (OVERDRIVE 10+ / GODLIKE 15+) earn +1 / +2 hitstop for extra weight. Hitstop
+  // freezes both fighters equally, so frame advantage and combo routes are unaffected.
+  let effectiveHitstop =
+    payload.hitstop + (isCounterHit ? 4 : 0) + comboHitstopBonus(defender.comboHitsTaken);
 
   defender.health = Math.max(0, defender.health - scaledDamage);
   defender.trainingHpIdleFrames = 0;
@@ -2786,6 +2793,99 @@ function updateFighterPreMove(
           0.62,
         );
       }
+    } else if (fighter.fighterId === 'volt') {
+      if (
+        (fighter.currentMove === 'special2' && fighter.moveFrame === 14) ||
+        (fighter.currentMove === 'exSpecial2' && fighter.moveFrame === 12) ||
+        (fighter.currentMove === 'super' && fighter.moveFrame === 26)
+      ) {
+        emitVfx(
+          state,
+          'mineDetonate',
+          fighter.x + fighter.facing * 72,
+          fighter.y - (fighter.currentMove === 'super' ? 116 : 86),
+          {
+            facing: fighter.facing,
+            strength: move.strength,
+            color: move.isEx ? '#ffd700' : def.accentColor,
+            owner: fighter.playerIndex,
+          },
+        );
+        if (fighter.currentMove === 'super' && fighter.moveFrame === 26) {
+          triggerScreenShake(state, 13, 12, fighter.facing, 1);
+        }
+      }
+    } else if (fighter.fighterId === 'hana') {
+      if (
+        (fighter.currentMove === 'heavy' && fighter.moveFrame === 8) ||
+        (fighter.currentMove === 'special2' && fighter.moveFrame === 5) ||
+        (fighter.currentMove === 'exSpecial2' &&
+          (fighter.moveFrame === 4 || fighter.moveFrame === 15)) ||
+        (fighter.currentMove === 'super' &&
+          (fighter.moveFrame === 6 ||
+            fighter.moveFrame === 12 ||
+            fighter.moveFrame === 18 ||
+            fighter.moveFrame === 25))
+      ) {
+        emitVfx(
+          state,
+          'slashTrail',
+          fighter.x + fighter.facing * 84,
+          fighter.y - (fighter.moveFrame === 25 ? 118 : 88),
+          {
+            facing: fighter.facing,
+            strength: move.strength,
+            color: move.isEx ? '#ffd700' : '#7dd3fc',
+            owner: fighter.playerIndex,
+          },
+        );
+        if (fighter.currentMove === 'super' && fighter.moveFrame === 25) {
+          triggerScreenShake(state, 11, 10, fighter.facing, -1);
+        }
+      }
+    } else if (fighter.fighterId === 'rexx') {
+      if (
+        (fighter.currentMove === 'special2' && fighter.moveFrame === 6) ||
+        (fighter.currentMove === 'exSpecial2' &&
+          (fighter.moveFrame === 4 || fighter.moveFrame === 15)) ||
+        (fighter.currentMove === 'super' &&
+          (fighter.moveFrame === 6 ||
+            fighter.moveFrame === 12 ||
+            fighter.moveFrame === 18 ||
+            fighter.moveFrame === 26))
+      ) {
+        const isFinisher = fighter.currentMove === 'super' && fighter.moveFrame === 26;
+        emitVfx(
+          state,
+          isFinisher || fighter.currentMove === 'exSpecial2' ? 'flameBurst' : 'slashTrail',
+          fighter.x + fighter.facing * 82,
+          fighter.y - (isFinisher ? 112 : 84),
+          {
+            facing: fighter.facing,
+            strength: move.strength,
+            color: move.isEx ? '#ffd700' : def.accentColor,
+            owner: fighter.playerIndex,
+          },
+        );
+        if (isFinisher) {
+          triggerScreenShake(state, 13, 12, fighter.facing, 0);
+        }
+      }
+      if (
+        (fighter.currentMove === 'special2' || fighter.currentMove === 'exSpecial2') &&
+        fighter.moveFrame >= 5 &&
+        fighter.moveFrame <= 17 &&
+        fighter.moveFrame % 2 === 0
+      ) {
+        emitAfterimage(
+          state,
+          fighter,
+          'specials',
+          fighter.currentMove === 'exSpecial2' ? 1 : 2,
+          move.isEx ? '#ffd700' : def.accentColor,
+          0.6,
+        );
+      }
     }
 
     if (move.velocityImpulses) {
@@ -3312,7 +3412,7 @@ function updateProjectiles(
     if (p.hitCooldown > 0) p.hitCooldown -= 1;
 
     if (p.age >= p.lifetime || (!p.isTrap && (p.x < -120 || p.x > STAGE_WIDTH + 120))) {
-      if (p.isTrap && p.detonateOnExpire) {
+      if (p.isTrap && p.detonateOnExpire && state.phase === 'fighting') {
         const expireRadius = (p.triggerRadius ?? 72) * 1.15;
         detonateTrap(state, p, inputs, expireRadius);
       } else {
@@ -3343,14 +3443,15 @@ function updateProjectiles(
     }
   }
 
-  // Projectile & Trap vs Opponent Hurtbox.
-  for (const p of state.projectiles) {
-    if (!p.active || p.hitCooldown > 0) continue;
-    const defenderIndex = (1 - p.owner) as PlayerIndex;
-    const attacker = state.fighters[p.owner];
-    const defender = state.fighters[defenderIndex];
-    const hurtbox = getHurtbox(defender);
-    if (!hurtbox) continue;
+  // Projectile & Trap vs Opponent Hurtbox (only during active fighting; never disrupt KO/victory).
+  if (state.phase === 'fighting') {
+    for (const p of state.projectiles) {
+      if (!p.active || p.hitCooldown > 0) continue;
+      const defenderIndex = (1 - p.owner) as PlayerIndex;
+      const attacker = state.fighters[p.owner];
+      const defender = state.fighters[defenderIndex];
+      const hurtbox = getHurtbox(defender);
+      if (!hurtbox) continue;
 
     if (p.isTrap) {
       if (p.age < (p.armDelay ?? 0)) continue;
@@ -3398,6 +3499,7 @@ function updateProjectiles(
       if (p.hitsRemaining <= 0) {
         p.active = false;
       }
+    }
     }
   }
 
@@ -3461,6 +3563,42 @@ function updateTrainingMode(state: GameState): void {
   }
 }
 
+function forceStandingVictoryState(
+  winner: FighterState,
+  opponent?: FighterState,
+  resetFrame = true,
+): void {
+  winner.state = 'victory';
+  if (resetFrame) {
+    winner.stateFrame = 0;
+  }
+  winner.currentMove = null;
+  winner.moveFrame = 0;
+  winner.moveConnected = false;
+  winner.moveHitLanded = false;
+  winner.consumedHitIds = [];
+  winner.vx = 0;
+  winner.vy = 0;
+  winner.y = GROUND_Y;
+  winner.grounded = true;
+  winner.hitstunFrames = 0;
+  winner.blockstunFrames = 0;
+  winner.knockdownFrames = 0;
+  winner.wallBounceFrames = 0;
+  winner.thrownFrames = 0;
+  winner.throwTechFrames = 0;
+  winner.throwTechWindowFrames = 0;
+  winner.flashTimer = 0;
+  winner.invincibleFrames = 0;
+  winner.pendingWallBounce = false;
+  winner.wallBounceUsed = false;
+  winner.juggleCount = 0;
+  winner.armorHitsRemaining = 0;
+  if (opponent && opponent.x !== winner.x) {
+    winner.facing = opponent.x > winner.x ? 1 : -1;
+  }
+}
+
 function triggerKo(state: GameState): void {
   const [f0, f1] = state.fighters;
   const f0Dead = f0.health <= 0;
@@ -3491,6 +3629,32 @@ function triggerKo(state: GameState): void {
     state.bannerSubtext = state.perfectRound ? 'PERFECT!' : '';
   }
 
+  // If a single winner won while suffering a trade hitstun/knockdown, recover them cleanly
+  // so they never lie knocked out on the floor after winning with remaining health.
+  if (state.roundWinner === 0 || state.roundWinner === 1) {
+    const winner = state.fighters[state.roundWinner];
+    if (
+      winner.state === 'knockdown' ||
+      winner.state === 'hitstun' ||
+      winner.state === 'wallBounce' ||
+      winner.state === 'thrown' ||
+      winner.state === 'ko'
+    ) {
+      winner.state = 'idle';
+      winner.stateFrame = 0;
+      winner.vx = 0;
+      winner.vy = 0;
+      winner.y = GROUND_Y;
+      winner.grounded = true;
+      winner.hitstunFrames = 0;
+      winner.knockdownFrames = 0;
+      winner.wallBounceFrames = 0;
+      winner.thrownFrames = 0;
+      winner.pendingWallBounce = false;
+      winner.flashTimer = 0;
+    }
+  }
+
   for (const f of state.fighters) {
     if (f.health <= 0) {
       f.state = 'ko';
@@ -3508,15 +3672,15 @@ function triggerKo(state: GameState): void {
 }
 
 function finalizeRoundOutcome(state: GameState): void {
+  state.projectiles = [];
+
   if (state.roundWinner === 0 || state.roundWinner === 1) {
     const winnerIdx = state.roundWinner;
     state.roundWins[winnerIdx] += 1;
     const winner = state.fighters[winnerIdx];
+    const loser = state.fighters[1 - winnerIdx];
     const winnerDef = getFighterDef(winner.fighterId);
-    winner.state = 'victory';
-    winner.stateFrame = 0;
-    winner.currentMove = null;
-    winner.vx = 0;
+    forceStandingVictoryState(winner, loser, true);
 
     if (state.roundWins[winnerIdx] >= state.roundsToWin) {
       state.phase = 'matchEnd';
@@ -3590,6 +3754,12 @@ export function stepGame(
 
   // Match End: hold final pose until rematch() is invoked.
   if (state.phase === 'matchEnd') {
+    if (state.matchWinner === 0 || state.matchWinner === 1) {
+      const winner = state.fighters[state.matchWinner];
+      if (winner.state !== 'victory' || !winner.grounded || winner.y !== GROUND_Y) {
+        forceStandingVictoryState(winner, state.fighters[1 - state.matchWinner], false);
+      }
+    }
     for (const f of state.fighters) {
       f.stateFrame += 1;
     }
@@ -3626,6 +3796,12 @@ export function stepGame(
 
   // Round End: brief victory pose, then transition to next round.
   if (state.phase === 'roundEnd') {
+    if (state.roundWinner === 0 || state.roundWinner === 1) {
+      const winner = state.fighters[state.roundWinner];
+      if (winner.state !== 'victory' || !winner.grounded || winner.y !== GROUND_Y) {
+        forceStandingVictoryState(winner, state.fighters[1 - state.roundWinner], false);
+      }
+    }
     for (const f of state.fighters) {
       f.stateFrame += 1;
     }

@@ -187,13 +187,23 @@ const SFX_PITCH_VARIED: ReadonlySet<SfxClipKey> = new Set<SfxClipKey>([
   'land_thud',
 ]);
 
-const BLADE_FIGHTERS: ReadonlySet<FighterId> = new Set<FighterId>(['yumi', 'kage', 'kurogane']);
+const BLADE_FIGHTERS: ReadonlySet<FighterId> = new Set<FighterId>([
+  'yumi',
+  'kage',
+  'kurogane',
+  'hana',
+  'rexx',
+]);
 
 const BLADE_PROJECTILES: ReadonlySet<ProjectileVisualType> = new Set<ProjectileVisualType>([
   'phaseSlash',
   'exPhaseSlash',
   'crimsonCrescent',
   'exCrimsonHorizon',
+  'iceLance',
+  'exIceLance',
+  'solarWave',
+  'exSolarWave',
 ]);
 
 const HEAVY_WHIFF_MOVES: ReadonlySet<MoveId> = new Set<MoveId>([
@@ -1733,7 +1743,11 @@ export class ArcadeAudio {
           f.currentMove === 'specialDown' ||
           f.currentMove === 'airSpecial2'
         ) {
-          if (f.fighterId === 'kurogane') {
+          if (
+            f.fighterId === 'kurogane' ||
+            (f.fighterId === 'rexx' &&
+              (f.currentMove === 'special2' || f.currentMove === 'specialDown'))
+          ) {
             this.playBladeSlash(false);
           } else {
             this.playRisingUppercut(BLADE_FIGHTERS.has(f.fighterId));
@@ -2108,8 +2122,14 @@ export class ArcadeAudio {
         void this.ctx.suspend();
       }
     };
-    const resumeAll = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const resumeAll = (force = false) => {
+      if (
+        !force &&
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
       this.suspendedByLifecycle = false;
       if (this.ctx && this.unlocked && this.ctx.state !== 'running') {
         void this.ctx.resume().then(() => this.refreshMusicPlayback());
@@ -2122,7 +2142,9 @@ export class ArcadeAudio {
       else resumeAll();
     });
     window.addEventListener('pagehide', suspendAll);
-    window.addEventListener('pageshow', resumeAll);
+    window.addEventListener('pageshow', () => resumeAll());
     window.addEventListener('freeze', suspendAll);
+    window.addEventListener('neonbreaker-suspend-audio', suspendAll);
+    window.addEventListener('neonbreaker-resume-audio', () => resumeAll(true));
   }
 }

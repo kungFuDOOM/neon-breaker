@@ -10,6 +10,11 @@ export const MAX_SUPER_METER = 100;
 export const EX_METER_COST = 50;
 export const EX_FOLLOWUP_METER_COST = 25;
 export const BURST_DASH_METER_COST = 25;
+/**
+ * Global super load-up freeze: a full ~1 second (60 frames at 60 FPS) dramatic charge-up in
+ * three beats (blackout & vortex -> power surge & cut-in -> max-power climax) before release.
+ */
+export const SUPER_FLASH_FRAMES = 60;
 export const ROUND_TIME_SECONDS = 99;
 export const ROUNDS_TO_WIN = 2;
 
@@ -30,7 +35,17 @@ export const HITSTOP_BY_STRENGTH: Record<MoveStrength, number> = {
   super: 12,
 };
 
-export type FighterId = 'kael' | 'yumi' | 'gaius' | 'nyx' | 'kage' | 'raja' | 'kurogane';
+export type FighterId =
+  | 'kael'
+  | 'yumi'
+  | 'gaius'
+  | 'nyx'
+  | 'kage'
+  | 'raja'
+  | 'kurogane'
+  | 'volt'
+  | 'hana'
+  | 'rexx';
 export type StageId =
   | 'neon_rooftop'
   | 'shibuya_skyrail'
@@ -38,7 +53,10 @@ export type StageId =
   | 'astral_observatory'
   | 'midnight_bamboo_shrine'
   | 'bangkok_neon_ring'
-  | 'crimson_citadel';
+  | 'crimson_citadel'
+  | 'voltaic_turbine'
+  | 'glacier_sanctum'
+  | 'kyoto_night_market';
 /** Recorded looping stage BGM tracks in public/audio/music/. */
 export type StageMusicTrack = 'neo-tokyo' | 'shibuya';
 export type GameMode = 'arcade' | 'vsCpu' | 'local2p' | 'training';
@@ -49,7 +67,10 @@ export type FighterArchetype =
   | 'ZONER'
   | 'NINJA'
   | 'MUAY THAI'
-  | 'BOSS';
+  | 'BOSS'
+  | 'GRAPPLER'
+  | 'POKE'
+  | 'STRIKER';
 export type PlayerIndex = 0 | 1;
 export type Facing = 1 | -1;
 
@@ -147,7 +168,13 @@ export type ProjectileVisualType =
   | 'exArcMine'
   | 'orbitalSingularity'
   | 'crimsonCrescent'
-  | 'exCrimsonHorizon';
+  | 'exCrimsonHorizon'
+  | 'voltaicOrb'
+  | 'exVoltaicOrb'
+  | 'iceLance'
+  | 'exIceLance'
+  | 'solarWave'
+  | 'exSolarWave';
 
 export type CombatCalloutText =
   | 'FIRST ATTACK!'
@@ -400,6 +427,13 @@ export interface FighterSpriteConfig {
   renderScale: number;
 }
 
+export interface AttackFrameMap {
+  readonly jab: number;
+  readonly heavy: number;
+  readonly kick: number;
+  readonly low: number;
+}
+
 export interface FighterDefinition {
   id: FighterId;
   name: string;
@@ -419,6 +453,7 @@ export interface FighterDefinition {
   hurtboxCrouch: LocalBox;
   hurtboxAir: LocalBox;
   spriteConfig: FighterSpriteConfig;
+  attackFrameMap?: AttackFrameMap;
   moveList: MoveListEntry[];
   moves: Record<MoveId, MoveDefinition>;
   /** Signature home arena; Arcade mode fights this fighter on their home stage. */
@@ -536,6 +571,11 @@ export interface FighterState {
   lightChainCount: number;
   /** Tracks crouching Down+X -> Down+X chain hits (capped at 2). */
   crouchLightChainCount: number;
+  /**
+   * Position of the current normal within its chain (1 = opener, 2 = second link, ...; 0 = not a
+   * chain move). Presentation only: written when a move starts, never read by the simulation.
+   */
+  chainLink?: number;
   /** Tracks special-to-special cancels used in the current combo chain (prevents infinites). */
   specialCancelsUsed: number;
   /** Tracks which special MoveIds have already been chained in the current special sequence. */

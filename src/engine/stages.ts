@@ -1,7 +1,7 @@
 import { getFighterDef } from './fighters';
 import { FighterId, StageDefinition, StageId } from './types';
 
-/** All arenas in roster order: each fighter's home stage, KAEL first through KUROGANE. */
+/** All arenas in roster order: each fighter's home stage. */
 export const STAGE_ORDER: readonly StageId[] = [
   'neon_rooftop',
   'shibuya_skyrail',
@@ -9,6 +9,9 @@ export const STAGE_ORDER: readonly StageId[] = [
   'astral_observatory',
   'midnight_bamboo_shrine',
   'bangkok_neon_ring',
+  'voltaic_turbine',
+  'glacier_sanctum',
+  'kyoto_night_market',
   'crimson_citadel',
 ] as const;
 
@@ -93,6 +96,42 @@ export const STAGES: Record<StageId, StageDefinition> = {
     musicTrack: 'neo-tokyo',
     floorTint: '#d1123a',
     accentColor: '#ff1e42',
+  },
+  voltaic_turbine: {
+    id: 'voltaic_turbine',
+    name: 'VOLTAIC TURBINE',
+    shortName: 'VOLTAIC TURBINE',
+    tileName: 'TURBINE',
+    subtitle: 'STORM // GENERATOR',
+    homeFighterId: 'volt',
+    imageFile: 'sprites/stage_voltaic_turbine.jpg',
+    musicTrack: 'neo-tokyo',
+    floorTint: '#00f5d4',
+    accentColor: '#00f5d4',
+  },
+  glacier_sanctum: {
+    id: 'glacier_sanctum',
+    name: 'GLACIER SANCTUM',
+    shortName: 'GLACIER SANCTUM',
+    tileName: 'GLACIER',
+    subtitle: 'AURORA // TEMPLE',
+    homeFighterId: 'hana',
+    imageFile: 'sprites/stage_glacier_sanctum.jpg',
+    musicTrack: 'shibuya',
+    floorTint: '#7dd3fc',
+    accentColor: '#7dd3fc',
+  },
+  kyoto_night_market: {
+    id: 'kyoto_night_market',
+    name: 'KYOTO NIGHT MARKET',
+    shortName: 'KYOTO MARKET',
+    tileName: 'KYOTO',
+    subtitle: 'RAIN // LANTERNS',
+    homeFighterId: 'rexx',
+    imageFile: 'sprites/stage_kyoto_night_market.jpg',
+    musicTrack: 'shibuya',
+    floorTint: '#ff7a3c',
+    accentColor: '#ff5722',
   },
 };
 

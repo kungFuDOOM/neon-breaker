@@ -2,6 +2,8 @@ import './style.css';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from './engine/ai';
 import { SPRITE_ASSET_VERSION } from './engine/assetVersion';
 import { ArcadeAudio } from './engine/audio';
+import type { FightConfig, OnlineHost } from './multiplayer/host';
+import { pulseCombatHaptics, pulseHaptic } from './engine/haptics';
 import { installZoomLock } from './engine/zoomLock';
 import { createGameState, getArcadeStageForOpponent, rematch, stepGame } from './engine/combat';
 import {
@@ -12,12 +14,15 @@ import {
 } from './engine/fighters';
 import { GameMode, GamepadMenuAction, InputManager } from './engine/input';
 import { ArcadeRenderer } from './engine/renderer';
+import { getTitlePair, getTitleStageForPair, TITLE_ROTATION_INTERVAL_MS } from './engine/titleRotation';
+import { TitleBackdrop } from './ui/titleBackdrop';
 import { cycleStageId, getStageDef, STAGE_LIST } from './engine/stages';
 import {
   createEmptyInput,
   FighterId,
   FPS,
   GameState,
+  InputState,
   MAX_SUPER_METER,
   StageId,
 } from './engine/types';
@@ -27,10 +32,25 @@ import { ArcadeHud, ScreenMode, UiConfigSnapshot } from './ui/hud';
 const STEP_MS = 1000 / FPS;
 const MAX_FRAME_DELTA_MS = 50;
 const MAX_STEPS_PER_FRAME = 3;
+
+interface TitleRotation {
+  leftCanvas: HTMLCanvasElement;
+  rightCanvas: HTMLCanvasElement;
+  index: number;
+  left: FighterId;
+  right: FighterId;
+  phase: 'idle' | 'out' | 'in';
+  phaseStartMs: number;
+  nextSwapMs: number;
+  backdrop: TitleBackdrop;
+}
+
+const TITLE_SWAP_OUT_MS = 260;
+const TITLE_SWAP_IN_MS = 340;
 const MATCH_END_MODAL_DELAY_FRAMES = 72; // ~1.2s so victory pose & banner shine first
 const PREVIEW_ATTACK_BURST_FRAMES = 24;
 
-// Character Select stage cycling keys (previous / next through all 7 stages)
+// Character Select stage cycling keys (previous / next through all 10 stages)
 const STAGE_PREV_KEYS = new Set(['BracketLeft', 'KeyQ', 'PageUp', 'Comma']);
 const STAGE_NEXT_KEYS = new Set(['BracketRight', 'KeyE', 'PageDown', 'Period']);
 
@@ -105,6 +125,9 @@ class NeonBreakerApp {
   private moveListTab: 0 | 1 = 0;
   private moveListFighter: FighterId = 'kael';
   private moveListReturnScreen: ScreenMode = 'select';
+
+  // Title screen featured-pair rotation (driven by the render loop, no timers)
+  private titleRot: TitleRotation | null = null;
   private menuFocusIndex = 0;
 
   private state: GameState;
@@ -112,6 +135,11 @@ class NeonBreakerApp {
   private matchEndFrames = 0;
   /** Active Arcade map travel cutscene (between a ladder win and the next fight). */
   private travel: ArcadeMapScene | null = null;
+
+  /** Online multiplayer UI (lazy-loaded; null while offline play is the only thing running). */
+  private onlineHub: { dispose(): void } | null = null;
+  private onlineFight: FightConfig | null = null;
+  private shellEl!: HTMLElement;
 
   private accumulatorMs = 0;
   private lastTimestamp = 0;
@@ -129,6 +157,7 @@ class NeonBreakerApp {
     const stickKnobEl = requireEl<HTMLElement>('touch-stick-knob');
     const buttonsZoneEl = requireEl<HTMLElement>('touch-buttons-zone');
 
+    this.shellEl = shellEl;
     this.audio = new ArcadeAudio();
     this.renderer = new ArcadeRenderer(canvas);
 
@@ -166,6 +195,7 @@ class NeonBreakerApp {
         if (!this.preloadReady) return;
         this.audio.unlock();
         this.audio.playUiConfirm();
+        pulseHaptic('select');
         this.mode = m;
         this.input.setMode(m);
         this.activeSelectSlot = 0;
@@ -174,6 +204,7 @@ class NeonBreakerApp {
         this.refreshAttractStageState();
         this.syncUi();
       },
+      onOpenOnline: () => this.openOnline(),
       onBackToTitle: () => {
         this.cancelTravel();
         this.audio.unlock();
@@ -353,7 +384,7 @@ class NeonBreakerApp {
         }
         return;
       }
-      if (this.showMoveList) return;
+      if (this.showMoveList || this.onlineHub) return;
       if (this.screen === 'title' && this.preloadReady && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
         this.audio.unlock();
@@ -601,13 +632,108 @@ class NeonBreakerApp {
     ctx.restore();
   }
 
+  private applyTitleSide(canvas: HTMLCanvasElement, id: FighterId, tinted: boolean): void {
+    const art = canvas.closest<HTMLElement>('.splash-fighter-art');
+    if (!art) return;
+    const def = getFighterDef(id);
+    const tag = art.querySelector<HTMLElement>('.splash-fighter-tag');
+    if (tag) {
+      const text = `${def.name} · ${def.title}`;
+      tag.textContent = text;
+      tag.classList.toggle('is-long', text.length >= 18);
+    }
+    if (tinted) {
+      art.style.setProperty('--fx-accent', def.accentColor);
+      art.classList.add('has-accent');
+    } else {
+      art.style.removeProperty('--fx-accent');
+      art.classList.remove('has-accent');
+    }
+  }
+
+  private applyTitlePair(rot: TitleRotation): void {
+    const pair = getTitlePair(rot.index);
+    rot.left = pair.left;
+    rot.right = pair.right;
+    // The opening pair keeps the stock crimson/cyan styling.
+    const isStock = pair.left === 'kael' && pair.right === 'yumi';
+    this.applyTitleSide(rot.leftCanvas, pair.left, !isStock);
+    this.applyTitleSide(rot.rightCanvas, pair.right, !isStock);
+  }
+
+  private setTitleSwapClass(rot: TitleRotation, cls: 'swap-out' | 'swap-in' | null): void {
+    for (const c of [rot.leftCanvas, rot.rightCanvas]) {
+      const art = c.closest<HTMLElement>('.splash-fighter-art');
+      if (!art) continue;
+      art.classList.remove('swap-out', 'swap-in');
+      if (cls) art.classList.add(cls);
+    }
+  }
+
+  private clearTitleRotation(): void {
+    this.titleRot?.backdrop.dispose();
+    this.titleRot = null;
+  }
+
+  private updateTitleRotation(refs: ReturnType<ArcadeHud['getPreviewCanvases']>): void {
+    const left = refs.splashLeft;
+    const right = refs.splashRight;
+    if (!left || !right) {
+      this.clearTitleRotation();
+      return;
+    }
+    const now = performance.now();
+    let rot = this.titleRot;
+    // Splash DOM was (re)built: start fresh on the first pair.
+    if (!rot || rot.leftCanvas !== left || rot.rightCanvas !== right) {
+      this.clearTitleRotation();
+      const splashRoot = left.closest('#splash-screen') ?? left.ownerDocument;
+      rot = this.titleRot = {
+        backdrop: new TitleBackdrop(splashRoot, getTitleStageForPair(0).id),
+        leftCanvas: left,
+        rightCanvas: right,
+        index: 0,
+        left: 'kael',
+        right: 'yumi',
+        phase: 'idle',
+        phaseStartMs: now,
+        nextSwapMs: now + TITLE_ROTATION_INTERVAL_MS,
+      };
+      this.applyTitlePair(rot);
+      return;
+    }
+    if (rot.phase === 'idle' && now >= rot.nextSwapMs) {
+      rot.phase = 'out';
+      rot.phaseStartMs = now;
+      this.setTitleSwapClass(rot, 'swap-out');
+      rot.backdrop.show(getTitleStageForPair(rot.index + 1).id);
+    } else if (rot.phase === 'out' && now - rot.phaseStartMs >= TITLE_SWAP_OUT_MS) {
+      rot.index += 1;
+      this.applyTitlePair(rot);
+      rot.phase = 'in';
+      rot.phaseStartMs = now;
+      this.setTitleSwapClass(rot, 'swap-in');
+    } else if (rot.phase === 'in' && now - rot.phaseStartMs >= TITLE_SWAP_IN_MS) {
+      rot.phase = 'idle';
+      this.setTitleSwapClass(rot, null);
+      rot.nextSwapMs = now + TITLE_ROTATION_INTERVAL_MS;
+    }
+  }
+
   private renderLivePreviews(): void {
+    if (this.screen !== 'title' || this.showMoveList) {
+      this.clearTitleRotation();
+    }
     if (this.showMoveList) return;
     const refs = this.hud.getPreviewCanvases();
 
     if (this.screen === 'title') {
-      this.drawFighterPreview(refs.splashLeft, 'kael', 1, this.previewFrame, 'idle');
-      this.drawFighterPreview(refs.splashRight, 'yumi', -1, this.previewFrame + 18, 'idle');
+      this.updateTitleRotation(refs);
+      const rot = this.titleRot;
+      const leftId = rot?.left ?? 'kael';
+      const rightId = rot?.right ?? 'yumi';
+      this.drawFighterPreview(refs.splashLeft, leftId, 1, this.previewFrame, 'idle');
+      this.drawFighterPreview(refs.splashRight, rightId, -1, this.previewFrame + 18, 'idle');
       return;
     }
 
@@ -689,6 +815,7 @@ class NeonBreakerApp {
 
   private buildUiSnapshot(): UiConfigSnapshot {
     const showMatchEnd =
+      !this.onlineFight &&
       this.screen === 'playing' &&
       !this.travel &&
       !this.showMoveList &&
@@ -736,6 +863,7 @@ class NeonBreakerApp {
     return {
       screen: this.screen,
       mode: this.mode,
+      onlineTags: this.onlineFight?.tags,
       difficulty: this.difficulty,
       p1Fighter: this.p1Fighter,
       p2Fighter: this.p2Fighter,
@@ -793,7 +921,7 @@ class NeonBreakerApp {
     this.renderer.resetTransientVfx();
   }
 
-  /** Cycles the Stage Select choice through all 7 stages (keyboard / gamepad). */
+  /** Cycles the Stage Select choice through all 10 stages (keyboard / gamepad). */
   private cycleStage(delta: number): void {
     if (this.screen !== 'select' || this.showMoveList) return;
     this.audio.unlock();
@@ -1036,6 +1164,10 @@ class NeonBreakerApp {
   }
 
   private handleGamepadMenuAction(action: GamepadMenuAction): boolean {
+    if (this.onlineHub) {
+      if (action === 'start' && this.onlineFight) this.onlineFight.onEscape();
+      return true;
+    }
     if (this.travel) {
       if (action === 'confirm' || action === 'start') this.travel.skip();
       else if (action === 'back') this.returnToSelect();
@@ -1087,14 +1219,22 @@ class NeonBreakerApp {
       if (!this.preloadReady) return true;
       const items = this.getGamepadFocusableButtons();
       if (items.length === 0) return true;
-      if (action === 'left' || action === 'up') {
+      if (action === 'left') {
         this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
         this.audio.playUiSelect();
         this.applyGamepadFocus();
         return true;
       }
-      if (action === 'right' || action === 'down') {
+      if (action === 'right') {
         this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
+        this.audio.playUiSelect();
+        this.applyGamepadFocus();
+        return true;
+      }
+      if (action === 'up' || action === 'down') {
+        const rowStride = items.length >= 10 ? 5 : 1;
+        const delta = action === 'up' ? -rowStride : rowStride;
+        this.menuFocusIndex = (this.menuFocusIndex + delta + items.length) % items.length;
         this.audio.playUiSelect();
         this.applyGamepadFocus();
         return true;
@@ -1130,14 +1270,22 @@ class NeonBreakerApp {
       }
       const items = this.getGamepadFocusableButtons();
       if (items.length === 0) return true;
-      if (action === 'left' || action === 'up') {
+      if (action === 'left') {
         this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
         this.audio.playUiSelect();
         this.applyGamepadFocus();
         return true;
       }
-      if (action === 'right' || action === 'down') {
+      if (action === 'right') {
         this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
+        this.audio.playUiSelect();
+        this.applyGamepadFocus();
+        return true;
+      }
+      if (action === 'up' || action === 'down') {
+        const rowStride = items.length >= 10 ? 5 : 1;
+        const delta = action === 'up' ? -rowStride : rowStride;
+        this.menuFocusIndex = (this.menuFocusIndex + delta + items.length) % items.length;
         this.audio.playUiSelect();
         this.applyGamepadFocus();
         return true;
@@ -1211,7 +1359,97 @@ class NeonBreakerApp {
     return false;
   }
 
+  // ---------- Online multiplayer (lazy) ----------
+  private openOnline(): void {
+    if (!this.preloadReady || this.onlineHub) return;
+    this.audio.unlock();
+    this.audio.playUiConfirm();
+    pulseHaptic('select');
+    this.input.clearAllInputs();
+    this.onlineHub = { dispose: () => {} }; // reserve while the chunk loads
+    import('./multiplayer')
+      .then((mod) => {
+        if (!this.onlineHub) return;
+        this.onlineHub = mod.openOnline(this.createOnlineHost());
+      })
+      .catch(() => {
+        this.onlineHub = null;
+        this.showOnlineLoadError();
+      });
+  }
+
+  private showOnlineLoadError(): void {
+    const box = document.createElement('div');
+    box.setAttribute('role', 'alert');
+    box.style.cssText =
+      'position:absolute;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:rgba(4,6,14,.94);color:#f4f7ff;font:700 clamp(18px,3.4vw,26px) Impact,sans-serif;letter-spacing:.06em;text-align:center;padding:24px';
+    box.innerHTML = '<div>ONLINE IS UNAVAILABLE RIGHT NOW</div><div style="font:600 clamp(14px,2.6vw,18px) sans-serif;color:#9aa7c7">Offline modes still work.</div>';
+    const btn = document.createElement('button');
+    btn.textContent = 'BACK TO MENU';
+    btn.style.cssText =
+      'font:700 clamp(16px,3vw,22px) Impact,sans-serif;padding:12px 28px;border-radius:10px;border:2px solid #00e5ff;background:#0b1430;color:#fff;cursor:pointer';
+    btn.addEventListener('click', () => box.remove());
+    box.appendChild(btn);
+    this.shellEl.appendChild(box);
+  }
+
+  private createOnlineHost(): OnlineHost {
+    return {
+      root: this.shellEl,
+      audio: this.audio,
+      sampleLocalInput: () => this.input.samplePlayer1(),
+      beginFight: (cfg) => {
+        this.audio.unlock();
+        this.audio.resetClutch();
+        this.audio.startBgm();
+        this.onlineFight = cfg;
+        this.state = cfg.state;
+        this.stageId = cfg.state.stageId;
+        this.mode = 'vsCpu';
+        this.input.setMode('vsCpu');
+        this.input.clearAllInputs();
+        this.showMoveList = false;
+        this.matchEndFrames = 0;
+        this.screen = 'playing';
+        this.shellEl.classList.add('online-fight');
+        this.renderer.resetTransientVfx();
+        this.hud.resetDrainBars();
+        this.audio.playAnnouncerRound(this.state);
+        this.syncUi();
+        this.scheduleViewportAspectSync();
+      },
+      stepWith: (inputs) => this.advance(inputs, this.onlineFight?.slot ?? 0),
+      endFight: () => this.endOnlineFight(),
+      exit: () => {
+        this.endOnlineFight();
+        this.onlineHub = null;
+        this.syncUi();
+      },
+    };
+  }
+
+  private endOnlineFight(): void {
+    if (!this.onlineFight) return;
+    this.onlineFight = null;
+    this.shellEl.classList.remove('online-fight');
+    this.input.clearAllInputs();
+    this.audio.resetClutch();
+    this.audio.setMusicScene('menu');
+    this.mode = 'arcade';
+    this.input.setMode('arcade');
+    this.screen = 'title';
+    this.matchEndFrames = 0;
+    this.refreshAttractStageState();
+    this.hud.resetDrainBars();
+    this.syncUi();
+  }
+
   private handlePauseToggle(): void {
+    if (this.onlineFight) {
+      this.onlineFight.onEscape();
+      return;
+    }
+    if (this.onlineHub) return;
     if (this.travel) return;
     if (this.showMoveList) {
       this.closeMoveList();
@@ -1250,6 +1488,11 @@ class NeonBreakerApp {
       return;
     }
 
+    if (this.onlineFight && this.screen === 'playing') {
+      this.onlineFight.tick();
+      return;
+    }
+
     if (this.screen === 'paused' || this.showMoveList) {
       return;
     }
@@ -1262,13 +1505,29 @@ class NeonBreakerApp {
           ? computeAiInput(this.state, 1, this.aiState)
           : createEmptyInput();
 
+    this.advance([p1Input, p2Input]);
+  }
+
+  /** One engine step plus audio / haptics / render hooks (shared by offline and online fights). */
+  private advance(inputs: [InputState, InputState], superSlot: 0 | 1 = 0): void {
     const prevAudio = this.audio.captureSnapshot(this.state);
-    stepGame(this.state, [p1Input, p2Input]);
+    const prevCombo0 = this.state.fighters[0].comboCount;
+    const prevCombo1 = this.state.fighters[1].comboCount;
+    const prevPhase = this.state.phase;
+    stepGame(this.state, inputs);
     this.audio.handleStepEvents(prevAudio, this.state);
+    pulseCombatHaptics({
+      prevCombo0,
+      prevCombo1,
+      combo0: this.state.fighters[0].comboCount,
+      combo1: this.state.fighters[1].comboCount,
+      prevPhase,
+      phase: this.state.phase,
+    });
     this.renderer.ingestSimulationTick(this.state);
 
     // Show / glow the contextual touch SUPER button only while P1 meter is full
-    this.input.setSuperReady(this.state.fighters[0].superMeter >= MAX_SUPER_METER);
+    this.input.setSuperReady(this.state.fighters[superSlot].superMeter >= MAX_SUPER_METER);
 
     if (this.state.phase === 'matchEnd') {
       this.matchEndFrames += 1;
@@ -1300,7 +1559,13 @@ class NeonBreakerApp {
     }
 
     // Render crisp Canvas + update live HUD bars or live preview canvases
-    this.renderer.render(this.state);
+    const matchEndModalVisible =
+      this.screen === 'playing' &&
+      this.state.phase === 'matchEnd' &&
+      this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES;
+    this.renderer.render(this.state, {
+      suppressMatchEndBanner: matchEndModalVisible,
+    });
     if (this.screen === 'playing') {
       this.hud.updateFightHud(this.state, this.buildUiSnapshot());
     } else if (this.screen === 'title' || this.screen === 'select') {

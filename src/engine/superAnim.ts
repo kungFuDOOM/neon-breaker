@@ -11,7 +11,16 @@
 //     state.superFlashFrames counts down N..1. That maps to tl = -N..-1.
 //   - Once the freeze ends, tl = moveFrame (0..totalFrames-1).
 // So a super is one continuous timeline from -flashFrames to totalFrames-1.
+//
+// The flash is a full ~1 second (60 frame) dramatic load-up in three beats:
+//   Beat 1 (-60..-43): instant arena blackout, camera punch-zoom, inward energy vortex,
+//                      contracting vacuum shock-ring, ground cracking, rising rumble.
+//   Beat 2 (-42..-23): explosive power surge, cut-in banner whip-in & hold, concentric aura
+//                      rings and rising energy pillars.
+//   Beat 3 (-22..-1):  banner gone (fighter 100% visible), max-power coil, blinding core flare,
+//                      converging screen-wide speedlines, pre-release impact flash at -2 / -1.
 
+import { SUPER_FLASH_FRAMES } from './types';
 import type { Facing, FighterId, SpriteSheetKey } from './types';
 
 export type SuperStage = 'flash' | 'startup' | 'active' | 'finisher' | 'recovery';
@@ -138,6 +147,9 @@ export interface SuperVfxTuning {
   readonly reach: number;
   /** Rotation speed of orbiting VFX (radians per timeline frame). */
   readonly spinRate: number;
+  /** Local (facing-relative) point of the climactic finisher impact. */
+  readonly impactX: number;
+  readonly impactY: number;
 }
 
 export interface SuperChoreography {
@@ -154,6 +166,70 @@ export interface SuperChoreography {
   readonly finisherFrame: number;
   /** Frames the finisher burst takes to fully expand. */
   readonly burstFrames: number;
+}
+
+/** Load-up beat boundaries on the canonical 60-frame flash timeline. */
+export const SUPER_LOADUP_BEATS = {
+  /** Beat 1 start: blackout, punch-zoom, vortex, vacuum ring, ground cracks. */
+  blackout: -60,
+  /** Beat 2 start: power surge, cut-in banner, aura rings, energy pillars. */
+  surge: -42,
+  /** Beat 3 start: banner gone, max-power climax, converging speedlines, core flare. */
+  climax: -22,
+  /** Pre-release impact flash frames (-2, -1) right before time snaps back. */
+  releaseFlash: -2,
+} as const;
+
+/** Cut-in banner timing inside beat 2 (canonical frames). */
+export const SUPER_BANNER_IN_FRAMES = 5;
+export const SUPER_BANNER_OUT_FRAMES = 4;
+/** Frames after the freeze during which the release eruption plays. */
+export const SUPER_RELEASE_FRAMES = 12;
+
+/** Deterministic load-up sample (all channels 0..1 unless noted). */
+export interface SuperLoadup {
+  /** True while inside the super freeze. */
+  active: boolean;
+  /** 0 = not loading, 1..3 = beat. */
+  beat: 0 | 1 | 2 | 3;
+  beatProgress: number;
+  /** Canonical frames since activation (0..59). */
+  elapsed: number;
+  /** Arena blackout strength. */
+  blackout: number;
+  /** Deep edge vignette. */
+  vignette: number;
+  /** Camera punch-zoom kick (slams in on beat 1, re-kicks on the surge and the release). */
+  punch: number;
+  /** Inward-sucking energy vortex. */
+  vortex: number;
+  /** Vacuum shock-ring contraction (0 = wide, 1 = collapsed onto the fighter). */
+  vacuumRing: number;
+  /** Ground crack growth beneath the fighter. */
+  crack: number;
+  /** Rising tension rumble across the whole load-up. */
+  rumble: number;
+  /** Explosive power surge burst at the start of beat 2 (1 -> 0). */
+  surge: number;
+  /** Cut-in banner whip-in (0 -> 1). */
+  bannerIn: number;
+  /** Cut-in banner whip-off (0 -> 1; 1 = fully off-screen). */
+  bannerOut: number;
+  bannerVisible: boolean;
+  /** Expanding concentric aura rings. */
+  auraRings: number;
+  /** Rising energy pillars. */
+  pillars: number;
+  /** Beat 3 climax progress. */
+  climax: number;
+  /** Converging screen-wide speedlines. */
+  converge: number;
+  /** Blinding core flare at the fighter's chest. */
+  coreFlare: number;
+  /** Glowing eyes / silhouette outline. */
+  eyeGlow: number;
+  /** Pre-release impact flash (0.55 at -2, 1 at -1). */
+  releaseFlash: number;
 }
 
 /** Mutable, reusable per-fighter sample (zero allocations per frame). */
@@ -222,6 +298,10 @@ export interface SuperAnimFrame {
   /** 0..1 burst expansion after finisherFrame. */
   burst: number;
   burstActive: boolean;
+  /** Load-up beat sample (inactive after the freeze). */
+  load: SuperLoadup;
+  /** 0..1 release eruption right after the freeze snaps back (1 at tl 0, fading out). */
+  release: number;
 }
 
 export interface SuperGhost {
@@ -360,10 +440,12 @@ const KAEL_HELIX_END = key(14, -8, 0.0, -0.08, 1.03, 1.02);
 const KAEL_METEOR_TOP = key(6, -36, -0.12, 0.04, 0.92, 1.16);
 const KAEL_DETONATE_END = key(4, -10, -0.04, 0, 1.0, 1.04);
 
+const KAEL_OVERLOAD = key(-14, 9, -0.07, 0.12, 1.1, 0.88);
+
 const KAEL: SuperChoreography = {
   fighterId: 'kael',
   moveName: 'INFERNO METEOR',
-  flashFrames: 28,
+  flashFrames: SUPER_FLASH_FRAMES,
   totalFrames: 52,
   palette: {
     primary: '#facc15',
@@ -372,42 +454,55 @@ const KAEL: SuperChoreography = {
     accent: '#ff5a1f',
     shadow: '#1a0802',
   },
-  vfx: { ringCount: 3, particleCount: 12, burstRadius: 150, reach: 150, spinRate: 0.16 },
+  vfx: { ringCount: 3, particleCount: 16, burstRadius: 210, reach: 170, spinRate: 0.16, impactX: 104, impactY: -176 },
   phases: [
     phase({
       name: 'solar-coil',
-      start: -28,
-      end: -14,
+      start: SUPER_LOADUP_BEATS.blackout,
+      end: SUPER_LOADUP_BEATS.surge,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: NEUTRAL,
       to: KAEL_COIL,
-      cam: cam(1.24, 10, -118, 0.2),
-      shake: 0.5,
+      cam: cam(1.36, 6, -116, 0.34),
+      shake: 1.5,
     }),
     phase({
       name: 'chakra-ignite',
-      start: -14,
-      end: -4,
+      start: SUPER_LOADUP_BEATS.surge,
+      end: SUPER_LOADUP_BEATS.climax,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: KAEL_COIL,
       to: KAEL_IGNITE,
       jitter: square(1.5, 0, 0, 2),
-      cam: cam(1.3, 6, -122, 0.2),
-      shake: 1.5,
+      cam: cam(1.24, 10, -128, 0.14),
+      shake: 3,
     }),
     phase({
-      name: 'flare-release',
-      start: -4,
-      end: 0,
+      name: 'inferno-overload',
+      start: SUPER_LOADUP_BEATS.climax,
+      end: -3,
       stage: 'flash',
       poses: [pose('attacks', 3)],
       from: KAEL_IGNITE,
       to: KAEL_RELEASE,
       ease: 'in',
-      cam: cam(1.34, 0, -110, 0.24),
-      shake: 2,
+      jitter: square(2, 0, 0, 1),
+      cam: cam(1.32, 0, -114, 0.2),
+      shake: 4,
+    }),
+    phase({
+      name: 'flare-release',
+      start: -3,
+      end: 0,
+      stage: 'flash',
+      poses: [pose('attacks', 3)],
+      from: KAEL_RELEASE,
+      to: KAEL_OVERLOAD,
+      ease: 'in',
+      cam: cam(1.36, 0, -110, 0.3),
+      shake: 5.5,
     }),
     phase({
       name: 'plasma-dash',
@@ -537,10 +632,12 @@ const YUMI_BLOSSOM_START = key(28, -6, 0.1, -0.3, 1.18, 0.9);
 const YUMI_BLOSSOM_END = key(14, 0, 0.04, -0.1, 1.04, 0.98);
 const YUMI_SHEATHE = key(4, 2, -0.03, 0.04, 1.02, 0.97);
 
+const YUMI_DRAW = key(-10, 11, 0.05, 0.09, 1.08, 0.86);
+
 const YUMI: SuperChoreography = {
   fighterId: 'yumi',
   moveName: 'CYBER TEMPEST',
-  flashFrames: 28,
+  flashFrames: SUPER_FLASH_FRAMES,
   totalFrames: 55,
   palette: {
     primary: '#00e5ff',
@@ -549,39 +646,42 @@ const YUMI: SuperChoreography = {
     accent: '#ff7ad9',
     shadow: '#04081a',
   },
-  vfx: { ringCount: 4, particleCount: 14, burstRadius: 140, reach: 210, spinRate: 0.09 },
+  vfx: { ringCount: 4, particleCount: 18, burstRadius: 200, reach: 230, spinRate: 0.09, impactX: 150, impactY: -128 },
   phases: [
     phase({
       name: 'iaido-crouch',
-      start: -28,
-      end: -16,
+      start: SUPER_LOADUP_BEATS.blackout,
+      end: SUPER_LOADUP_BEATS.surge,
       stage: 'flash',
       poses: [pose('attacks', 3)],
       from: NEUTRAL,
       to: YUMI_CROUCH,
-      cam: cam(1.24, 30, -90, 0.2),
+      cam: cam(1.36, 20, -96, 0.34),
+      shake: 1,
     }),
     phase({
       name: 'reticle-lock',
-      start: -16,
-      end: -5,
+      start: SUPER_LOADUP_BEATS.surge,
+      end: SUPER_LOADUP_BEATS.climax,
       stage: 'flash',
       poses: [pose('attacks', 3)],
       from: YUMI_CROUCH,
       to: YUMI_LOCK,
-      cam: cam(1.3, 40, -92, 0.2),
-      shake: 0.5,
+      cam: cam(1.24, 40, -104, 0.14),
+      shake: 2,
     }),
     phase({
       name: 'blade-glint',
-      start: -5,
+      start: SUPER_LOADUP_BEATS.climax,
       end: 0,
       stage: 'flash',
       poses: [pose('attacks', 3)],
       from: YUMI_LOCK,
-      to: YUMI_LOCK,
-      cam: cam(1.34, 36, -96, 0.24),
-      shake: 1,
+      to: YUMI_DRAW,
+      ease: 'in',
+      jitter: square(1, 0, 0, 1),
+      cam: cam(1.34, 36, -98, 0.22),
+      shake: 3,
     }),
     phase({
       name: 'flash-step',
@@ -686,10 +786,12 @@ const GAIUS_FISSURE_END = key(14, 4, 0.06, -0.12, 1.1, 0.92);
 const GAIUS_UPPER_TOP = key(8, -22, -0.14, 0.06, 0.94, 1.16);
 const GAIUS_SHATTER_END = key(4, -4, -0.04, 0.02, 1.02, 1.02);
 
+const GAIUS_COIL = key(-6, 4, -0.08, 0.08, 1.12, 0.94);
+
 const GAIUS: SuperChoreography = {
   fighterId: 'gaius',
   moveName: 'EARTHSHAKER',
-  flashFrames: 28,
+  flashFrames: SUPER_FLASH_FRAMES,
   totalFrames: 56,
   palette: {
     primary: '#e63946',
@@ -698,31 +800,44 @@ const GAIUS: SuperChoreography = {
     accent: '#ff6a00',
     shadow: '#160604',
   },
-  vfx: { ringCount: 4, particleCount: 14, burstRadius: 170, reach: 320, spinRate: 0.05 },
+  vfx: { ringCount: 5, particleCount: 18, burstRadius: 230, reach: 340, spinRate: 0.05, impactX: 60, impactY: -150 },
   phases: [
     phase({
       name: 'oni-roar',
-      start: -28,
-      end: -12,
+      start: SUPER_LOADUP_BEATS.blackout,
+      end: SUPER_LOADUP_BEATS.surge,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: NEUTRAL,
       to: GAIUS_ROAR,
       jitter: square(2, 0, 0, 2),
-      cam: cam(1.22, 0, -96, 0.2),
-      shake: 3,
+      cam: cam(1.34, 0, -100, 0.34),
+      shake: 4,
     }),
     phase({
       name: 'superheat-vent',
-      start: -12,
-      end: 0,
+      start: SUPER_LOADUP_BEATS.surge,
+      end: SUPER_LOADUP_BEATS.climax,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: GAIUS_ROAR,
       to: GAIUS_HEAT,
       jitter: square(2.5, 1, 0, 2),
-      cam: cam(1.28, 0, -90, 0.2),
-      shake: 4.5,
+      cam: cam(1.24, 0, -116, 0.14),
+      shake: 5,
+    }),
+    phase({
+      name: 'magma-overload',
+      start: SUPER_LOADUP_BEATS.climax,
+      end: 0,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: GAIUS_HEAT,
+      to: GAIUS_COIL,
+      ease: 'in',
+      jitter: square(3, 1, 0, 1),
+      cam: cam(1.32, 0, -98, 0.2),
+      shake: 6.5,
     }),
     phase({
       name: 'titan-raise',
@@ -847,10 +962,12 @@ const NYX_BEAM = key(-10, -28, -0.08, 0.08, 1.06, 0.96);
 const NYX_BEAM_END = key(-14, -26, -0.06, 0.06, 1.04, 0.98);
 const NYX_NOVA_END = key(-6, -16, -0.02, 0.02, 1.02, 1.0);
 
+const NYX_ASCEND = key(0, -30, -0.02, 0.02, 1.04, 1.04);
+
 const NYX: SuperChoreography = {
   fighterId: 'nyx',
   moveName: 'ORBITAL SINGULARITY',
-  flashFrames: 28,
+  flashFrames: SUPER_FLASH_FRAMES,
   totalFrames: 50,
   palette: {
     primary: '#c04dff',
@@ -859,30 +976,43 @@ const NYX: SuperChoreography = {
     accent: '#ff5ad1',
     shadow: '#07021a',
   },
-  vfx: { ringCount: 6, particleCount: 16, burstRadius: 180, reach: 520, spinRate: 0.12 },
+  vfx: { ringCount: 8, particleCount: 20, burstRadius: 250, reach: 900, spinRate: 0.12, impactX: 170, impactY: -132 },
   phases: [
     phase({
       name: 'astral-lotus',
-      start: -28,
-      end: -12,
+      start: SUPER_LOADUP_BEATS.blackout,
+      end: SUPER_LOADUP_BEATS.surge,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: NEUTRAL,
       to: NYX_LOTUS,
       jitter: sine(0, 3, 0, 16),
-      cam: cam(1.24, 10, -140, 0.2),
+      cam: cam(1.34, 10, -140, 0.34),
+      shake: 0.5,
     }),
     phase({
       name: 'constellation-weave',
-      start: -12,
-      end: 0,
+      start: SUPER_LOADUP_BEATS.surge,
+      end: SUPER_LOADUP_BEATS.climax,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: NYX_LOTUS,
       to: NYX_CONSTELLATION,
       jitter: sine(0, 3, 0, 16),
-      cam: cam(1.3, 10, -150, 0.2),
-      shake: 0.5,
+      cam: cam(1.24, 10, -154, 0.14),
+      shake: 1,
+    }),
+    phase({
+      name: 'eclipse-ascension',
+      start: SUPER_LOADUP_BEATS.climax,
+      end: 0,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: NYX_CONSTELLATION,
+      to: NYX_ASCEND,
+      jitter: sine(0, 2, 0, 12),
+      cam: cam(1.32, 10, -158, 0.2),
+      shake: 2,
     }),
     phase({
       name: 'void-rift',
@@ -986,10 +1116,12 @@ const KAGE_VORTEX_END = key(8, -2, 0.02, -0.1, 1.04, 0.98);
 const KAGE_ECLIPSE = key(26, -10, 0.12, -0.3, 1.2, 0.88);
 const KAGE_ECLIPSE_END = key(14, 0, 0.04, -0.12, 1.06, 0.96);
 
+const KAGE_DOMAIN = key(-2, 6, -0.01, 0.04, 1.04, 0.94);
+
 const KAGE: SuperChoreography = {
   fighterId: 'kage',
   moveName: 'PHANTOM MIRAGE',
-  flashFrames: 28,
+  flashFrames: SUPER_FLASH_FRAMES,
   totalFrames: 54,
   palette: {
     primary: '#10ff88',
@@ -998,29 +1130,42 @@ const KAGE: SuperChoreography = {
     accent: '#b8ffdf',
     shadow: '#03100a',
   },
-  vfx: { ringCount: 8, particleCount: 12, burstRadius: 170, reach: 260, spinRate: 0.32 },
+  vfx: { ringCount: 8, particleCount: 18, burstRadius: 230, reach: 380, spinRate: 0.32, impactX: 140, impactY: -132 },
   phases: [
     phase({
       name: 'kuji-in-seal',
-      start: -28,
-      end: -10,
+      start: SUPER_LOADUP_BEATS.blackout,
+      end: SUPER_LOADUP_BEATS.surge,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: NEUTRAL,
       to: KAGE_SEAL,
       jitter: square(1, 0, 0, 3),
-      cam: cam(1.26, 0, -110, 0.2),
+      cam: cam(1.36, 0, -110, 0.34),
+      shake: 0.5,
+    }),
+    phase({
+      name: 'shadow-domain',
+      start: SUPER_LOADUP_BEATS.surge,
+      end: SUPER_LOADUP_BEATS.climax,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: KAGE_SEAL,
+      to: KAGE_DOMAIN,
+      cam: cam(1.24, 0, -118, 0.14),
+      shake: 1.5,
     }),
     phase({
       name: 'smoke-burst',
-      start: -10,
+      start: SUPER_LOADUP_BEATS.climax,
       end: 0,
       stage: 'flash',
       poses: [pose('specials', 0)],
-      from: KAGE_SEAL,
+      from: KAGE_DOMAIN,
       to: KAGE_SMOKE,
-      cam: cam(1.3, 0, -104, 0.22),
-      shake: 1,
+      ease: 'in',
+      cam: cam(1.32, 0, -104, 0.22),
+      shake: 2.5,
     }),
     phase({
       name: 'vanish',
@@ -1133,10 +1278,12 @@ const RAJA_KNEE_END = key(24, -14, 0.1, -0.24, 1.16, 0.9);
 const RAJA_METEOR = key(10, -6, -0.12, 0.04, 0.92, 1.14);
 const RAJA_METEOR_END = key(14, -4, 0.1, -0.1, 1.06, 0.96);
 
+const RAJA_SPIRIT = key(-2, 4, 0, 0.04, 1.06, 0.96);
+
 const RAJA: SuperChoreography = {
   fighterId: 'raja',
   moveName: "EMPEROR'S NINE-LIMB FURY",
-  flashFrames: 28,
+  flashFrames: SUPER_FLASH_FRAMES,
   totalFrames: 58,
   palette: {
     primary: '#ff9500',
@@ -1145,30 +1292,44 @@ const RAJA: SuperChoreography = {
     accent: '#ffd23f',
     shadow: '#1e0404',
   },
-  vfx: { ringCount: 9, particleCount: 12, burstRadius: 160, reach: 170, spinRate: 0.42 },
+  vfx: { ringCount: 9, particleCount: 16, burstRadius: 220, reach: 190, spinRate: 0.42, impactX: 92, impactY: -200 },
   phases: [
     phase({
       name: 'wai-kru',
-      start: -28,
-      end: -12,
+      start: SUPER_LOADUP_BEATS.blackout,
+      end: SUPER_LOADUP_BEATS.surge,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: NEUTRAL,
       to: RAJA_WAI,
       jitter: sine(3, 0, 0.04, 14),
-      cam: cam(1.24, 0, -112, 0.2),
+      cam: cam(1.34, 0, -112, 0.34),
+      shake: 1,
     }),
     phase({
-      name: 'tiger-stance',
-      start: -12,
-      end: 0,
+      name: 'tiger-spirit',
+      start: SUPER_LOADUP_BEATS.surge,
+      end: SUPER_LOADUP_BEATS.climax,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: RAJA_WAI,
+      to: RAJA_SPIRIT,
+      jitter: sine(2, 0, 0.03, 10),
+      cam: cam(1.22, 0, -140, 0.14),
+      shake: 2.5,
+    }),
+    phase({
+      name: 'tiger-stance',
+      start: SUPER_LOADUP_BEATS.climax,
+      end: 0,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: RAJA_SPIRIT,
       to: RAJA_TIGER,
+      ease: 'in',
       jitter: square(1.5, 0, 0, 2),
-      cam: cam(1.3, 0, -108, 0.22),
-      shake: 1.5,
+      cam: cam(1.32, 0, -108, 0.22),
+      shake: 3.5,
     }),
     phase({
       name: 'tiger-stalk',
@@ -1295,10 +1456,12 @@ const KURO_JUDGMENT = key(18, -30, 0.2, -0.16, 1.06, 1.06);
 const KURO_JUDGMENT_END = key(14, 6, 0.16, -0.12, 1.12, 0.88);
 const KURO_FADE_END = key(6, 2, 0.04, -0.04, 1.03, 0.98);
 
+const KURO_COIL = key(-8, 7, 0.05, 0.08, 1.09, 0.91);
+
 const KUROGANE: SuperChoreography = {
   fighterId: 'kurogane',
   moveName: 'ECLIPSE JUDGMENT',
-  flashFrames: 28,
+  flashFrames: SUPER_FLASH_FRAMES,
   totalFrames: 61,
   palette: {
     primary: '#ff1e42',
@@ -1307,30 +1470,43 @@ const KUROGANE: SuperChoreography = {
     accent: '#ff6a00',
     shadow: '#0a0206',
   },
-  vfx: { ringCount: 5, particleCount: 10, burstRadius: 200, reach: 420, spinRate: 0.06 },
+  vfx: { ringCount: 5, particleCount: 14, burstRadius: 260, reach: 460, spinRate: 0.06, impactX: 96, impactY: -150 },
   phases: [
     phase({
       name: 'eclipse-domain',
-      start: -28,
-      end: -12,
+      start: SUPER_LOADUP_BEATS.blackout,
+      end: SUPER_LOADUP_BEATS.surge,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: NEUTRAL,
       to: KURO_DOMAIN,
-      cam: cam(1.22, 0, -128, 0.18),
-      shake: 1,
+      cam: cam(1.34, 0, -128, 0.34),
+      shake: 2,
     }),
     phase({
       name: 'odachi-unsheathe',
-      start: -12,
-      end: 0,
+      start: SUPER_LOADUP_BEATS.surge,
+      end: SUPER_LOADUP_BEATS.climax,
       stage: 'flash',
       poses: [pose('specials', 3)],
       from: KURO_DOMAIN,
       to: KURO_UNSHEATHE,
       jitter: square(2, 0, 0, 2),
-      cam: cam(1.3, 10, -120, 0.22),
-      shake: 2.5,
+      cam: cam(1.24, 10, -134, 0.14),
+      shake: 3.5,
+    }),
+    phase({
+      name: 'thruster-ignite',
+      start: SUPER_LOADUP_BEATS.climax,
+      end: 0,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: KURO_UNSHEATHE,
+      to: KURO_COIL,
+      ease: 'in',
+      jitter: square(2.5, 0, 0, 1),
+      cam: cam(1.32, 10, -122, 0.22),
+      shake: 4.5,
     }),
     phase({
       name: 'thruster-draw',
@@ -1437,6 +1613,429 @@ const KUROGANE: SuperChoreography = {
   burstFrames: 12,
 };
 
+// ---------------------------------------------------------------------------
+// 8. VOLT - MEGAVOLT OVERLOAD
+// hitWindows 6-11 / 12-17 / 18-23 / 26-34, total 58.
+// ---------------------------------------------------------------------------
+const VOLT_COIL = key(-6, 5, 0.03, 0.05, 1.07, 0.92);
+const VOLT_SURGE = key(-10, 7, 0.04, 0.07, 1.09, 0.9);
+const VOLT_LOAD = key(-12, 8, 0.05, 0.09, 1.11, 0.89);
+const VOLT_RUSH = key(18, 2, 0.1, -0.2, 1.14, 0.92);
+const VOLT_BARRAGE_END = key(14, -4, 0.04, -0.1, 1.08, 0.98);
+const VOLT_LEAP = key(10, -32, -0.06, 0.04, 0.95, 1.12);
+const VOLT_DROP_END = key(18, 6, 0.14, -0.14, 1.14, 0.88);
+
+const VOLT: SuperChoreography = {
+  fighterId: 'volt',
+  moveName: 'MEGAVOLT OVERLOAD',
+  flashFrames: SUPER_FLASH_FRAMES,
+  totalFrames: 58,
+  palette: {
+    primary: '#00f5d4',
+    secondary: '#39ff14',
+    hot: '#ecfeff',
+    accent: '#38bdf8',
+    shadow: '#031317',
+  },
+  vfx: { ringCount: 4, particleCount: 16, burstRadius: 230, reach: 260, spinRate: 0.18, impactX: 88, impactY: -132 },
+  phases: [
+    phase({
+      name: 'coil-charge',
+      start: SUPER_LOADUP_BEATS.blackout,
+      end: SUPER_LOADUP_BEATS.surge,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: NEUTRAL,
+      to: VOLT_COIL,
+      cam: cam(1.34, 4, -122, 0.34),
+      shake: 2,
+    }),
+    phase({
+      name: 'arc-surge',
+      start: SUPER_LOADUP_BEATS.surge,
+      end: SUPER_LOADUP_BEATS.climax,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: VOLT_COIL,
+      to: VOLT_SURGE,
+      jitter: square(2, 0, 0, 2),
+      cam: cam(1.24, 10, -128, 0.14),
+      shake: 3.5,
+    }),
+    phase({
+      name: 'storm-climax',
+      start: SUPER_LOADUP_BEATS.climax,
+      end: 0,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: VOLT_SURGE,
+      to: VOLT_LOAD,
+      ease: 'in',
+      jitter: square(2.5, 0, 0, 1),
+      cam: cam(1.32, 6, -118, 0.22),
+      shake: 4.5,
+    }),
+    phase({
+      name: 'turbine-rush',
+      start: 0,
+      end: 6,
+      stage: 'startup',
+      poses: [pose('specials', 2)],
+      from: VOLT_LOAD,
+      to: VOLT_RUSH,
+      ease: 'in',
+      ghosts: 3,
+      ghostSpacing: 20,
+      ghostAlpha: 0.54,
+      cam: cam(1.18, 52, -112),
+      shake: 2,
+      darken: 0.5,
+    }),
+    phase({
+      name: 'volt-barrage',
+      start: 6,
+      end: 24,
+      stage: 'active',
+      poses: [pose('specials', 0), pose('attacks', 1), pose('specials', 1)],
+      poseHold: 6,
+      from: VOLT_RUSH,
+      to: VOLT_BARRAGE_END,
+      ease: 'linear',
+      snap: 16,
+      ghosts: 5,
+      ghostSpacing: 28,
+      ghostAlpha: 0.64,
+      cam: cam(1.14, 72, -118),
+      shake: 4,
+      darken: 0.62,
+    }),
+    phase({
+      name: 'gigavolt-drop',
+      start: 24,
+      end: 38,
+      stage: 'finisher',
+      poses: [pose('specials', 1), pose('attacks', 1)],
+      poseHold: 7,
+      from: VOLT_LEAP,
+      to: VOLT_DROP_END,
+      ease: 'snap',
+      ghosts: 5,
+      ghostSpacing: 8,
+      ghostLift: -14,
+      ghostAlpha: 0.68,
+      cam: cam(1.28, 64, -138, 0.2),
+      shake: 8,
+      darken: 0.76,
+    }),
+    phase({
+      name: 'ground-settle',
+      start: 38,
+      end: 58,
+      stage: 'recovery',
+      poses: [pose('specials', 3), pose('idle', 0)],
+      poseHold: 10,
+      from: VOLT_DROP_END,
+      to: NEUTRAL,
+      cam: cam(1.05, 24, -112, 0.1),
+      darken: 0.22,
+    }),
+  ],
+  strikes: [
+    strike(6, -0.08, 175, 44, -124, 1, 6),
+    strike(12, 0.1, 185, 48, -118, -1, 6),
+    strike(18, -0.35, 195, 46, -136, 1, 7),
+    strike(26, 0.25, 240, 82, -132, 1, 12),
+  ],
+  impacts: [
+    impact(18, 'white', 0.6, 2, 'hit'),
+    impact(26, 'flash', 1, 4, 'hit'),
+  ],
+  finisherFrame: 26,
+  burstFrames: 12,
+};
+
+// ---------------------------------------------------------------------------
+// 9. HANA - ABSOLUTE ZERO BLOSSOM
+// hitWindows 6-11 / 12-17 / 18-23 / 25-33, total 56.
+// ---------------------------------------------------------------------------
+const HANA_STANCE = key(-4, 3, -0.02, 0.03, 1.03, 0.96);
+const HANA_VEIL = key(-7, 5, -0.03, 0.05, 1.05, 0.94);
+const HANA_COIL = key(-10, 6, -0.04, 0.07, 1.06, 0.93);
+const HANA_SKATE = key(20, 2, 0.08, -0.22, 1.12, 0.93);
+const HANA_FLURRY_END = key(16, -4, 0.04, -0.12, 1.06, 0.98);
+const HANA_SPIRE = key(10, -30, -0.08, 0.04, 0.95, 1.12);
+const HANA_SHATTER_END = key(14, 4, 0.1, -0.1, 1.08, 0.92);
+
+const HANA: SuperChoreography = {
+  fighterId: 'hana',
+  moveName: 'ABSOLUTE ZERO BLOSSOM',
+  flashFrames: SUPER_FLASH_FRAMES,
+  totalFrames: 56,
+  palette: {
+    primary: '#7dd3fc',
+    secondary: '#c084fc',
+    hot: '#f0f9ff',
+    accent: '#38bdf8',
+    shadow: '#081229',
+  },
+  vfx: { ringCount: 4, particleCount: 16, burstRadius: 235, reach: 300, spinRate: 0.12, impactX: 94, impactY: -144 },
+  phases: [
+    phase({
+      name: 'frost-stance',
+      start: SUPER_LOADUP_BEATS.blackout,
+      end: SUPER_LOADUP_BEATS.surge,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: NEUTRAL,
+      to: HANA_STANCE,
+      cam: cam(1.34, 4, -122, 0.34),
+      shake: 1.5,
+    }),
+    phase({
+      name: 'aurora-veil',
+      start: SUPER_LOADUP_BEATS.surge,
+      end: SUPER_LOADUP_BEATS.climax,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: HANA_STANCE,
+      to: HANA_VEIL,
+      jitter: sine(1.5, 1, 0, 4),
+      cam: cam(1.24, 8, -128, 0.14),
+      shake: 2.5,
+    }),
+    phase({
+      name: 'blossom-climax',
+      start: SUPER_LOADUP_BEATS.climax,
+      end: 0,
+      stage: 'flash',
+      poses: [pose('specials', 0)],
+      from: HANA_VEIL,
+      to: HANA_COIL,
+      ease: 'in',
+      jitter: square(2, 0, 0, 1),
+      cam: cam(1.32, 6, -118, 0.22),
+      shake: 4,
+    }),
+    phase({
+      name: 'glacier-skate',
+      start: 0,
+      end: 6,
+      stage: 'startup',
+      poses: [pose('specials', 2)],
+      from: HANA_COIL,
+      to: HANA_SKATE,
+      ease: 'in',
+      ghosts: 4,
+      ghostSpacing: 24,
+      ghostAlpha: 0.56,
+      cam: cam(1.18, 60, -110),
+      shake: 1.5,
+      darken: 0.48,
+    }),
+    phase({
+      name: 'lotus-flurry',
+      start: 6,
+      end: 24,
+      stage: 'active',
+      poses: [pose('attacks', 0), pose('attacks', 3), pose('specials', 2)],
+      poseHold: 6,
+      from: HANA_SKATE,
+      to: HANA_FLURRY_END,
+      ease: 'linear',
+      snap: 15,
+      ghosts: 5,
+      ghostSpacing: 30,
+      ghostAlpha: 0.62,
+      cam: cam(1.14, 78, -118),
+      shake: 3,
+      darken: 0.6,
+    }),
+    phase({
+      name: 'zero-shatter',
+      start: 24,
+      end: 37,
+      stage: 'finisher',
+      poses: [pose('specials', 1), pose('attacks', 3)],
+      poseHold: 7,
+      from: HANA_SPIRE,
+      to: HANA_SHATTER_END,
+      ease: 'snap',
+      ghosts: 5,
+      ghostSpacing: 10,
+      ghostLift: 14,
+      ghostAlpha: 0.66,
+      cam: cam(1.28, 64, -148, 0.2),
+      shake: 7,
+      darken: 0.74,
+    }),
+    phase({
+      name: 'frost-poise',
+      start: 37,
+      end: 56,
+      stage: 'recovery',
+      poses: [pose('specials', 3), pose('idle', 0)],
+      poseHold: 10,
+      from: HANA_SHATTER_END,
+      to: NEUTRAL,
+      cam: cam(1.04, 24, -112, 0.1),
+      darken: 0.2,
+    }),
+  ],
+  strikes: [
+    strike(6, -0.06, 210, 48, -116, 1, 6),
+    strike(12, 0.12, 225, 52, -124, -1, 6),
+    strike(18, -0.28, 235, 54, -134, 1, 7),
+    strike(25, -0.78, 280, 92, -144, 1, 12),
+  ],
+  impacts: [
+    impact(18, 'white', 0.6, 2, 'hit'),
+    impact(25, 'flash', 1, 4, 'hit'),
+  ],
+  finisherFrame: 25,
+  burstFrames: 12,
+};
+
+// ---------------------------------------------------------------------------
+// 10. REXX - AMATERASU OVERDRIVE
+// hitWindows 6-11 / 12-17 / 18-23 / 26-34, total 58.
+// ---------------------------------------------------------------------------
+const REXX_SHEATHE = key(-6, 4, 0.03, 0.05, 1.05, 0.94);
+const REXX_FLARE = key(-9, 6, 0.04, 0.07, 1.07, 0.92);
+const REXX_IGNITE = key(-12, 7, 0.05, 0.09, 1.09, 0.91);
+const REXX_DASH = key(22, 2, 0.1, -0.24, 1.14, 0.92);
+const REXX_CUTS_END = key(16, -4, 0.05, -0.14, 1.08, 0.97);
+const REXX_RISE = key(12, -30, -0.08, 0.05, 0.96, 1.12);
+const REXX_CLEAVE_END = key(18, 5, 0.14, -0.14, 1.12, 0.9);
+
+const REXX: SuperChoreography = {
+  fighterId: 'rexx',
+  moveName: 'AMATERASU OVERDRIVE',
+  flashFrames: SUPER_FLASH_FRAMES,
+  totalFrames: 58,
+  palette: {
+    primary: '#ff5722',
+    secondary: '#ffd54f',
+    hot: '#fff8dc',
+    accent: '#ff9100',
+    shadow: '#1a0604',
+  },
+  vfx: { ringCount: 4, particleCount: 16, burstRadius: 245, reach: 320, spinRate: 0.14, impactX: 90, impactY: -136 },
+  phases: [
+    phase({
+      name: 'solar-sheathe',
+      start: SUPER_LOADUP_BEATS.blackout,
+      end: SUPER_LOADUP_BEATS.surge,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: NEUTRAL,
+      to: REXX_SHEATHE,
+      cam: cam(1.34, 6, -122, 0.34),
+      shake: 2,
+    }),
+    phase({
+      name: 'corona-flare',
+      start: SUPER_LOADUP_BEATS.surge,
+      end: SUPER_LOADUP_BEATS.climax,
+      stage: 'flash',
+      poses: [pose('specials', 3)],
+      from: REXX_SHEATHE,
+      to: REXX_FLARE,
+      jitter: square(1.5, 0, 0, 2),
+      cam: cam(1.24, 10, -128, 0.14),
+      shake: 3.5,
+    }),
+    phase({
+      name: 'eclipse-ignite',
+      start: SUPER_LOADUP_BEATS.climax,
+      end: 0,
+      stage: 'flash',
+      poses: [pose('specials', 0)],
+      from: REXX_FLARE,
+      to: REXX_IGNITE,
+      ease: 'in',
+      jitter: square(2.2, 0, 0, 1),
+      cam: cam(1.32, 8, -118, 0.22),
+      shake: 4.5,
+    }),
+    phase({
+      name: 'ronin-dash',
+      start: 0,
+      end: 6,
+      stage: 'startup',
+      poses: [pose('specials', 2)],
+      from: REXX_IGNITE,
+      to: REXX_DASH,
+      ease: 'in',
+      ghosts: 4,
+      ghostSpacing: 24,
+      ghostAlpha: 0.56,
+      cam: cam(1.18, 56, -112),
+      shake: 2,
+      darken: 0.52,
+    }),
+    phase({
+      name: 'sunflare-cuts',
+      start: 6,
+      end: 24,
+      stage: 'active',
+      poses: [pose('specials', 2), pose('attacks', 3), pose('specials', 0)],
+      poseHold: 6,
+      from: REXX_DASH,
+      to: REXX_CUTS_END,
+      ease: 'linear',
+      snap: 16,
+      ghosts: 5,
+      ghostSpacing: 30,
+      ghostAlpha: 0.64,
+      cam: cam(1.14, 78, -118),
+      shake: 3.5,
+      darken: 0.62,
+    }),
+    phase({
+      name: 'amaterasu-cleave',
+      start: 24,
+      end: 38,
+      stage: 'finisher',
+      poses: [pose('specials', 1), pose('attacks', 3)],
+      poseHold: 7,
+      from: REXX_RISE,
+      to: REXX_CLEAVE_END,
+      ease: 'snap',
+      ghosts: 5,
+      ghostSpacing: 10,
+      ghostLift: 14,
+      ghostAlpha: 0.68,
+      cam: cam(1.28, 66, -142, 0.2),
+      shake: 8,
+      darken: 0.78,
+    }),
+    phase({
+      name: 'ember-sheathe',
+      start: 38,
+      end: 58,
+      stage: 'recovery',
+      poses: [pose('specials', 3), pose('idle', 0)],
+      poseHold: 10,
+      from: REXX_CLEAVE_END,
+      to: NEUTRAL,
+      cam: cam(1.04, 24, -112, 0.1),
+      darken: 0.22,
+    }),
+  ],
+  strikes: [
+    strike(6, -0.14, 200, 46, -118, 1, 6),
+    strike(12, 0.18, 215, 50, -126, -1, 6),
+    strike(18, -0.42, 225, 52, -138, 1, 7),
+    strike(26, 0.08, 285, 88, -136, 1, 12),
+  ],
+  impacts: [
+    impact(18, 'white', 0.65, 2, 'hit'),
+    impact(26, 'ink', 1, 4, 'hit'),
+  ],
+  finisherFrame: 26,
+  burstFrames: 12,
+};
+
 export const SUPER_CHOREOGRAPHIES: Readonly<Record<FighterId, SuperChoreography>> = {
   kael: KAEL,
   yumi: YUMI,
@@ -1445,6 +2044,9 @@ export const SUPER_CHOREOGRAPHIES: Readonly<Record<FighterId, SuperChoreography>
   kage: KAGE,
   raja: RAJA,
   kurogane: KUROGANE,
+  volt: VOLT,
+  hana: HANA,
+  rexx: REXX,
 };
 
 export function getSuperChoreography(fighterId: FighterId): SuperChoreography {
@@ -1482,8 +2084,133 @@ export function applySuperEase(ease: SuperEase, t: number): number {
   }
 }
 
+export function createSuperLoadup(): SuperLoadup {
+  const out = {} as SuperLoadup;
+  resetLoadup(out);
+  return out;
+}
+
+function resetLoadup(out: SuperLoadup): void {
+  out.active = false;
+  out.beat = 0;
+  out.beatProgress = 0;
+  out.elapsed = 0;
+  out.blackout = 0;
+  out.vignette = 0;
+  out.punch = 0;
+  out.vortex = 0;
+  out.vacuumRing = 0;
+  out.crack = 0;
+  out.rumble = 0;
+  out.surge = 0;
+  out.bannerIn = 0;
+  out.bannerOut = 0;
+  out.bannerVisible = false;
+  out.auraRings = 0;
+  out.pillars = 0;
+  out.climax = 0;
+  out.converge = 0;
+  out.coreFlare = 0;
+  out.eyeGlow = 0;
+  out.releaseFlash = 0;
+}
+
+/**
+ * Samples the three-beat super load-up at timeline frame `tl` (-flashFrames..-1) into `out`.
+ * Beat boundaries are authored on the canonical 60-frame flash and scale proportionally for
+ * other flash lengths. Outside the freeze `out.active` is false and every channel is 0.
+ */
+export function sampleSuperLoadup(
+  tl: number,
+  flashFrames: number = SUPER_FLASH_FRAMES,
+  out: SuperLoadup = createSuperLoadup(),
+): SuperLoadup {
+  resetLoadup(out);
+  const F = Math.max(1, Math.floor(flashFrames));
+  const t = Math.floor(tl);
+  if (!(t < 0 && t >= -F)) return out;
+  const B = SUPER_LOADUP_BEATS;
+  const C = -B.blackout; // canonical length (60)
+  // Canonical elapsed frames since activation (0..C-1).
+  const e = ((t + F) * C) / F;
+  const b2 = B.surge + C; // 18
+  const b3 = B.climax + C; // 38
+  out.active = true;
+  out.elapsed = e;
+  out.beat = e < b2 ? 1 : e < b3 ? 2 : 3;
+  out.beatProgress =
+    out.beat === 1 ? e / b2 : out.beat === 2 ? (e - b2) / (b3 - b2) : (e - b3) / (C - b3);
+  out.beatProgress = clamp(out.beatProgress, 0, 1);
+
+  // Beat 1: instant blackout that deepens toward the climax, heavy vignette.
+  out.blackout = clamp(0.82 + e * 0.09, 0, 1);
+  out.vignette = clamp(0.55 + (e / C) * 0.45, 0, 1);
+  out.rumble = clamp((e + 1) / C, 0, 1);
+  out.crack = applySuperEase('out', clamp((e + 1) / 12, 0, 1));
+  // Camera punch: slam on activation, re-kick on the surge, ramp into the release.
+  const p1 = e < b2 ? 1 - e / b2 : 0;
+  const p2 = e >= b2 && e < b2 + 8 ? 0.7 * (1 - (e - b2) / 8) : 0;
+  const p3 = e >= b3 ? 0.35 + 0.65 * ((e - b3) / (C - b3)) ** 2 : 0;
+  out.punch = clamp(Math.max(p1 * p1, p2, p3), 0, 1);
+  // Vortex + vacuum ring suck inward through beat 1 and dissipate into the surge.
+  if (e < b2) {
+    out.vortex = applySuperEase('out', clamp((e + 1) / 8, 0, 1));
+    out.vacuumRing = applySuperEase('in', clamp((e + 1) / b2, 0, 1));
+  } else if (e < b2 + 8) {
+    out.vortex = 1 - (e - b2) / 8;
+    out.vacuumRing = 1;
+  }
+
+  // Beat 2: surge burst, banner whip-in / hold / whip-off, aura rings + pillars.
+  if (e >= b2) {
+    out.surge = clamp(1 - (e - b2) / 10, 0, 1);
+    out.auraRings = applySuperEase('out', clamp((e - b2 + 1) / 12, 0, 1));
+    out.pillars = applySuperEase('out', clamp((e - b2 + 1) / (b3 - b2), 0, 1));
+    out.eyeGlow = clamp((e - b2 + 1) / 6, 0, 1);
+    const outStart = b3 - SUPER_BANNER_OUT_FRAMES - 1;
+    out.bannerIn = clamp((e - b2 + 1) / SUPER_BANNER_IN_FRAMES, 0, 1);
+    out.bannerOut = clamp((e - outStart) / SUPER_BANNER_OUT_FRAMES, 0, 1);
+    out.bannerVisible = e < b3 && out.bannerOut < 1;
+  }
+
+  // Beat 3: max-power climax, converging speedlines, blinding core flare, pre-release flash.
+  if (e >= b3) {
+    out.climax = out.beatProgress;
+    out.converge = applySuperEase('in', clamp((e - b3 + 1) / (C - b3), 0, 1));
+    out.coreFlare = clamp(0.3 + 0.7 * out.climax * out.climax, 0, 1);
+    out.bannerIn = 1;
+    out.bannerOut = 1;
+    out.bannerVisible = false;
+  }
+  if (t === -1) out.releaseFlash = 1;
+  else if (t === -2) out.releaseFlash = 0.55;
+  return out;
+}
+
+export type SuperLoadupCue = 'surge' | 'climax' | 'release' | null;
+
+/**
+ * Audio / FX cue fired when the global flash counter steps from `prevRemaining` to `remaining`:
+ * the beat-2 power surge, the beat-3 climax, or the release the instant time snaps back.
+ */
+export function superLoadupCue(
+  prevRemaining: number,
+  remaining: number,
+  flashFrames: number = SUPER_FLASH_FRAMES,
+): SuperLoadupCue {
+  const F = Math.max(1, flashFrames);
+  if (prevRemaining > 0 && remaining === 0 && prevRemaining <= 2) return 'release';
+  if (remaining <= 0 || remaining >= prevRemaining) return null;
+  const C = -SUPER_LOADUP_BEATS.blackout;
+  const surgeAt = Math.round((-SUPER_LOADUP_BEATS.surge * F) / C);
+  const climaxAt = Math.round((-SUPER_LOADUP_BEATS.climax * F) / C);
+  if (prevRemaining > surgeAt && remaining <= surgeAt) return 'surge';
+  if (prevRemaining > climaxAt && remaining <= climaxAt) return 'climax';
+  return null;
+}
+
 export function createSuperAnimFrame(): SuperAnimFrame {
-  const out = {} as SuperAnimFrame;
+  const out = { load: createSuperLoadup() } as SuperAnimFrame;
   resetFrame(out, 'kael', 1);
   return out;
 }
@@ -1535,6 +2262,9 @@ function resetFrame(out: SuperAnimFrame, fighterId: FighterId, facing: Facing): 
   out.impactAge = 0;
   out.burst = 0;
   out.burstActive = false;
+  if (!out.load) out.load = createSuperLoadup();
+  resetLoadup(out.load);
+  out.release = 0;
 }
 
 function findPhaseIndex(phases: readonly SuperPhaseSpec[], tl: number): number {
@@ -1686,6 +2416,10 @@ export function sampleSuperAnim(
       out.impactAge = tl - im.frame;
     }
   }
+
+  // Three-beat load-up during the freeze, then the release eruption as time snaps back.
+  if (tl < 0) sampleSuperLoadup(tl, choreo.flashFrames, out.load);
+  else if (tl < SUPER_RELEASE_FRAMES) out.release = 1 - tl / SUPER_RELEASE_FRAMES;
 
   // Finisher burst
   if (tl >= choreo.finisherFrame) {

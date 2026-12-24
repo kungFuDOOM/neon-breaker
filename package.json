@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "postbuild": "vite build --config vite.admin.config.ts",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ARCADE_TRAVEL_MS,
   getArcadeLeg,
   getArcadeRoute,
   getTravelPhase,
@@ -8,12 +9,15 @@ import {
   MAP_NODE_LABELS,
   MAP_NODE_POSITIONS,
   pointOnLeg,
+  TRAVEL_END,
+  TRAVEL_IMPACT_SPAN,
+  TRAVEL_START,
 } from './arcadeMap';
 import { buildArcadeLadder, ROSTER_ORDER } from './fighters';
 import { STAGE_ORDER } from './stages';
 
 describe('arcade map node data', () => {
-  it('places all 7 stages with valid, in-bounds coordinates and labels', () => {
+  it('places all 10 stages with valid, in-bounds coordinates and labels', () => {
     expect(Object.keys(MAP_NODE_POSITIONS).sort()).toEqual([...STAGE_ORDER].sort());
     for (const id of STAGE_ORDER) {
       const p = MAP_NODE_POSITIONS[id];
@@ -81,5 +85,41 @@ describe('arcade travel timeline', () => {
     const b = MAP_NODE_POSITIONS.crimson_citadel;
     expect(pointOnLeg(a, b, 0)).toEqual(a);
     expect(pointOnLeg(a, b, 1)).toEqual(b);
+  });
+
+  it('preserves intro, travel, impact durations in ms and extends post-arrival hold by 500 ms', () => {
+    expect(ARCADE_TRAVEL_MS).toBe(3700);
+    expect(TRAVEL_START * ARCADE_TRAVEL_MS).toBeCloseTo(384, 6);
+    expect((TRAVEL_END - TRAVEL_START) * ARCADE_TRAVEL_MS).toBeCloseTo(1920, 6);
+    expect((1 - TRAVEL_END) * ARCADE_TRAVEL_MS).toBeCloseTo(1396, 6);
+    expect(TRAVEL_IMPACT_SPAN * ARCADE_TRAVEL_MS).toBeCloseTo(640, 6);
+
+    // During intro: marker stays at origin, not travelling or arrived
+    const introMid = getTravelPhase(TRAVEL_START * 0.5);
+    expect(introMid.route).toBe(0);
+    expect(introMid.traveling).toBe(false);
+    expect(introMid.arrived).toBe(false);
+    expect(introMid.impact).toBe(0);
+
+    // Mid-travel: travelling smoothly with zero impact
+    const travelMid = getTravelPhase((TRAVEL_START + TRAVEL_END) * 0.5);
+    expect(travelMid.traveling).toBe(true);
+    expect(travelMid.arrived).toBe(false);
+    expect(travelMid.route).toBeCloseTo(0.5, 6);
+    expect(travelMid.impact).toBe(0);
+
+    // Arrival impact lasts ~640 ms and settles well before cutscene ends
+    const atArrival = getTravelPhase(TRAVEL_END);
+    expect(atArrival.arrived).toBe(true);
+    expect(atArrival.traveling).toBe(false);
+    expect(atArrival.route).toBe(1);
+    expect(atArrival.impact).toBe(0);
+
+    const halfImpact = getTravelPhase(TRAVEL_END + 320 / ARCADE_TRAVEL_MS);
+    expect(halfImpact.impact).toBeCloseTo(0.5, 6);
+
+    const impactDone = getTravelPhase(TRAVEL_END + 640 / ARCADE_TRAVEL_MS);
+    expect(impactDone.impact).toBe(1);
+    expect(TRAVEL_END + TRAVEL_IMPACT_SPAN).toBeLessThan(1);
   });
 });
