@@ -59,7 +59,7 @@ export type StageId =
   | 'kyoto_night_market';
 /** Recorded looping stage BGM tracks in public/audio/music/. */
 export type StageMusicTrack = 'neo-tokyo' | 'shibuya';
-export type GameMode = 'arcade' | 'vsCpu' | 'local2p' | 'training';
+export type GameMode = 'arcade' | 'survival' | 'vsCpu' | 'local2p' | 'training';
 export type FighterArchetype =
   | 'SHOTO'
   | 'RUSHDOWN'

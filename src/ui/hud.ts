@@ -1,6 +1,7 @@
 import { AiDifficulty } from '../engine/ai';
 import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
+import type { PaletteId } from '../engine/palettes';
 import { STAGE_LIST } from '../engine/stages';
 import { getTitleStageForPair } from '../engine/titleRotation';
 import {
@@ -41,6 +42,9 @@ export interface HudCallbacks {
   onSelectStage: (stageId: StageId) => void;
   onStartFight: () => void;
   onNextArcadeStage: () => void;
+  onNextSurvivalFight: () => void;
+  /** DEFAULT / EX look for the given side on Character Select. */
+  onSelectPalette: (slot: 0 | 1, palette: PaletteId) => void;
   onResume: () => void;
   onRematch: () => void;
   onBackToSelect: () => void;
@@ -56,6 +60,19 @@ export interface HudCallbacks {
   onToggleLayout: () => void;
   onToggleTouchUi: () => void;
   onToggleControlsBar: () => void;
+}
+
+export interface SurvivalUiState {
+  /** Wins so far. Already includes the fight just won while `result` is 'win'. */
+  streak: number;
+  best: number;
+  isNewRecord: boolean;
+  /** Outcome shown on the match-end screen; null while fighting. */
+  result: 'win' | 'over' | null;
+  nextOpponent: FighterId;
+  /** Health carried into the next fight and the part of it just restored, 0..1. */
+  healthRatio: number;
+  healRatio: number;
 }
 
 export interface UiConfigSnapshot {
@@ -91,6 +108,19 @@ export interface UiConfigSnapshot {
   showMatchEndModal: boolean;
   matchEndTitle: string;
   matchEndSubtitle: string;
+  /** Looks worn by [P1, P2] after the mirror-match rule is applied. */
+  palettes: [PaletteId, PaletteId];
+  /** Fighters whose Arcade run has been cleared (this also unlocks their EX look). */
+  clearedFighters: readonly FighterId[];
+  /** Best Arcade clear time per cleared fighter, formatted for display. */
+  bestClearTimes: Partial<Record<FighterId, string>>;
+  /** Portrait image URL for a fighter in the given look. */
+  portraitSrc: (id: FighterId, palette: PaletteId) => string;
+  /** Winner's line for the match-end screen; null on a draw. */
+  winQuote: { fighterId: FighterId; text: string } | null;
+  survivalBest: number;
+  /** Set only while a Survival run is active. */
+  survival: SurvivalUiState | null;
   /** Set only during an online match: HUD name tags for [P1, P2]. */
   onlineTags?: [string, string];
 }
@@ -343,6 +373,8 @@ function getModeTitle(mode: GameMode): string {
   switch (mode) {
     case 'arcade':
       return 'ARCADE MODE';
+    case 'survival':
+      return 'SURVIVAL';
     case 'vsCpu':
       return 'VS CPU';
     case 'local2p':
