@@ -6667,3 +6667,770 @@ html.ios-native .util-btn {
   padding-bottom: clamp(8px, 1.2vh, 12px);
   border-color: rgba(255, 212, 71, 0.75);
 }
+
+/* Five offline modes: one row in landscape; in portrait Arcade takes the first row alone. */
+@media (orientation: landscape) {
+  .splash-mode-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@media (orientation: portrait) {
+  .splash-mode-grid .splash-mode-btn.featured {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ==========================================================================
+   CHARACTER SELECT: EX PALETTES & ARCADE CLEAR BADGES
+   ========================================================================== */
+
+.cs-mode-chip.survival {
+  background: rgba(255, 46, 76, 0.22);
+  border-color: var(--crimson);
+  color: #ffc2cb;
+}
+
+.cs-palette-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cs-palette-btn {
+  appearance: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(16, 26, 56, 0.9);
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cs-palette-btn.ex {
+  flex: 1 1 auto;
+}
+
+.cs-palette-btn:hover {
+  border-color: var(--cyan);
+  color: #ffffff;
+}
+
+.cs-palette-btn.active {
+  border-color: var(--fighter-accent);
+  box-shadow: inset 0 0 0 1px var(--fighter-accent);
+  color: #ffffff;
+}
+
+.cs-swatch {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.cs-swatch i {
+  width: 8px;
+  height: 14px;
+}
+
+.cs-palette-row.locked {
+  align-items: center;
+  padding: 4px 8px;
+  border: 1px dashed var(--border-subtle);
+}
+
+.cs-palette-row.locked .cs-swatch {
+  opacity: 0.55;
+}
+
+.cs-palette-hint {
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.cs-tile-clear {
+  position: absolute;
+  right: 3px;
+  bottom: 24px;
+  z-index: 2;
+  padding: 1px 5px;
+  background: var(--gold);
+  color: #1b1300;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+/* ==========================================================================
+   MATCH END: WIN QUOTE & SURVIVAL SUMMARY
+   ========================================================================== */
+
+.win-quote {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.win-quote img {
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  border: 2px solid var(--gold);
+  image-rendering: pixelated;
+}
+
+.win-quote blockquote {
+  font-size: 17px;
+  font-weight: 700;
+  font-style: italic;
+  line-height: 1.35;
+  color: #ffffff;
+}
+
+.sv-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sv-streak {
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.sv-streak b {
+  color: #ffffff;
+  font-size: 20px;
+}
+
+.sv-streak .sv-record {
+  color: var(--gold);
+}
+
+.sv-health {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sv-health b {
+  color: var(--emerald);
+}
+
+.sv-health-track {
+  display: flex;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.sv-health-track .kept {
+  background: var(--gold);
+}
+
+.sv-health-track .healed {
+  background: var(--emerald);
+}
+
+@media (max-height: 500px) {
+  .modal-card.match-end {
+    width: min(92%, 620px);
+    margin-top: 0;
+    padding: 10px 18px;
+    gap: 8px;
+  }
+
+  .modal-card.match-end .modal-title {
+    font-size: 26px;
+  }
+
+  .modal-card.match-end .modal-actions {
+    flex-direction: row;
+    justify-content: center;
+  }
+
+  .modal-card.match-end .modal-btn {
+    flex: 1 1 0;
+    padding: 9px 8px;
+    font-size: 16px;
+  }
+
+  .win-quote img {
+    width: 52px;
+    height: 52px;
+  }
+
+  .win-quote blockquote {
+    font-size: 15px;
+  }
+}
+
+/* ==========================================================================
+   VS SPLASH
+   ========================================================================== */
+
+.vs-splash,
+.arcade-ending {
+  position: fixed;
+  inset: 0;
+  z-index: 8000;
+  overflow: hidden;
+  background: #04060e;
+  color: var(--text-main);
+}
+
+.vs-bg,
+.ae-bg {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-size: cover;
+  filter: brightness(0.42);
+}
+
+.vs-side {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 56%;
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 2.4vw, 32px);
+  padding: 0 clamp(16px, 4vw, 64px) clamp(56px, 16vh, 120px);
+}
+
+.vs-side.p1 {
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 78% 100%, 0 100%);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--vs-accent) 52%, transparent), transparent 88%);
+  animation: vs-in-left 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vs-side.p2 {
+  right: 0;
+  flex-direction: row-reverse;
+  text-align: right;
+  clip-path: polygon(22% 0, 100% 0, 100% 100%, 0 100%);
+  background: linear-gradient(260deg, color-mix(in srgb, var(--vs-accent) 52%, transparent), transparent 88%);
+  animation: vs-in-right 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vs-portrait img {
+  display: block;
+  width: clamp(110px, min(20vw, 42vh), 300px);
+  aspect-ratio: 1;
+  border: 3px solid var(--vs-accent);
+  background: rgba(4, 6, 14, 0.6);
+  image-rendering: pixelated;
+}
+
+.vs-side.p2 .vs-portrait img {
+  transform: scaleX(-1);
+}
+
+.vs-side-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vs-side.p2 .vs-side-text {
+  align-items: flex-end;
+}
+
+.vs-tag {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.vs-name {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 4.4vw, 68px);
+  font-style: italic;
+  line-height: 1;
+  color: #ffffff;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.75);
+}
+
+.vs-title {
+  font-size: clamp(15px, 1.6vw, 22px);
+  font-weight: 700;
+}
+
+.vs-palette {
+  font-size: 14px;
+  font-weight: 700;
+  color: #c3cde6;
+}
+
+.vs-palette.ex {
+  padding: 2px 8px;
+  background: var(--vs-accent);
+  color: #0a0d1a;
+}
+
+.vs-mark {
+  position: absolute;
+  left: 50%;
+  top: calc(50% - clamp(28px, 8vh, 60px));
+  font-family: var(--font-display);
+  font-size: clamp(56px, 11vw, 150px);
+  font-style: italic;
+  line-height: 1;
+  color: var(--gold);
+  -webkit-text-stroke: 2px #1a0508;
+  text-shadow: 0 5px 0 var(--crimson);
+  transform: translate(-50%, -50%);
+  animation: vs-slam 0.24s 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vs-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 100px max(12px, env(safe-area-inset-bottom, 0px));
+  background: rgba(4, 6, 14, 0.82);
+  text-align: center;
+}
+
+.vs-footer::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--gold);
+  transform-origin: left;
+  animation: vs-countdown var(--vs-duration) linear both;
+}
+
+.vs-match {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.vs-stage {
+  font-family: var(--font-display);
+  font-size: clamp(20px, 2.6vw, 34px);
+  font-style: italic;
+  line-height: 1.1;
+}
+
+.vs-stage-sub {
+  font-size: 14px;
+  color: var(--text-dim);
+}
+
+.vs-skip {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right, 0px));
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  min-height: 40px;
+  padding: 6px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: rgba(16, 26, 56, 0.9);
+  color: #ffffff;
+  font: 700 15px var(--font-ui);
+  cursor: pointer;
+}
+
+@keyframes vs-in-left {
+  from { transform: translateX(-100%); }
+}
+
+@keyframes vs-in-right {
+  from { transform: translateX(100%); }
+}
+
+@keyframes vs-slam {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(2.6); }
+}
+
+@keyframes vs-countdown {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@media (orientation: portrait) {
+  .vs-side {
+    width: 100%;
+    height: 50%;
+    padding: 0 20px;
+  }
+
+  .vs-side.p1 {
+    bottom: auto;
+    clip-path: polygon(0 0, 100% 0, 100% 84%, 0 100%);
+  }
+
+  .vs-side.p2 {
+    top: auto;
+    padding-bottom: 90px;
+    clip-path: polygon(0 16%, 100% 0, 100% 100%, 0 100%);
+  }
+
+  .vs-mark {
+    top: 50%;
+  }
+}
+
+/* ==========================================================================
+   ARCADE ENDING
+   ========================================================================== */
+
+.arcade-ending {
+  display: flex;
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+    max(12px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  overflow-y: auto;
+}
+
+.ae-bg {
+  position: fixed;
+  filter: brightness(0.32);
+}
+
+.ae-panel {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: clamp(18px, 4vw, 56px);
+  width: min(100%, 1040px);
+  margin: auto;
+}
+
+.ae-portrait img {
+  display: block;
+  width: clamp(120px, min(26vw, 52vh), 320px);
+  aspect-ratio: 1;
+  border: 3px solid var(--ae-accent);
+  background: rgba(4, 6, 14, 0.6);
+  image-rendering: pixelated;
+}
+
+.ae-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.ae-kicker {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ae-accent);
+}
+
+.ae-title {
+  font-family: var(--font-display);
+  font-size: clamp(26px, 4vw, 52px);
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.1;
+}
+
+.ae-story {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: clamp(8px, 2vh, 16px);
+  margin-top: clamp(8px, 2vh, 20px);
+}
+
+.ae-beat {
+  max-width: 60ch;
+  font-size: clamp(16px, 1.7vw, 21px);
+  line-height: 1.45;
+  opacity: 0;
+  transition: opacity 0.35s;
+}
+
+.ae-beat.is-shown {
+  opacity: 0.62;
+}
+
+.ae-beat.is-current {
+  opacity: 1;
+}
+
+.ae-next {
+  min-height: 44px;
+  padding: 8px 20px;
+  border: 1px solid var(--ae-accent);
+  background: rgba(16, 26, 56, 0.92);
+  color: #ffffff;
+  font: 700 16px var(--font-ui);
+  cursor: pointer;
+}
+
+.ae-summary {
+  display: none;
+  flex-direction: column;
+  gap: clamp(8px, 1.8vh, 16px);
+}
+
+.is-summary .ae-story,
+.is-summary .ae-title {
+  display: none;
+}
+
+.is-summary .ae-summary {
+  display: flex;
+}
+
+.ae-clear {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 4.4vw, 56px);
+  font-style: italic;
+  line-height: 1;
+  color: var(--gold);
+}
+
+.ae-quote {
+  font-size: 17px;
+  font-style: italic;
+}
+
+.ae-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+}
+
+.ae-stat span {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.ae-stat b {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ae-stat.highlight b {
+  color: var(--gold);
+}
+
+.ae-unlock {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--ex-accent);
+  background: rgba(4, 6, 14, 0.72);
+}
+
+.ae-unlock img {
+  width: 56px;
+  height: 56px;
+  image-rendering: pixelated;
+}
+
+.ae-unlock b,
+.ae-unlock span {
+  display: block;
+}
+
+.ae-unlock span {
+  font-size: 14px;
+  color: var(--text-dim);
+}
+
+.ae-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+@media (max-height: 500px) {
+  .ae-actions .modal-btn {
+    padding: 9px 14px;
+    font-size: 17px;
+  }
+}
+
+@media (orientation: portrait) {
+  .ae-panel {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ae-portrait img {
+    width: min(42vw, 26vh);
+  }
+
+  .ae-actions {
+    flex-direction: column;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vs-side,
+  .vs-mark {
+    animation: none;
+  }
+
+  .ae-beat {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+   CHARACTER SELECT FIT: every fighter panel shows its Super row and palette row
+   ========================================================================== */
+
+@media (orientation: landscape) and (max-height: 860px) {
+  .cs-info-panel {
+    gap: 5px;
+  }
+
+  .cs-sig-moves {
+    gap: 4px;
+  }
+
+  .cs-sig-move {
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .cs-upper {
+    grid-template-columns: minmax(0, 250px) minmax(0, 1fr) minmax(0, 250px);
+  }
+
+  .cs-info-panel {
+    gap: 3px;
+    padding: 4px 8px;
+  }
+
+  /* The showcase already labels the slot and the title. */
+  .cs-info-role,
+  .cs-info-title,
+  .cs-arcade-note,
+  .cs-palette-name {
+    display: none;
+  }
+
+  .cs-info-identity {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .cs-info-name {
+    font-size: 20px;
+    line-height: 1.1;
+  }
+
+  .cs-archetype-pill {
+    font-size: 12px;
+    padding: 1px 6px;
+  }
+
+  .cs-stats-grid {
+    gap: 0 14px;
+  }
+
+  .cs-stat-track {
+    display: none;
+  }
+
+  .cs-stat-label,
+  .cs-stat-val {
+    font-size: 13px;
+    line-height: 1.15;
+  }
+
+  .cs-sig-moves {
+    gap: 2px;
+  }
+
+  .cs-sig-move {
+    padding: 1px 5px;
+  }
+
+  .cs-sig-tag {
+    font-size: 11px;
+    padding: 1px 4px;
+  }
+
+  .cs-sig-name {
+    font-size: 13px;
+    line-height: 1.3;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+
+  .cs-palette-btn {
+    min-height: 28px;
+    padding: 2px 7px;
+    font-size: 12px;
+  }
+
+  .cs-palette-row.locked {
+    min-height: 28px;
+    padding: 2px 6px;
+  }
+
+  .cs-palette-hint {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .cs-stage-sub {
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+
+  .cs-tile-clear {
+    top: auto;
+    bottom: 2px;
+    padding: 0 4px;
+    font-size: 10px;
+  }
+
+  /* Loading is done, so its bar gives the logo and the mode buttons their room back. */
+  .splash-screen.is-ready .splash-loader {
+    display: none;
+  }
+
+  .splash-mode-btn {
+    padding: 7px 6px;
+  }
+
+  .splash-mode-sub {
+    font-size: 12px;
+    line-height: 1.2;
+    letter-spacing: 0;
+  }
+}

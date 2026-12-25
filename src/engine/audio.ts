@@ -1,3 +1,4 @@
+import { DEFAULT_STAGE_ID, getStageDef } from './stages';
 import {
   FighterActionState,
   FighterId,
@@ -5,6 +6,7 @@ import {
   MoveId,
   MoveStrength,
   ProjectileVisualType,
+  StageId,
   StageMusicTrack,
 } from './types';
 
@@ -56,11 +58,43 @@ const ANNOUNCER_KEYS: readonly AnnouncerKey[] = [
 /** 'menu' for Title / Character Select, otherwise the current stage's configured BGM track. */
 export type MusicTrackId = 'menu' | StageMusicTrack;
 
-const MUSIC_TRACK_URLS: Record<MusicTrackId, string> = {
+export const MUSIC_TRACK_URLS: Record<MusicTrackId, string> = {
   menu: 'audio/music/menu.mp3',
   'neo-tokyo': 'audio/music/neo-tokyo.mp3',
   shibuya: 'audio/music/shibuya.mp3',
+  'crimson-citadel': 'audio/music/crimson-citadel.mp3',
+  'foundry-turbine': 'audio/music/foundry-turbine.mp3',
+  'glacier-observatory': 'audio/music/glacier-observatory.mp3',
+  'kyoto-shrine': 'audio/music/kyoto-shrine.mp3',
 };
+
+/** Tracks used when a stage's own track is missing; the closest in mood comes first. */
+const MUSIC_FALLBACKS: Record<MusicTrackId, readonly MusicTrackId[]> = {
+  menu: [],
+  'neo-tokyo': ['shibuya'],
+  shibuya: ['neo-tokyo'],
+  'crimson-citadel': ['neo-tokyo', 'shibuya'],
+  'foundry-turbine': ['neo-tokyo', 'shibuya'],
+  'glacier-observatory': ['shibuya', 'neo-tokyo'],
+  'kyoto-shrine': ['shibuya', 'neo-tokyo'],
+};
+
+/** Track for a stage. Anything without a known track gets the default stage's track. */
+export function getStageMusicTrack(stageId: StageId): StageMusicTrack {
+  const track = getStageDef(stageId).musicTrack;
+  return track in MUSIC_TRACK_URLS ? track : getStageDef(DEFAULT_STAGE_ID).musicTrack;
+}
+
+/**
+ * First track worth playing for a scene: the scene's own track unless it is known to be missing,
+ * then its fallbacks. Null when every candidate is missing (the built-in synth takes over).
+ */
+export function resolveMusicTrack(
+  scene: MusicTrackId,
+  isMissing: (track: MusicTrackId) => boolean,
+): MusicTrackId | null {
+  return [scene, ...MUSIC_FALLBACKS[scene]].find((track) => !isMissing(track)) ?? null;
+}
 
 function assetUrl(path: string): string {
   const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './';
@@ -442,6 +476,7 @@ export class ArcadeAudio {
    * or the current stage track during a match. Safe to call every UI sync.
    */
   public setMusicScene(scene: MusicTrackId): void {
+    if (scene !== this.musicScene) this.releaseMusicExcept(scene, this.musicScene);
     this.musicScene = scene;
     this.bgmPlaying = true;
     this.refreshMusicPlayback();
@@ -2033,6 +2068,15 @@ export class ArcadeAudio {
     this.musicLoads.set(track, load);
   }
 
+  /** Decoded tracks take tens of megabytes each, so only the menu and the last two scenes stay. */
+  private releaseMusicExcept(...keep: MusicTrackId[]): void {
+    for (const [track, buf] of this.musicBuffers) {
+      if (!buf || track === 'menu' || track === this.musicPlayingTrack || keep.includes(track)) continue;
+      this.musicBuffers.delete(track);
+      this.musicLoads.delete(track);
+    }
+  }
+
   private targetMusicGain(): number {
     if (!this.bgmEnabled || !this.bgmPlaying) return 0;
     return MUSIC_TRACK_GAIN * (this.ducked ? MUSIC_DUCK_FACTOR : 1);
@@ -2070,21 +2114,23 @@ export class ArcadeAudio {
 
   /**
    * Decides between recorded track and the built-in synth fallback.
-   * Recorded tracks that are missing fall back to the synth during matches (menu stays quiet).
+   * A missing stage track falls back to another recorded one, then to the synth (menu stays quiet).
    */
   private refreshMusicPlayback(): void {
     if (!this.ctx) return;
     const scene = this.musicScene;
-    this.ensureMusicLoaded(scene);
+    // A null buffer means the file was tried and could not be loaded.
+    const track = resolveMusicTrack(scene, (t) => this.musicBuffers.get(t) === null);
+    if (track) this.ensureMusicLoaded(track);
 
     const wantAudio = this.bgmEnabled && this.bgmPlaying && this.unlocked;
-    const haveTrack = this.musicTrackAvailable(scene);
+    const haveTrack = track !== null && this.musicTrackAvailable(track);
 
     if (wantAudio && haveTrack) {
       this.stopScheduler();
-      if (this.musicPlayingTrack !== scene) {
+      if (this.musicPlayingTrack !== track) {
         this.stopMusicTrack();
-        const buf = this.musicBuffers.get(scene);
+        const buf = this.musicBuffers.get(track);
         if (buf && this.musicGain) {
           const src = this.ctx.createBufferSource();
           src.buffer = buf;
@@ -2092,7 +2138,7 @@ export class ArcadeAudio {
           src.connect(this.musicGain);
           src.start(0);
           this.musicSource = src;
-          this.musicPlayingTrack = scene;
+          this.musicPlayingTrack = track;
         }
       }
       this.applyMusicGain();
@@ -2100,7 +2146,7 @@ export class ArcadeAudio {
     }
 
     // No recorded track (missing or still loading): stop any recorded music.
-    if (this.musicPlayingTrack !== null && (!haveTrack || this.musicPlayingTrack !== scene || !wantAudio)) {
+    if (this.musicPlayingTrack !== null && (!haveTrack || this.musicPlayingTrack !== track || !wantAudio)) {
       this.stopMusicTrack();
     }
     this.applyMusicGain();

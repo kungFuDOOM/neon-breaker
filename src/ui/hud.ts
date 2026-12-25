@@ -1,7 +1,7 @@
 import { AiDifficulty } from '../engine/ai';
 import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
-import type { PaletteId } from '../engine/palettes';
+import { EX_PALETTES, type PaletteId } from '../engine/palettes';
 import { STAGE_LIST } from '../engine/stages';
 import { getTitleStageForPair } from '../engine/titleRotation';
 import {
@@ -48,6 +48,8 @@ export interface HudCallbacks {
   onResume: () => void;
   onRematch: () => void;
   onBackToSelect: () => void;
+  /** Leaves the match for the title menu. */
+  onQuitToTitle: () => void;
   onTogglePause: () => void;
   onOpenMoveList: (player?: 0 | 1) => void;
   onCloseMoveList: () => void;
@@ -73,6 +75,13 @@ export interface SurvivalUiState {
   /** Health carried into the next fight and the part of it just restored, 0..1. */
   healthRatio: number;
   healRatio: number;
+  nextIsBossRush: boolean;
+  /** The fight being played. */
+  wave: number;
+  isBossRush: boolean;
+  isFinalBoss: boolean;
+  /** 1-based pass through the roster. */
+  loop: number;
 }
 
 export interface UiConfigSnapshot {
@@ -117,7 +126,7 @@ export interface UiConfigSnapshot {
   /** Portrait image URL for a fighter in the given look. */
   portraitSrc: (id: FighterId, palette: PaletteId) => string;
   /** Winner's line for the match-end screen; null on a draw. */
-  winQuote: { fighterId: FighterId; text: string } | null;
+  winQuote: { fighterId: FighterId; palette: PaletteId; text: string } | null;
   survivalBest: number;
   /** Set only while a Survival run is active. */
   survival: SurvivalUiState | null;
@@ -136,6 +145,11 @@ const SPLASH_MODES: Array<{
     label: 'ARCADE',
     sub: '9-STAGE LADDER · BOSS KUROGANE',
     featured: true,
+  },
+  {
+    id: 'survival',
+    label: 'SURVIVAL',
+    sub: 'ONE LIFE BAR · BOSS RUSH WAVES',
   },
   {
     id: 'vsCpu',
@@ -369,6 +383,68 @@ function getMoveTag(entry: MoveListEntry): { label: string; cls: string } {
   return { label: 'NORMAL', cls: 'tag-normal' };
 }
 
+/** Modes where only P1 is picked and the game lines up the rivals. */
+export function isSoloMode(mode: GameMode): boolean {
+  return mode === 'arcade' || mode === 'survival';
+}
+
+function getAccent(def: FighterDefinition, palette: PaletteId): string {
+  return palette === 'ex' ? EX_PALETTES[def.id].accentColor : def.accentColor;
+}
+
+/** DEFAULT / EX switch, or how to unlock EX while it is locked. */
+function renderPaletteRow(def: FighterDefinition, slot: 0 | 1, config: UiConfigSnapshot): string {
+  const ex = EX_PALETTES[def.id];
+  const worn = config.palettes[slot];
+  const swatch = `<span class="cs-swatch" aria-hidden="true">${ex.swatch
+    .map((color) => `<i style="background: ${color}"></i>`)
+    .join('')}</span>`;
+
+  if (!config.clearedFighters.includes(def.id)) {
+    return `
+      <div class="cs-palette-row locked">
+        ${swatch}
+        <span class="cs-palette-hint">🔒 <span class="cs-palette-name">EX ${ex.name}: </span>CLEAR ARCADE WITH ${def.name}</span>
+      </div>`;
+  }
+  const button = (id: PaletteId, label: string): string => `
+    <button
+      type="button"
+      class="cs-palette-btn ${id} ${worn === id ? 'active' : ''}"
+      data-cs-palette="${id}"
+      data-cs-palette-slot="${slot}"
+      aria-pressed="${worn === id}"
+    >${label}</button>`;
+  return `
+    <div class="cs-palette-row">
+      ${button('default', 'DEFAULT')}
+      ${button('ex', `${swatch}EX ${ex.name}`)}
+    </div>`;
+}
+
+function renderSurvivalSummary(survival: SurvivalUiState): string {
+  const pct = Math.round(survival.healthRatio * 100);
+  const healPct = Math.round(survival.healRatio * 100);
+  const health =
+    survival.result === 'win'
+      ? `
+        <div class="sv-health">
+          <span class="sv-health-label">HP ${pct}%${healPct > 0 ? ` <b>+${healPct}% RECOVERED</b>` : ''}</span>
+          <span class="sv-health-track">
+            <i class="kept" style="width: ${pct - healPct}%"></i><i class="healed" style="width: ${healPct}%"></i>
+          </span>
+        </div>`
+      : '';
+  return `
+    <div class="sv-summary">
+      <div class="sv-streak">
+        <span>STREAK <b>${survival.streak}</b></span>
+        <span>${survival.isNewRecord ? '<b class="sv-record">NEW BEST!</b>' : `BEST <b>${survival.best}</b>`}</span>
+      </div>
+      ${health}
+    </div>`;
+}
+
 function getModeTitle(mode: GameMode): string {
   switch (mode) {
     case 'arcade':
@@ -417,6 +493,7 @@ export class ArcadeHud {
   private roundBadgeEl!: HTMLElement;
   private bossCalloutEl!: HTMLElement;
   private bossCalloutNameEl!: HTMLElement;
+  private bossCalloutKickerEl!: HTMLElement;
   private utilSfxBtn!: HTMLButtonElement;
   private utilBgmBtn!: HTMLButtonElement;
   private utilMovesBtn!: HTMLButtonElement;
@@ -450,7 +527,7 @@ export class ArcadeHud {
   /** Which of the two identical hit-flash classes was used last (alternating restarts the flash). */
   private hitFlashAlt: [boolean, boolean] = [false, false];
 
-  private lastMountedFighters: [FighterId | null, FighterId | null] = [null, null];
+  private lastMountedLooks = '';
   private lastOverlaySignature = '';
   private lastControlsSignature = '';
 
@@ -465,6 +542,7 @@ export class ArcadeHud {
   private lastIsFinalBoss: boolean | null = null;
   private lastBossCalloutVisible: boolean | null = null;
   private lastBossCalloutText = '';
+  private lastBossBadgeText = '';
   private lastSfxEnabled: boolean | null = null;
   private lastBgmEnabled: boolean | null = null;
   private lastShowMoveList: boolean | null = null;
@@ -604,7 +682,7 @@ export class ArcadeHud {
       </div>
 
       <div id="hud-boss-callout" class="hud-boss-callout hidden" aria-hidden="true">
-        <span class="boss-callout-kicker">FINAL BOSS CHALLENGE</span>
+        <span id="hud-boss-callout-kicker" class="boss-callout-kicker">FINAL BOSS CHALLENGE</span>
         <span id="hud-boss-callout-name" class="boss-callout-name">KUROGANE · MECHA RONIN</span>
       </div>
 
@@ -682,6 +760,7 @@ export class ArcadeHud {
     this.roundBadgeEl = this.hudLayer.querySelector('#hud-round-badge')!;
     this.bossCalloutEl = this.hudLayer.querySelector('#hud-boss-callout')!;
     this.bossCalloutNameEl = this.hudLayer.querySelector('#hud-boss-callout-name')!;
+    this.bossCalloutKickerEl = this.hudLayer.querySelector('#hud-boss-callout-kicker')!;
 
     this.utilSfxBtn = this.hudLayer.querySelector('#util-sfx')!;
     this.utilBgmBtn = this.hudLayer.querySelector('#util-bgm')!;
@@ -726,25 +805,34 @@ export class ArcadeHud {
     // Update fighter metadata if fighters changed
     const f0Id = state.fighters[0].fighterId;
     const f1Id = state.fighters[1].fighterId;
-    if (this.lastMountedFighters[0] !== f0Id || this.lastMountedFighters[1] !== f1Id) {
-      this.lastMountedFighters = [f0Id, f1Id];
+    const looks = `${f0Id}:${config.palettes[0]}|${f1Id}:${config.palettes[1]}`;
+    if (this.lastMountedLooks !== looks) {
+      this.lastMountedLooks = looks;
       const d0 = getFighterDef(f0Id);
       const d1 = getFighterDef(f1Id);
+      const accent0 = getAccent(d0, config.palettes[0]);
+      const accent1 = getAccent(d1, config.palettes[1]);
 
-      this.p1PortraitEl.src = `${import.meta.env.BASE_URL}sprites/${f0Id}/portrait.png?v=${SPRITE_ASSET_VERSION}`;
-      this.p2PortraitEl.src = `${import.meta.env.BASE_URL}sprites/${f1Id}/portrait.png?v=${SPRITE_ASSET_VERSION}`;
+      this.p1PortraitEl.src = config.portraitSrc(f0Id, config.palettes[0]);
+      this.p2PortraitEl.src = config.portraitSrc(f1Id, config.palettes[1]);
       this.p1NameEl.textContent = d0.name;
       this.p2NameEl.textContent = d1.name;
       this.p1TitleEl.textContent = d0.title;
       this.p2TitleEl.textContent = d1.title;
 
-      this.p1FighterRoot.style.setProperty('--fighter-accent', d0.accentColor);
-      this.p1FighterRoot.style.setProperty('--fighter-glow', `${d0.accentColor}88`);
-      this.p2FighterRoot.style.setProperty('--fighter-accent', d1.accentColor);
-      this.p2FighterRoot.style.setProperty('--fighter-glow', `${d1.accentColor}88`);
+      this.p1FighterRoot.style.setProperty('--fighter-accent', accent0);
+      this.p1FighterRoot.style.setProperty('--fighter-glow', `${accent0}88`);
+      this.p2FighterRoot.style.setProperty('--fighter-accent', accent1);
+      this.p2FighterRoot.style.setProperty('--fighter-glow', `${accent1}88`);
     }
 
-    const isFinalBoss = config.isFinalBossStage;
+    const survival = config.survival;
+    const bossBadge = survival?.isBossRush ? '★ BOSS RUSH ★' : '★ FINAL BOSS ★';
+    if (this.lastBossBadgeText !== bossBadge) {
+      this.lastBossBadgeText = bossBadge;
+      this.bossBadgeEl.textContent = bossBadge;
+    }
+    const isFinalBoss = config.isFinalBossStage || Boolean(survival?.isBossRush);
     if (this.lastIsFinalBoss !== isFinalBoss) {
       this.lastIsFinalBoss = isFinalBoss;
       this.bossBadgeEl.classList.toggle('hidden', !isFinalBoss);
@@ -785,13 +873,13 @@ export class ArcadeHud {
       this.bossCalloutEl.classList.toggle('hidden', !showBossCallout);
     }
     if (showBossCallout) {
-      const calloutText =
-        f0Id === ARCADE_FINAL_BOSS_ID
-          ? 'SHADOW KUROGANE · MECHA RONIN'
-          : 'KUROGANE · MECHA RONIN';
+      const boss = getFighterDef(f1Id);
+      const calloutText = `${f0Id === f1Id ? 'SHADOW ' : ''}${boss.name} · ${boss.title}`;
       if (this.lastBossCalloutText !== calloutText) {
         this.lastBossCalloutText = calloutText;
         this.bossCalloutNameEl.textContent = calloutText;
+        this.bossCalloutKickerEl.textContent =
+          survival && !survival.isFinalBoss ? 'BOSS RUSH CHALLENGE' : 'FINAL BOSS CHALLENGE';
       }
     }
 
@@ -834,8 +922,9 @@ export class ArcadeHud {
         state.roundWins[0] === state.roundsToWin - 1 &&
         state.roundWins[1] === state.roundsToWin - 1;
       const roundText = isFinalRound ? 'FINAL ROUND' : `ROUND ${state.roundNumber}`;
-      const badgeText =
-        config.mode === 'arcade'
+      const badgeText = survival
+        ? `${survival.loop > 1 ? `LOOP ${survival.loop} · ` : ''}${survival.isBossRush ? 'BOSS RUSH' : `WAVE ${survival.wave}`} · STREAK ${survival.streak} · BEST ${survival.best}`
+        : config.mode === 'arcade'
           ? isFinalBoss
             ? `FINAL STAGE · ${roundText}`
             : `STAGE ${config.arcadeStage}/${config.arcadeTotalStages} · ${roundText}`
@@ -1040,6 +1129,12 @@ export class ArcadeHud {
       showMatchEndModal: config.showMatchEndModal,
       matchEndTitle: config.matchEndTitle,
       matchEndSubtitle: config.matchEndSubtitle,
+      palettes: config.palettes,
+      clearedFighters: config.clearedFighters,
+      bestClearTimes: config.bestClearTimes,
+      winQuote: config.winQuote,
+      survivalBest: config.survivalBest,
+      survival: config.survival,
     });
 
     if (sig === this.lastOverlaySignature) {
@@ -1226,16 +1321,19 @@ export class ArcadeHud {
     slot: 0 | 1,
     roleLabel: string,
     focused: boolean,
-    arcadeNote?: string,
+    config: UiConfigSnapshot,
+    note?: string,
   ): string {
     const isBoss = def.id === ARCADE_FINAL_BOSS_ID;
     const moves = getSignatureMoves(def);
     const hpPct = (def.maxHealth / MAX_ROSTER_HP) * 100;
+    const accent = getAccent(def, config.palettes[slot]);
+    const isCpuPick = slot === 1 && isSoloMode(config.mode);
 
     return `
       <div
         class="cs-info-panel cs-info-${slot === 0 ? 'p1' : 'p2'} ${focused ? 'is-focused' : ''} ${isBoss ? 'is-boss' : ''}"
-        style="--fighter-accent: ${def.accentColor}; --fighter-glow: ${def.accentColor}77;"
+        style="--fighter-accent: ${accent}; --fighter-glow: ${accent}77;"
       >
         <div class="cs-info-top">
           <div class="cs-info-identity">
@@ -1272,7 +1370,8 @@ export class ArcadeHud {
           </div>
         </div>
 
-        ${arcadeNote ? `<div class="cs-arcade-note">${arcadeNote}</div>` : ''}
+        ${isCpuPick ? '' : renderPaletteRow(def, slot, config)}
+        ${note ? `<div class="cs-arcade-note">${note}</div>` : ''}
       </div>
     `;
   }
@@ -1280,14 +1379,20 @@ export class ArcadeHud {
   private renderCharacterSelect(config: UiConfigSnapshot): void {
     const base = import.meta.env.BASE_URL;
     const isArcade = config.mode === 'arcade';
-    const displayedRivalId = isArcade ? config.arcadePreviewOpponent : config.p2Fighter;
+    const isSurvival = config.mode === 'survival';
+    const isSolo = isSoloMode(config.mode);
+    const displayedRivalId = isSolo ? config.arcadePreviewOpponent : config.p2Fighter;
     const p1Def = getFighterDef(config.p1Fighter);
     const rivalDef = getFighterDef(displayedRivalId);
-    const activeSlot: 0 | 1 = isArcade ? 0 : config.activeSelectSlot;
+    const p1Accent = getAccent(p1Def, config.palettes[0]);
+    const rivalAccent = getAccent(rivalDef, config.palettes[1]);
+    const activeSlot: 0 | 1 = isSolo ? 0 : config.activeSelectSlot;
     const showDifficulty = config.mode === 'arcade' || config.mode === 'vsCpu';
 
     const p2RoleLabel = isArcade
       ? `STAGE 1/${config.arcadeLadderCount} RIVAL`
+      : isSurvival
+        ? 'FIRST RIVAL'
       : config.mode === 'local2p'
         ? 'PLAYER 2'
         : config.mode === 'training'
@@ -1303,6 +1408,8 @@ export class ArcadeHud {
 
     const p2TileTag = isArcade
       ? 'STG 1'
+      : isSurvival
+        ? '1ST'
       : config.mode === 'local2p'
         ? 'P2'
         : config.mode === 'training'
@@ -1323,6 +1430,7 @@ export class ArcadeHud {
       const isP1 = config.p1Fighter === id;
       const isP2 = displayedRivalId === id;
       const isBoss = id === ARCADE_FINAL_BOSS_ID;
+      const cleared = config.clearedFighters.includes(id);
       const isCurrentTarget = (activeSlot === 0 && isP1) || (activeSlot === 1 && isP2);
 
       const classes = [
@@ -1348,10 +1456,15 @@ export class ArcadeHud {
             ${isP2 ? `<span class="cs-tile-badge p2">${p2TileTag}</span>` : ''}
           </div>
           ${isBoss ? '<span class="cs-tile-boss-crown">★ BOSS</span>' : ''}
+          ${
+            cleared
+              ? `<span class="cs-tile-clear" title="Arcade cleared · Best ${config.bestClearTimes[id] ?? ''}">✓ CLEAR</span>`
+              : ''
+          }
           <div class="cs-tile-portrait-wrap">
             <img
               class="cs-tile-portrait"
-              src="${base}sprites/${id}/portrait.png?v=${SPRITE_ASSET_VERSION}"
+              src="${config.portraitSrc(id, isP1 ? config.palettes[0] : isP2 ? config.palettes[1] : 'default')}"
               alt="${def.name}"
               draggable="false"
             />
@@ -1412,22 +1525,24 @@ export class ArcadeHud {
               ${
                 config.mode === 'training'
                   ? '∞ TIME · AUTO REFILL · HITBOXES'
+                  : isSurvival
+                    ? `BEST STREAK ${config.survivalBest} · HP CARRIES OVER`
                   : '2P VERSUS · KEYBOARD / 2 PADS'
               }
             </span>
           </div>
         `;
 
-    const slotControlsHtml = isArcade
+    const slotControlsHtml = isSolo
       ? `
           <div class="cs-slot-tabs">
             <button type="button" class="cs-slot-tab p1 active" data-cs-slot="0">
               <span>PICKING P1</span>
             </button>
             <div class="cs-arcade-ladder-tag">
-              <span class="cs-ladder-stage">STG 1: ${rivalDef.name}</span>
+              <span class="cs-ladder-stage">${isArcade ? 'STG 1' : 'WAVE 1'}: ${rivalDef.name}</span>
               <span class="cs-ladder-arrow">→</span>
-              <span class="cs-ladder-boss">★ BOSS KUROGANE</span>
+              <span class="cs-ladder-boss">★ ${isArcade ? 'BOSS KUROGANE' : 'BOSS RUSH'}</span>
             </div>
           </div>
         `
@@ -1447,11 +1562,15 @@ export class ArcadeHud {
         ? 'TRAIN!'
         : config.mode === 'arcade'
           ? 'START ARCADE'
+          : isSurvival
+            ? 'START RUN'
           : 'FIGHT!';
 
-    const arcadeNote = isArcade
-      ? `ARCADE LADDER (${config.arcadeLadderCount} STAGES) · ENDS WITH ★ BOSS KUROGANE`
-      : undefined;
+    const rivalNote = isArcade
+      ? `${config.arcadeLadderCount} STAGES · ENDS WITH ★ KUROGANE`
+      : isSurvival
+        ? 'TWO WAVES, THEN ★ BOSS RUSH'
+        : undefined;
 
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop cs-backdrop">
@@ -1484,13 +1603,13 @@ export class ArcadeHud {
 
           <!-- Upper Half: Live Animated Fighter Showcase + Big Readable Fighter Info -->
           <section class="cs-upper">
-            ${this.renderFighterInfoPanel(p1Def, 0, 'PLAYER 1', activeSlot === 0)}
+            ${this.renderFighterInfoPanel(p1Def, 0, 'PLAYER 1', activeSlot === 0, config)}
 
             <div class="cs-stage-showcase">
               <div
                 class="cs-fighter-stage p1 ${activeSlot === 0 ? 'active-slot' : ''}"
                 data-cs-slot="0"
-                style="--fighter-accent: ${p1Def.accentColor}; --fighter-glow: ${p1Def.accentColor}77;"
+                style="--fighter-accent: ${p1Accent}; --fighter-glow: ${p1Accent}77;"
               >
                 <div class="cs-stage-slot-badge p1">P1 · ${p1Def.name}</div>
                 <div class="cs-canvas-wrap">
@@ -1506,9 +1625,9 @@ export class ArcadeHud {
               </div>
 
               <div
-                class="cs-fighter-stage p2 ${activeSlot === 1 && !isArcade ? 'active-slot' : ''} ${isArcade ? 'arcade-rival' : ''}"
+                class="cs-fighter-stage p2 ${activeSlot === 1 ? 'active-slot' : ''} ${isSolo ? 'arcade-rival' : ''}"
                 data-cs-slot="1"
-                style="--fighter-accent: ${rivalDef.accentColor}; --fighter-glow: ${rivalDef.accentColor}77;"
+                style="--fighter-accent: ${rivalAccent}; --fighter-glow: ${rivalAccent}77;"
               >
                 <div class="cs-stage-slot-badge p2">${p2TileTag} · ${rivalDef.name}</div>
                 <div class="cs-canvas-wrap">
@@ -1516,12 +1635,12 @@ export class ArcadeHud {
                   <canvas id="cs-preview-p2" class="cs-preview-canvas" width="240" height="240"></canvas>
                 </div>
                 <div class="cs-stage-sub">
-                  ${isArcade ? `STG 1 → ★ KUROGANE` : rivalDef.title}
+                  ${isArcade ? 'STG 1 → ★ KUROGANE' : isSurvival ? 'WAVE 1 → ★ BOSS RUSH' : rivalDef.title}
                 </div>
               </div>
             </div>
 
-            ${this.renderFighterInfoPanel(rivalDef, 1, p2RoleLabel, activeSlot === 1, arcadeNote)}
+            ${this.renderFighterInfoPanel(rivalDef, 1, p2RoleLabel, activeSlot === 1, config, rivalNote)}
           </section>
 
           <!-- Lower Half: Slot Toggle + Single Shared 10-Fighter Roster Strip + Stage/Diff/FIGHT -->
@@ -1581,7 +1700,7 @@ export class ArcadeHud {
 
     this.overlayLayer.querySelectorAll<HTMLElement>('[data-cs-slot]').forEach((el) => {
       el.addEventListener('click', () => {
-        if (isArcade) return;
+        if (isSolo) return;
         const slot = Number(el.dataset.csSlot) as 0 | 1;
         this.cb.onSelectSlot(slot);
       });
@@ -1591,6 +1710,13 @@ export class ArcadeHud {
       btn.addEventListener('click', () => {
         const fighter = btn.dataset.csFighter as FighterId;
         this.cb.onSelectFighter(activeSlot, fighter);
+      });
+    });
+
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-cs-palette]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = Number(btn.dataset.csPaletteSlot) as 0 | 1;
+        this.cb.onSelectPalette(slot, btn.dataset.csPalette as PaletteId);
       });
     });
 
@@ -1617,7 +1743,12 @@ export class ArcadeHud {
   }
 
   private renderPauseModal(config: UiConfigSnapshot): void {
-    const rematchLabel = config.mode === 'training' ? 'RESET POSITIONS' : 'REMATCH';
+    const rematchLabel =
+      config.mode === 'training'
+        ? 'RESET POSITIONS'
+        : config.mode === 'survival'
+          ? 'RESTART RUN'
+          : 'REMATCH';
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop">
         <div class="modal-card">
@@ -1650,7 +1781,7 @@ export class ArcadeHud {
   private renderMoveListModal(config: UiConfigSnapshot): void {
     const p1Def = getFighterDef(config.p1Fighter);
     const displayedP2Id =
-      config.screen === 'select' && config.mode === 'arcade'
+      config.screen === 'select' && isSoloMode(config.mode)
         ? config.arcadePreviewOpponent
         : config.p2Fighter;
     const p2Def = getFighterDef(displayedP2Id);
@@ -1806,35 +1937,67 @@ export class ArcadeHud {
   }
 
   private renderMatchEndModal(config: UiConfigSnapshot): void {
-    const nextStageLabel = config.isNextStageFinalBoss ? 'FACE FINAL BOSS' : 'NEXT STAGE';
-    const nextStageBtnHtml = config.canAdvanceArcade
-      ? `<button type="button" class="modal-btn primary ${config.isNextStageFinalBoss ? 'boss-cta' : ''}" data-modal="next-arcade"><span>${nextStageLabel}</span></button>`
+    const { survival, winQuote } = config;
+    const button = (action: string, label: string, cls = ''): string =>
+      `<button type="button" class="modal-btn ${cls}" data-modal="${action}"><span>${label}</span></button>`;
+
+    let actions: string;
+    if (survival?.result === 'win') {
+      const nextLabel = survival.nextIsBossRush
+        ? `BOSS RUSH: ${getFighterDef(survival.nextOpponent).name}`
+        : `NEXT: ${getFighterDef(survival.nextOpponent).name}`;
+      actions =
+        button('next-survival', nextLabel, `primary ${survival.nextIsBossRush ? 'boss-cta' : ''}`) +
+        button('select', 'END RUN');
+    } else if (survival) {
+      actions =
+        button('rematch', 'TRY AGAIN', 'primary') +
+        button('select', 'CHARACTER SELECT') +
+        button('title', 'MAIN MENU');
+    } else {
+      const next = config.canAdvanceArcade
+        ? button(
+            'next-arcade',
+            config.isNextStageFinalBoss ? 'FACE FINAL BOSS' : 'NEXT STAGE',
+            `primary ${config.isNextStageFinalBoss ? 'boss-cta' : ''}`,
+          )
+        : '';
+      actions =
+        next +
+        button('rematch', 'REMATCH', config.canAdvanceArcade ? '' : 'primary') +
+        button('select', 'CHARACTER SELECT');
+    }
+
+    const quoteHtml = winQuote
+      ? `
+          <figure class="win-quote">
+            <img src="${config.portraitSrc(winQuote.fighterId, winQuote.palette)}" alt="" draggable="false" />
+            <blockquote>“${winQuote.text}”</blockquote>
+          </figure>`
       : '';
-    const rematchPrimary = config.canAdvanceArcade ? '' : 'primary';
 
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop" style="background: rgba(5, 7, 17, 0.35);">
         <div class="modal-card match-end">
           <div class="modal-title">${config.matchEndTitle}</div>
           <div class="modal-sub">${config.matchEndSubtitle}</div>
-          <div class="modal-actions">
-            ${nextStageBtnHtml}
-            <button type="button" class="modal-btn ${rematchPrimary}" data-modal="rematch"><span>REMATCH</span></button>
-            <button type="button" class="modal-btn" data-modal="select"><span>CHARACTER SELECT</span></button>
-          </div>
+          ${quoteHtml}
+          ${survival ? renderSurvivalSummary(survival) : ''}
+          <div class="modal-actions">${actions}</div>
         </div>
       </div>
     `;
 
-    this.overlayLayer
-      .querySelector('[data-modal="next-arcade"]')
-      ?.addEventListener('click', () => this.cb.onNextArcadeStage());
-    this.overlayLayer
-      .querySelector('[data-modal="rematch"]')
-      ?.addEventListener('click', () => this.cb.onRematch());
-    this.overlayLayer
-      .querySelector('[data-modal="select"]')
-      ?.addEventListener('click', () => this.cb.onBackToSelect());
+    const handlers: Record<string, () => void> = {
+      'next-arcade': this.cb.onNextArcadeStage,
+      'next-survival': this.cb.onNextSurvivalFight,
+      rematch: this.cb.onRematch,
+      select: this.cb.onBackToSelect,
+      title: this.cb.onQuitToTitle,
+    };
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => handlers[btn.dataset.modal ?? '']?.());
+    });
   }
 
   private renderControlsBar(config: UiConfigSnapshot): void {

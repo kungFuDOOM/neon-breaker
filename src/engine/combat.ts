@@ -287,6 +287,10 @@ export interface CreateGameOptions {
   stageId?: StageId;
   trainingConfig?: Partial<TrainingConfig>;
   debugHitboxes?: boolean;
+  /** Health P1 starts with (Survival carry-over). Full when omitted. */
+  p1Health?: number;
+  /** Multiplier on P2's max health (Survival bosses). */
+  p2HealthScale?: number;
 }
 
 export function localBoxToRect(fighter: FighterState, box: LocalBox): Rect {
@@ -479,6 +483,16 @@ export function createGameState(
     options.stageId ??
     (mode === 'arcade' ? getArcadeStageForOpponent(p2Fighter) : DEFAULT_STAGE_ID);
 
+  const p1 = createFighterState(0, p1Fighter, startingMeter);
+  const p2 = createFighterState(1, p2Fighter, startingMeter);
+  if (options.p1Health !== undefined) {
+    p1.health = Math.min(p1.maxHealth, Math.max(1, Math.round(options.p1Health)));
+  }
+  if (options.p2HealthScale !== undefined) {
+    p2.maxHealth = Math.max(1, Math.round(p2.maxHealth * options.p2HealthScale));
+    p2.health = p2.maxHealth;
+  }
+
   return {
     frame: 0,
     mode,
@@ -499,10 +513,7 @@ export function createGameState(
     matchWinner: null,
     perfectRound: false,
     firstAttackAwarded: false,
-    fighters: [
-      createFighterState(0, p1Fighter, startingMeter),
-      createFighterState(1, p2Fighter, startingMeter),
-    ],
+    fighters: [p1, p2],
     projectiles: [],
     vfxEvents: [],
     callouts: [],
@@ -3696,6 +3707,13 @@ function finalizeRoundOutcome(state: GameState): void {
     state.banner = state.perfectRound ? 'perfect' : 'win';
     state.bannerText = `${winnerDef.name} WINS`;
     state.bannerSubtext = state.perfectRound ? 'PERFECT!' : '';
+  } else if (state.mode === 'survival') {
+    // Survival fights are a single round, and a new round would hand back full health.
+    state.phase = 'matchEnd';
+    state.matchWinner = 'draw';
+    state.banner = 'doubleKo';
+    state.bannerText = 'DRAW';
+    state.bannerSubtext = 'RUN OVER';
   } else {
     // Draw round -> advance to next round without awarding a point.
     state.phase = 'roundEnd';

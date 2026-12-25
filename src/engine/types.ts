@@ -58,7 +58,13 @@ export type StageId =
   | 'glacier_sanctum'
   | 'kyoto_night_market';
 /** Recorded looping stage BGM tracks in public/audio/music/. */
-export type StageMusicTrack = 'neo-tokyo' | 'shibuya';
+export type StageMusicTrack =
+  | 'neo-tokyo'
+  | 'shibuya'
+  | 'crimson-citadel'
+  | 'foundry-turbine'
+  | 'glacier-observatory'
+  | 'kyoto-shrine';
 export type GameMode = 'arcade' | 'survival' | 'vsCpu' | 'local2p' | 'training';
 export type FighterArchetype =
   | 'SHOTO'

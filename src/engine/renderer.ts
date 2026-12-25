@@ -7,6 +7,16 @@ import {
 } from './combat';
 import { SPRITE_ASSET_VERSION } from './assetVersion';
 import { getFighterDef, ROSTER_ORDER } from './fighters';
+import { applyExPalette, EX_PALETTES, type PaletteId } from './palettes';
+import {
+  KO_CALM_ZOOM,
+  KO_PEAK_ZOOM,
+  koCameraZoom,
+  koFrame,
+  koStepProgress,
+  sampleKoBurst,
+  type KoBurst,
+} from './koCinematic';
 import { resolveStageId as normalizeStageId, STAGE_LIST, STAGE_ORDER } from './stages';
 import {
   dashBackwardFrameIndex,
@@ -133,11 +143,13 @@ import {
   CombatCallout,
   DustPuff,
   Facing,
+  FighterDefinition,
   FighterId,
   FighterState,
   GameState,
   GROUND_Y,
   KO_SLOWMO_FRAMES,
+  KO_SLOWMO_RATE,
   MAX_SUPER_METER,
   SUPER_FLASH_FRAMES,
   MoveDefinition,
@@ -171,6 +183,15 @@ export function shouldDrawAnnouncerBanner(
   }
   return true;
 }
+
+const SHEET_KEYS: readonly SpriteSheetKey[] = [
+  'idle',
+  'walk',
+  'attacks',
+  'specials',
+  'reactions',
+  'portrait',
+];
 
 const SPRITE_FRAME_SIZE = 128;
 const SPRITE_SCALE = 3; // Crisp 3x integer scale -> 384x384 draw box
@@ -252,7 +273,8 @@ const TRAIN_NOSE_STOPS: GlowStops = [
   [1, 'rgba(0, 180, 255, 0)'],
 ];
 
-type SheetMap = Record<SpriteSheetKey, HTMLImageElement | null>;
+type SpriteImage = HTMLImageElement | HTMLCanvasElement;
+type SheetMap = Record<SpriteSheetKey, SpriteImage | null>;
 
 type InternalSparkType = VfxEventType | 'parry' | 'counter';
 
@@ -267,6 +289,7 @@ interface ProceduralPoseTransform {
 
 interface AfterimageEntry {
   active: boolean;
+  owner: PlayerIndex;
   fighterId: FighterId;
   sheet: SpriteSheetKey;
   frameIndex: number;
@@ -360,6 +383,13 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+interface KoStep {
+  fromX: number;
+  fromY: number;
+  x: number;
+  y: number;
+}
+
 export class ArcadeRenderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -392,6 +422,11 @@ export class ArcadeRenderer {
   private stageFloorGradients: Record<StageId, CanvasGradient>;
   private stageVignetteGradient: CanvasGradient;
   private sheets: Record<FighterId, SheetMap>;
+  /** Recolored copies of the sheets, baked the first time an EX look is worn. */
+  private readonly exSheets = new Map<FighterId, SheetMap>();
+  private readonly exPortraitUrls = new Map<FighterId, string>();
+  private readonly exLooks = new Map<FighterId, FighterDefinition>();
+  private palettes: readonly [PaletteId, PaletteId] = ['default', 'default'];
 
   // Pre-rendered glows & cached gradients shared by every effect (no per-frame gradient builds)
   private readonly glows = new GlowSpriteCache();
@@ -416,6 +451,15 @@ export class ArcadeRenderer {
   private readonly frameLights = new FrameLightList();
   private readonly fighterLightIdx: number[] = [];
   private readonly koBeat = createKoBeat();
+  private readonly koBurst: KoBurst = { alpha: 0, radius: 0, ring: 0 };
+  /** World point where the final blow landed. */
+  private koImpact = { x: STAGE_WIDTH / 2, y: GROUND_Y - 88 };
+  private koStartZoom = CAMERA_MIN_ZOOM;
+  /** Fighter positions at the last two simulation steps of a KO, for smooth slow motion. */
+  private koSteps: [KoStep, KoStep] = [
+    { fromX: 0, fromY: 0, x: 0, y: 0 },
+    { fromX: 0, fromY: 0, x: 0, y: 0 },
+  ];
   private koBeatFrame = -1;
   /** Extra in-canvas text scale for small displays (see canvasTextScale). */
   private textScale = 1;
@@ -531,6 +575,7 @@ export class ArcadeRenderer {
     for (let i = 0; i < AFTERIMAGE_RING_CAPACITY; i++) {
       this.afterimageRing.push({
         active: false,
+        owner: 0,
         fighterId: 'kael',
         sheet: 'idle',
         frameIndex: 0,
@@ -935,17 +980,9 @@ export class ArcadeRenderer {
       }
 
       const fighterIds: readonly FighterId[] = ROSTER_ORDER;
-      const keys: SpriteSheetKey[] = [
-        'idle',
-        'walk',
-        'attacks',
-        'specials',
-        'reactions',
-        'portrait',
-      ];
 
       for (const id of fighterIds) {
-        for (const key of keys) {
+        for (const key of SHEET_KEYS) {
           tasks.push(
             loadImage(`${import.meta.env.BASE_URL}sprites/${id}/${key}.png?v=${SPRITE_ASSET_VERSION}`)
               .then((img) => {
@@ -1030,6 +1067,138 @@ export class ArcadeRenderer {
     this.superImpactStrength = [0, 0];
   }
 
+  /** Sets the looks worn by [P1, P2] and bakes their EX sheets in the background. */
+  public setPalettes(palettes: readonly [PaletteId, PaletteId], ids: readonly [FighterId, FighterId]): void {
+    this.palettes = [palettes[0], palettes[1]];
+    const pending: Array<() => void> = [];
+    ids.forEach((id, i) => {
+      if (palettes[i] !== 'ex') return;
+      for (const key of SHEET_KEYS) pending.push(() => this.getSheetFor(id, key, 'ex'));
+    });
+    // One sheet per task, so the recolor never blocks a frame for long
+    const bakeNext = (): void => {
+      pending.shift()?.();
+      if (pending.length > 0) setTimeout(bakeNext, 0);
+    };
+    if (pending.length > 0) setTimeout(bakeNext, 0);
+  }
+
+  /** Portrait image URL in the EX look, or null while the art is still loading. */
+  public getExPortraitUrl(fighterId: FighterId): string | null {
+    const cached = this.exPortraitUrls.get(fighterId);
+    if (cached) return cached;
+    const portrait = this.getSheetFor(fighterId, 'portrait', 'ex');
+    if (!(portrait instanceof HTMLCanvasElement)) return null;
+    const url = portrait.toDataURL('image/png');
+    this.exPortraitUrls.set(fighterId, url);
+    return url;
+  }
+
+  private getSheet(fighter: FighterState, key: SpriteSheetKey): SpriteImage | null {
+    return this.getSheetFor(fighter.fighterId, key, this.palettes[fighter.playerIndex]);
+  }
+
+  /** Sheet in the requested look. Falls back to the default art if it cannot be recolored. */
+  private getSheetFor(
+    fighterId: FighterId,
+    key: SpriteSheetKey,
+    palette: PaletteId,
+  ): SpriteImage | null {
+    const base = this.sheets[fighterId][key];
+    if (palette === 'default' || !base) return base;
+    let baked = this.exSheets.get(fighterId);
+    if (!baked) {
+      baked = { idle: null, walk: null, attacks: null, specials: null, reactions: null, portrait: null };
+      this.exSheets.set(fighterId, baked);
+    }
+    return (baked[key] ??= this.bakeExSheet(fighterId, base));
+  }
+
+  private bakeExSheet(fighterId: FighterId, base: SpriteImage): SpriteImage {
+    const canvas = document.createElement('canvas');
+    canvas.width = base.width;
+    canvas.height = base.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return base;
+    ctx.drawImage(base, 0, 0);
+    try {
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      applyExPalette(fighterId, pixels.data);
+      ctx.putImageData(pixels, 0, 0);
+    } catch {
+      return base;
+    }
+    return canvas;
+  }
+
+  /** Fighter definition with the accents of the look this side is wearing. */
+  private getLook(fighter: FighterState): FighterDefinition {
+    return this.getLookFor(fighter.fighterId, this.palettes[fighter.playerIndex]);
+  }
+
+  private getLookFor(fighterId: FighterId, palette: PaletteId): FighterDefinition {
+    const def = getFighterDef(fighterId);
+    if (palette === 'default') return def;
+    let look = this.exLooks.get(fighterId);
+    if (!look) {
+      const { accentColor, secondaryColor } = EX_PALETTES[fighterId];
+      look = { ...def, accentColor, secondaryColor };
+      this.exLooks.set(fighterId, look);
+    }
+    return look;
+  }
+
+  /** The simulation colors effects with default accents; swaps them for the look being worn. */
+  private wornColor(color: string, fighter: FighterState): string {
+    if (this.palettes[fighter.playerIndex] === 'default') return color;
+    const def = getFighterDef(fighter.fighterId);
+    const look = this.getLook(fighter);
+    if (color === def.accentColor) return look.accentColor;
+    return color === def.secondaryColor ? look.secondaryColor : color;
+  }
+
+  private withWornColor(ev: SparkEvent, state: GameState): SparkEvent {
+    if (!ev.color || ev.owner === undefined) return ev;
+    const color = this.wornColor(ev.color, state.fighters[ev.owner]);
+    return color === ev.color ? ev : { ...ev, color };
+  }
+
+  /** During a KO, places both fighters between the last two simulation steps. */
+  private smoothKoState(state: GameState): GameState {
+    if (state.phase !== 'koSlowMo') return state;
+    const t = koStepProgress(state.koSlowMoAccumulator, KO_SLOWMO_RATE);
+    const place = (f: FighterState): FighterState => {
+      const s = this.koSteps[f.playerIndex];
+      return { ...f, x: s.fromX + (s.x - s.fromX) * t, y: s.fromY + (s.y - s.fromY) * t };
+    };
+    return { ...state, fighters: [place(state.fighters[0]), place(state.fighters[1])] };
+  }
+
+  private trackKo(state: GameState): void {
+    const starting = this.prevPhase !== 'koSlowMo';
+    for (const f of state.fighters) {
+      const s = this.koSteps[f.playerIndex];
+      if (starting || state.koSlowMoAccumulator % KO_SLOWMO_RATE === 0) {
+        s.fromX = starting ? f.x : s.x;
+        s.fromY = starting ? f.y : s.y;
+        s.x = f.x;
+        s.y = f.y;
+      }
+    }
+    if (!starting) return;
+    this.koStartZoom = this.camZoom;
+    const [f0, f1] = state.fighters;
+    const hit = state.sparkEvents.find((ev) => ev.type === 'hitSpark');
+    if (hit) {
+      this.koImpact = { x: hit.x, y: hit.y };
+    } else if (f0.health <= 0 && f1.health <= 0) {
+      this.koImpact = { x: (f0.x + f1.x) / 2, y: Math.min(f0.y, f1.y) - 88 };
+    } else {
+      const defeated = this.getDefeatedFighter(state);
+      this.koImpact = { x: defeated.x, y: defeated.y - 88 };
+    }
+  }
+
   /** Mirrors the global super-flash freeze counter onto its owner for super sampling. */
   private syncSuperFlash(state: GameState): void {
     const owner = state.superFlashFrames > 0 ? state.superFlashOwner : null;
@@ -1112,11 +1281,22 @@ export class ArcadeRenderer {
       targetY = Math.min(STAGE_HEIGHT / 2 + 24, owner.y - 102);
       lerp = 0.22;
     } else if (state.phase === 'koSlowMo') {
+      // Zoom follows its own curve; the focus slides from the point of impact to the falling body.
+      const frame = koFrame(state);
+      const isDouble = f0.health <= 0 && f1.health <= 0;
       const defeated = this.getDefeatedFighter(state);
-      targetZoom = CAMERA_DRAMATIC_ZOOM;
-      targetX = defeated.x * 0.7 + ((f0.x + f1.x) * 0.5) * 0.3;
-      targetY = Math.min(STAGE_HEIGHT / 2 + 28, defeated.y - 96);
-      lerp = 0.16;
+      const follow = clamp((frame - 6) / 24, 0, 1);
+      const bodyX = isDouble ? mid : defeated.x * 0.75 + mid * 0.25;
+      const bodyY = (isDouble ? Math.min(f0.y, f1.y) : defeated.y) - 96;
+      targetX = this.koImpact.x + (bodyX - this.koImpact.x) * follow;
+      targetY = this.koImpact.y + (bodyY - this.koImpact.y) * follow;
+      lerp = this.atmosphereFrame.calm ? 0.12 : 0.3;
+      targetZoom = clamp(
+        koCameraZoom(frame, this.koStartZoom, this.atmosphereFrame.calm),
+        CAMERA_MIN_ZOOM,
+        Math.max(KO_PEAK_ZOOM, KO_CALM_ZOOM, this.koStartZoom),
+      );
+      this.camZoom = targetZoom;
     } else if (
       (state.phase === 'roundEnd' || state.phase === 'matchEnd') &&
       (state.roundWinner === 0 || state.roundWinner === 1)
@@ -1139,7 +1319,10 @@ export class ArcadeRenderer {
       targetY = STAGE_HEIGHT / 2 + airOffset;
     }
 
-    const punchedTargetZoom = clamp(targetZoom + this.comboPunchZoom, CAMERA_MIN_ZOOM, CAMERA_SUPER_MAX_ZOOM);
+    const punchedTargetZoom =
+      state.phase === 'koSlowMo'
+        ? targetZoom
+        : clamp(targetZoom + this.comboPunchZoom, CAMERA_MIN_ZOOM, CAMERA_SUPER_MAX_ZOOM);
     this.camZoom += (punchedTargetZoom - this.camZoom) * lerp;
     // Land exactly on the target instead of creeping toward it, which made pixels crawl at rest
     if (Math.abs(punchedTargetZoom - this.camZoom) < 0.0008) this.camZoom = punchedTargetZoom;
@@ -1157,7 +1340,8 @@ export class ArcadeRenderer {
     this.neonFlickerColor = color;
   }
 
-  private pushSparkEvent(ev: SparkEvent, chainScale = 1): void {
+  private pushSparkEvent(source: SparkEvent, state: GameState, chainScale = 1): void {
+    const ev = this.withWornColor(source, state);
     let maxAge = 16;
     if (ev.type === 'hitSpark') {
       maxAge = ev.strength === 'super' ? 22 : ev.strength === 'light' ? 12 : 16;
@@ -1265,7 +1449,7 @@ export class ArcadeRenderer {
       if (!ready) continue;
 
       this.chainArcMove[i] = f.moveStartFrame;
-      const def = getFighterDef(f.fighterId);
+      const def = this.getLook(f);
       pushBounded(
         this.chainArcs,
         createChainArc(f, move.id, link.step, link.tier, def.accentColor, def.secondaryColor),
@@ -1299,7 +1483,7 @@ export class ArcadeRenderer {
     if (!link.isChained) return 1;
     this.chainHitMove[i] = f.moveStartFrame;
 
-    const def = getFighterDef(f.fighterId);
+    const def = this.getLook(f);
     const level = getChainIntensity(link.step, link.tier);
     pushBounded(
       this.chainBursts,
@@ -1353,6 +1537,7 @@ export class ArcadeRenderer {
     const slot = this.afterimageRing[this.afterimageCursor];
     this.afterimageCursor = (this.afterimageCursor + 1) % AFTERIMAGE_RING_CAPACITY;
     slot.active = true;
+    slot.owner = fighter.playerIndex;
     slot.fighterId = fighter.fighterId;
     slot.sheet = sheet;
     slot.frameIndex = frameIndex;
@@ -1407,7 +1592,7 @@ export class ArcadeRenderer {
     if (fighter.state !== 'attack') return null;
     const rawId = this.getRawMoveId(fighter);
     if (!rawId) return null;
-    const def = getFighterDef(fighter.fighterId);
+    const def = this.getLook(fighter);
     return def.moves[rawId as MoveId] ?? null;
   }
 
@@ -1652,7 +1837,7 @@ export class ArcadeRenderer {
       scaleY = 1 + breath * 0.02;
       scaleX = 1 - breath * 0.014;
     } else if (fighter.state === 'walkForward' || fighter.state === 'walkBackward') {
-      const def = getFighterDef(fighter.fighterId);
+      const def = this.getLook(fighter);
       const dir = fighter.state === 'walkForward' ? 'forward' : 'backward';
       const speed = dir === 'forward' ? def.walkForwardSpeed : def.walkBackwardSpeed;
       const phase = walkStepPhase(dir, fighter.stateFrame, speed);
@@ -1701,6 +1886,7 @@ export class ArcadeRenderer {
   public ingestSimulationTick(state: GameState): void {
     this.animTick += 1;
 
+    if (state.phase === 'koSlowMo') this.trackKo(state);
     // Detect KO transition for dramatic white/crimson impact flash
     if (this.prevPhase !== 'koSlowMo' && state.phase === 'koSlowMo') {
       this.koFlashAlpha = 1.0;
@@ -1745,7 +1931,7 @@ export class ArcadeRenderer {
     }
 
     // Update dynamic fighting camera
-    this.updateCamera(state);
+    this.updateCamera(this.smoothKoState(state));
 
     // Track banner change for crisp pop-in animation
     const bannerKey = `${state.banner ?? ''}:${state.bannerText}:${state.bannerSubtext}`;
@@ -1812,7 +1998,7 @@ export class ArcadeRenderer {
       ) {
         continue;
       }
-      this.pushSparkEvent(ev, this.confirmChainHit(state, ev));
+      this.pushSparkEvent(ev, state, this.confirmChainHit(state, ev));
     }
 
     // Detect fresh COUNTER! callouts to spawn crisp crimson/gold counter spark ring bursts
@@ -1852,7 +2038,7 @@ export class ArcadeRenderer {
     // Per-fighter procedural motion tracking, 2-frame impact white-flash, dust puffs & ring-buffered afterimages
     for (const f of state.fighters) {
       const i = f.playerIndex;
-      const def = getFighterDef(f.fighterId);
+      const def = this.getLook(f);
       const rawMoveId = this.getRawMoveId(f);
       const activeMove = this.getActiveMoveDef(f);
       const prevState = this.prevFighterState[i];
@@ -2277,6 +2463,7 @@ export class ArcadeRenderer {
     facing: 1 | -1,
     frame: number,
     anim: 'idle' | 'attack' = 'idle',
+    palette: PaletteId = 'default',
   ): void {
     const pCtx = targetCanvas.getContext('2d');
     if (!pCtx) return;
@@ -2285,7 +2472,7 @@ export class ArcadeRenderer {
     const h = targetCanvas.height;
     if (w <= 0 || h <= 0) return;
 
-    const def = getFighterDef(fighterId);
+    const def = this.getLookFor(fighterId, palette);
     const f = Math.max(0, Math.floor(frame));
 
     pCtx.save();
@@ -2312,7 +2499,7 @@ export class ArcadeRenderer {
 
     // 1. Subtle radial energy aura behind fighter
     const auraR = Math.round(Math.min(w, h) * 0.48);
-    const previewKey = `${fighterId}:${w}x${h}`;
+    const previewKey = `${fighterId}:${palette}:${w}x${h}`;
     pCtx.fillStyle = this.gradients.get(`preview-aura:${previewKey}`, pCtx, (c) => {
       const auraY = pedestalY - Math.round(h * 0.34);
       const grad = c.createRadialGradient(cx, auraY, 8, cx, auraY, auraR);
@@ -2457,7 +2644,8 @@ export class ArcadeRenderer {
       procScaleX = 1 - breath * 0.014;
     }
 
-    const sheetImg = this.sheets[fighterId]?.[sheetKey] ?? this.sheets[fighterId]?.idle ?? null;
+    const sheetImg =
+      this.getSheetFor(fighterId, sheetKey, palette) ?? this.getSheetFor(fighterId, 'idle', palette);
 
     pCtx.save();
     pCtx.translate(cx, pedestalY);
@@ -2497,7 +2685,7 @@ export class ArcadeRenderer {
       pCtx.save();
       const smearScale = pixelScale / SPRITE_SCALE;
       pCtx.scale(smearScale, smearScale);
-      this.drawSignatureSmearByFighter(pCtx, fighterId, 'heavy', smearProgress, false, f);
+      this.drawSignatureSmearByFighter(pCtx, fighterId, 'heavy', smearProgress, false, f, palette);
       pCtx.restore();
     }
 
@@ -2505,7 +2693,8 @@ export class ArcadeRenderer {
     pCtx.restore();
   }
 
-  public render(state: GameState, options?: RenderOptions): void {
+  public render(source: GameState, options?: RenderOptions): void {
+    const state = this.smoothKoState(source);
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
 
@@ -2571,7 +2760,7 @@ export class ArcadeRenderer {
 
     // 5. Color-tinted stepped-opacity afterimage trails (combat.ts + ring-buffered renderer echoes)
     for (const ghost of state.afterimages) {
-      this.drawStateAfterimage(ctx, ghost);
+      this.drawStateAfterimage(ctx, ghost, state);
     }
     for (let k = 0; k < AFTERIMAGE_RING_CAPACITY; k++) {
       // Render oldest -> newest so fresh echoes sit cleanly in front
@@ -3118,7 +3307,7 @@ export class ArcadeRenderer {
    */
   private drawFighterLighting(
     ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement,
+    img: SpriteImage,
     frameIndex: number,
     fighter: FighterState,
     originX: number,
@@ -3170,16 +3359,16 @@ export class ArcadeRenderer {
   }
 
   /** Number of 128px frames in a loaded strip (1 when missing or unreadable). */
-  private getSheetFrameCount(img: HTMLImageElement | null): number {
+  private getSheetFrameCount(img: SpriteImage | null): number {
     if (!img) return 1;
     return Math.max(
       1,
-      Math.floor((img.naturalWidth || img.width || SPRITE_FRAME_SIZE) / SPRITE_FRAME_SIZE),
+      Math.floor((img.width || SPRITE_FRAME_SIZE) / SPRITE_FRAME_SIZE),
     );
   }
 
   /** Wrap any frame index into 0..frameCount-1 of the loaded strip. */
-  private safeFrameIndex(img: HTMLImageElement, frameIndex: number): number {
+  private safeFrameIndex(img: SpriteImage, frameIndex: number): number {
     const count = this.getSheetFrameCount(img);
     const i = Number.isFinite(frameIndex) ? Math.floor(frameIndex) : 0;
     return ((i % count) + count) % count;
@@ -3206,8 +3395,8 @@ export class ArcadeRenderer {
   private resolveRawFighterPose(
     fighter: FighterState,
   ): { sheet: SpriteSheetKey; frameIndex: number; offsetY: number } {
-    const def = getFighterDef(fighter.fighterId);
-    const walkSheet = this.sheets[fighter.fighterId]?.walk ?? null;
+    const def = this.getLook(fighter);
+    const walkSheet = this.getSheet(fighter, 'walk');
     const walkFrames = walkSheet ? this.getSheetFrameCount(walkSheet) : undefined;
 
     switch (fighter.state) {
@@ -3377,7 +3566,7 @@ export class ArcadeRenderer {
             ? 1.14
             : clamp(proc.scaleX, 0.9, 1.14);
     const fx = Math.round(fighter.x + proc.offsetX * fighter.facing * 0.6);
-    const def = getFighterDef(fighter.fighterId);
+    const def = this.getLook(fighter);
     const isExActive =
       Boolean(activeMove?.isEx) ||
       rawMoveId === 'exSpecial1' ||
@@ -3478,7 +3667,7 @@ export class ArcadeRenderer {
     // Stage-tinted mirrored floor sprite reflection (clipped strictly below GROUND_Y across full ultrawide viewport)
     if (state.superFlashFrames === 0 && altitude < 140) {
       const pose = this.resolveFighterPose(fighter);
-      const sheetImg = this.sheets[fighter.fighterId][pose.sheet];
+      const sheetImg = this.getSheet(fighter, pose.sheet);
       if (sheetImg) {
         ctx.save();
         ctx.beginPath();
@@ -3517,7 +3706,7 @@ export class ArcadeRenderer {
   }
 
   private createTintedFrame(
-    img: HTMLImageElement,
+    img: SpriteImage,
     frameIndex: number,
     tintColor: string,
     tintAlpha: number,
@@ -3547,13 +3736,22 @@ export class ArcadeRenderer {
     return this.tintCanvas;
   }
 
-  private drawStateAfterimage(ctx: CanvasRenderingContext2D, ghost: AfterimageGhost): void {
-    const sheetImg = this.sheets[ghost.fighterId][ghost.sheet];
+  private drawStateAfterimage(
+    ctx: CanvasRenderingContext2D,
+    ghost: AfterimageGhost,
+    state: GameState,
+  ): void {
+    // Ghosts do not record their owner; in a mirror match the facing tells the two apart.
+    const [f0, f1] = state.fighters;
+    const isP1 =
+      f0.fighterId === f1.fighterId ? ghost.facing === f0.facing : ghost.fighterId === f0.fighterId;
+    const owner = isP1 ? f0 : f1;
+    const sheetImg = this.getSheet(owner, ghost.sheet);
     if (!sheetImg || ghost.alpha <= 0.03) return;
 
     // Crisp stepped-opacity quantization (Guilty Gear / SF Alpha pixel echo feel)
     const steppedAlpha = Math.ceil(clamp(ghost.alpha, 0, 0.8) * 4) / 4;
-    const tinted = this.createTintedFrame(sheetImg, ghost.frameIndex, ghost.color, 0.86);
+    const tinted = this.createTintedFrame(sheetImg, ghost.frameIndex, this.wornColor(ghost.color, owner), 0.86);
     ctx.save();
     ctx.translate(Math.round(ghost.x), Math.round(ghost.y));
     ctx.scale(ghost.facing, 1);
@@ -3574,7 +3772,7 @@ export class ArcadeRenderer {
   }
 
   private drawAfterimage(ctx: CanvasRenderingContext2D, entry: AfterimageEntry): void {
-    const sheetImg = this.sheets[entry.fighterId][entry.sheet];
+    const sheetImg = this.getSheetFor(entry.fighterId, entry.sheet, this.palettes[entry.owner]);
     if (!sheetImg) return;
     const progress = entry.age / Math.max(1, entry.maxAge);
     const rawAlpha = entry.alpha * (1 - progress);
@@ -3629,8 +3827,8 @@ export class ArcadeRenderer {
     mirrorMatch: boolean,
   ): void {
     const pose = this.resolveFighterPose(fighter);
-    const sheetImg = this.sheets[fighter.fighterId][pose.sheet];
-    const def = getFighterDef(fighter.fighterId);
+    const sheetImg = this.getSheet(fighter, pose.sheet);
+    const def = this.getLook(fighter);
     const rawMoveId = this.getRawMoveId(fighter);
     const activeMove = this.getActiveMoveDef(fighter);
     const proc = this.computeProceduralPoseTransform(fighter, activeMove, rawMoveId);
@@ -3942,7 +4140,11 @@ export class ArcadeRenderer {
           SPRITE_DRAW_SIZE,
           SPRITE_DRAW_SIZE,
         );
-      } else if (mirrorMatch && fighter.playerIndex === 1) {
+      } else if (
+        mirrorMatch &&
+        fighter.playerIndex === 1 &&
+        this.palettes[0] === this.palettes[1]
+      ) {
         const tinted = this.createTintedFrame(
           sheetImg,
           pose.frameIndex,
@@ -4091,7 +4293,7 @@ export class ArcadeRenderer {
   /** Accent silhouette rim that flares as a chained strike comes out, then fades in recovery. */
   private drawChainRim(
     ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement,
+    img: SpriteImage,
     frameIndex: number,
     fighter: FighterState,
     move: MoveDefinition,
@@ -4108,7 +4310,7 @@ export class ArcadeRenderer {
     const alpha = getChainIntensity(link.step, link.tier).rimAlpha * flare;
     if (alpha <= 0.02) return;
 
-    const rim = this.createTintedFrame(img, frameIndex, getFighterDef(fighter.fighterId).accentColor, 1);
+    const rim = this.createTintedFrame(img, frameIndex, this.getLook(fighter).accentColor, 1);
     const spread = link.isFinisher ? 1 : 0.67;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -4206,6 +4408,7 @@ export class ArcadeRenderer {
       progress,
       isEx,
       mf,
+      this.palettes[fighter.playerIndex],
     );
   }
 
@@ -4221,6 +4424,7 @@ export class ArcadeRenderer {
     progress: number,
     isEx: boolean,
     frameSeed: number,
+    palette: PaletteId,
   ): void {
     const comboTrail = clamp(this.activeComboIntensity.trailIntensity, 1, 1.28);
     const fade = clamp((1 - progress * 0.85) * (0.94 + (comboTrail - 1) * 0.25), 0.16, 1);
@@ -4255,7 +4459,7 @@ export class ArcadeRenderer {
 
     // Dedicated crisp downward overhead crescent arc for Forward + X across all fighters
     if (isOverhead) {
-      const def = getFighterDef(fighterId);
+      const def = this.getLookFor(fighterId, palette);
       const w = computeSmearArcWindow(-Math.PI * 0.44, Math.PI * 0.44, progress);
       ctx.globalAlpha = fade * 0.52;
       ctx.fillStyle = def.accentColor;
@@ -4295,7 +4499,7 @@ export class ArcadeRenderer {
 
     // High-impact horizontal wall-bounce smash shock-cone for Forward + Y / Kick Finisher
     if (isWallSmash) {
-      const def = getFighterDef(fighterId);
+      const def = this.getLookFor(fighterId, palette);
       const col1 = isEx ? '#ffd700' : def.accentColor;
       const col2 = '#ff9f1c';
       const thrust = 0.78 + 0.28 * Math.min(1, progress * 2.4);
@@ -4328,7 +4532,7 @@ export class ArcadeRenderer {
 
     // Dedicated dramatic upward launcher smear arc for crouchHeavy across all fighters
     if (isLauncher) {
-      const def = getFighterDef(fighterId);
+      const def = this.getLookFor(fighterId, palette);
       const primary = isEx ? '#ffd700' : def.accentColor;
       const secondary = def.secondaryColor;
       // Upward sweep: bottom (+0.26*PI) -> top (-0.64*PI)
@@ -5058,7 +5262,7 @@ export class ArcadeRenderer {
   /** Draws a tinted sprite frame at the current transform origin (feet anchor). */
   private blitTinted(
     ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement,
+    img: SpriteImage,
     frameIndex: number,
     color: string,
     tintAlpha: number,
@@ -5091,11 +5295,10 @@ export class ArcadeRenderer {
   ): void {
     const choreo = sf.choreo;
     if (!choreo) return;
-    const sheets = this.sheets[fighter.fighterId];
     for (let k = sf.ghostCount; k >= 1; k--) {
       const g = sampleSuperGhost(sf, k, this.superGhost);
       if (g.alpha <= 0.03) continue;
-      const img = sheets[g.sheet];
+      const img = this.getSheet(fighter, g.sheet);
       if (!img) continue;
       ctx.save();
       ctx.translate(Math.round(proc.offsetX + g.offsetX), Math.round(proc.offsetY + g.offsetY));
@@ -5119,7 +5322,7 @@ export class ArcadeRenderer {
   /** Pulsing palette-colored silhouette rim around the super body (zero shadowBlur). */
   private drawSuperEnergyRim(
     ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement,
+    img: SpriteImage,
     frameIndex: number,
     sf: SuperAnimFrame,
   ): void {
@@ -5203,7 +5406,6 @@ export class ArcadeRenderer {
   ): void {
     const choreo = sf.choreo;
     if (!choreo || (fighter.fighterId !== 'yumi' && fighter.fighterId !== 'kage')) return;
-    const sheets = this.sheets[fighter.fighterId];
     const seg = this.superSegment;
     const p = choreo.palette;
     ctx.save();
@@ -5217,7 +5419,7 @@ export class ArcadeRenderer {
         const age = sf.timeline - st.frame;
         if (age < 0 || age >= st.life) continue;
         // Alternate dash-slash (specials 0) and cross-slash (attacks 1) holo silhouettes.
-        const img = sheets[s % 2 === 0 ? 'specials' : 'attacks'];
+        const img = this.getSheet(fighter, s % 2 === 0 ? 'specials' : 'attacks');
         if (!img) continue;
         yumiSlashSegment(sf, s, seg);
         const fade = 1 - age / st.life;
@@ -5244,7 +5446,7 @@ export class ArcadeRenderer {
         const waiting = sf.timeline >= 4 && age < 0;
         if (!waiting && (age < 0 || age >= st.life)) continue;
         const pose = KAGE_CLONE_POSES[s];
-        const img = sheets[pose.sheet];
+        const img = this.getSheet(fighter, pose.sheet);
         if (!img) continue;
         kageClonePath(sf, s, seg);
         const travel = waiting ? 0 : Math.min(1, (age + 1) / 3);
@@ -5276,7 +5478,7 @@ export class ArcadeRenderer {
     alpha: number,
   ): void {
     const pose = this.resolveFighterPose(fighter);
-    const img = this.sheets[fighter.fighterId][pose.sheet];
+    const img = this.getSheet(fighter, pose.sheet);
     if (!img) return;
     const proc = this.computeProceduralPoseTransform(
       fighter,
@@ -7092,7 +7294,7 @@ export class ArcadeRenderer {
   ): void {
     if (state.superFlashOwner === null) return;
     const owner = state.fighters[state.superFlashOwner];
-    const def = getFighterDef(owner.fighterId);
+    const def = this.getLook(owner);
     const bounds = this.getWorldBounds();
 
     ctx.save();
@@ -7216,8 +7418,8 @@ export class ArcadeRenderer {
   ): void {
     if (state.superFlashOwner === null) return;
     const owner = state.fighters[state.superFlashOwner];
-    const def = getFighterDef(owner.fighterId);
-    const portrait = this.sheets[owner.fighterId].portrait;
+    const def = this.getLook(owner);
+    const portrait = this.getSheet(owner, 'portrait');
 
     const elapsed = Math.max(0, SUPER_FLASH_FRAMES - state.superFlashFrames);
     // Beat 1 (0..14): dramatic zoom & vacuum gather; Beat 2 (14..38): cut-in banner whip-in & hold;
@@ -7438,16 +7640,48 @@ export class ArcadeRenderer {
       ctx.globalAlpha = this.koFlashAlpha * (calm ? 0.16 : 0.42);
       ctx.fillStyle = '#ff243e';
       ctx.fillRect(0, 0, cw, STAGE_HEIGHT);
-
-      // Sharp white impact ring exploding from the defeated fighter
-      const flashProgress = 1 - this.koFlashAlpha;
-      ctx.globalAlpha = this.koFlashAlpha * 0.9;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 8 * this.koFlashAlpha;
-      ctx.beginPath();
-      ctx.arc(fx, fy, 36 + flashProgress * 260, 0, Math.PI * 2);
-      ctx.stroke();
     }
+
+    this.drawKoBurst(ctx, calm);
+    ctx.restore();
+  }
+
+  /** Jagged star and shock ring exploding from the point of impact. */
+  private drawKoBurst(ctx: CanvasRenderingContext2D, calm: boolean): void {
+    const burst = sampleKoBurst(this.koBeatFrame, this.koBurst);
+    if (burst.alpha <= 0.01) return;
+    const at = this.worldToScreen(this.koImpact.x, this.koImpact.y);
+    const alpha = burst.alpha * (calm ? 0.45 : 1);
+
+    ctx.save();
+    ctx.translate(Math.round(at.x), Math.round(at.y));
+    ctx.scale(this.camZoom, this.camZoom);
+    // Crimson edge, gold body, white core
+    const layers = [
+      ['#ff243e', 1],
+      ['#ffd447', 0.78],
+      ['#ffffff', 0.54],
+    ] as const;
+    const points = 14;
+    for (const [color, size] of layers) {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (let i = 0; i < points * 2; i++) {
+        const angle = (i / (points * 2)) * Math.PI * 2 + 0.2;
+        const reach = i % 2 === 0 ? 0.72 + ((i * 37) % 29) / 100 : 0.3;
+        const r = burst.radius * size * reach;
+        ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1 + 9 * burst.alpha;
+    ctx.beginPath();
+    ctx.arc(0, 0, burst.ring, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -7608,7 +7842,7 @@ export class ArcadeRenderer {
     ctx.save();
 
     for (const f of state.fighters) {
-      const def = getFighterDef(f.fighterId);
+      const def = this.getLook(f);
 
       // 1. Yellow: Pushbox
       const push = getPushbox(f);
@@ -7792,7 +8026,7 @@ export class ArcadeRenderer {
   ): void {
     if (fighter.comboCount < 2 || fighter.comboDisplayTimer <= 0) return;
 
-    const def = getFighterDef(fighter.fighterId);
+    const def = this.getLook(fighter);
     const ci = getComboIntensity(fighter.comboCount);
     const popFrame = this.comboPopFrame[index];
     const scale = comboPunchScale(popFrame) * ci.comboBadgeScale * this.textScale;
