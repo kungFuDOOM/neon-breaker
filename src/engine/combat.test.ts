@@ -46,7 +46,9 @@ import {
   ROUND_TIME_SECONDS,
   STAGE_LEFT_BOUND,
   STAGE_RIGHT_BOUND,
+  VfxEventType,
 } from './types';
+import { getThrowChoreography, THROW_TECH_WINDOW_CANONICAL } from './throwAnim';
 
 function makeInput(partial: Partial<InputState> = {}): InputState {
   return { ...createEmptyInput(), ...partial };
@@ -805,7 +807,7 @@ describe('NEON BREAKER v2 Core Combat Mechanics', () => {
     stepGame(throwState, [makeInput({ throwBtn: true }), makeInput({ right: true })]);
     expect(throwState.fighters[0].state).toBe('throwAttempt');
 
-    runFrames(throwState, 20, {}, { right: true });
+    runFrames(throwState, 45, {}, { right: true });
     expect(throwState.fighters[1].health).toBe(MAX_HEALTH - KAEL_DEF.moves.throw.damage);
 
     // 2. Throw via light + kick simultaneous shortcut also works.
@@ -814,7 +816,7 @@ describe('NEON BREAKER v2 Core Combat Mechanics', () => {
     lkThrow.fighters[1].x = 470;
     stepGame(lkThrow, [makeInput({ light: true, kick: true }), makeInput({ right: true, down: true })]);
     expect(lkThrow.fighters[0].state).toBe('throwAttempt');
-    runFrames(lkThrow, 20, {}, { right: true, down: true });
+    runFrames(lkThrow, 45, {}, { right: true, down: true });
     expect(lkThrow.fighters[1].health).toBe(MAX_HEALTH - YUMI_DEF.moves.throw.damage);
 
     // 3. Throw Tech: defender presses throw 3 frames after grab connects -> TECH!, 0 damage, pushed apart!
@@ -2316,7 +2318,7 @@ describe('Clean 4-button touch shortcuts (X+A Throw, Back/Down+B SP2, Y+B EX Fol
     stepGame(state, [makeInput({ light: true, kick: true }), makeInput()]);
     expect(state.fighters[0].state).toBe('throwAttempt');
     expect(state.fighters[0].currentMove).toBe('throw');
-    runFrames(state, 30);
+    runFrames(state, 45);
     expect(state.fighters[1].health).toBe(MAX_HEALTH - KAEL_DEF.moves.throw.damage);
   });
 
@@ -2697,6 +2699,180 @@ describe('Wave 3 Fighters: VOLT, HANA, and REXX', () => {
         state.fighters[0].health +
         (state.fighters[1].maxHealth - state.fighters[1].health);
       expect(totalDmg).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('10-Fighter Throw Choreography Timing, Tech Window & Beat Cues', () => {
+  function connectGrab(attackerId: (typeof ROSTER_ORDER)[number], defenderId: (typeof ROSTER_ORDER)[number] = 'kael'): GameState {
+    const state = createGameState(attackerId, defenderId, { skipIntro: true });
+    state.fighters[0].x = 400;
+    state.fighters[1].x = 468;
+    state.firstAttackAwarded = true;
+
+    stepGame(state, [makeInput({ throwBtn: true }), makeInput()]);
+    expect(state.fighters[0].state).toBe('throwAttempt');
+
+    const startup = FIGHTERS[attackerId].moves.throw.startup;
+    runFrames(state, startup);
+
+    expect(state.fighters[0].throwGrabConnected).toBe(true);
+    expect(state.fighters[0].stateFrame).toBe(0);
+    expect(state.fighters[1].state).toBe('thrown');
+    expect(state.fighters[1].stateFrame).toBe(0);
+    expect(state.fighters[1].throwTechWindowFrames).toBe(THROW_TECH_WINDOW_CANONICAL);
+    expect(state.fighters[1].thrownFrames).toBe(getThrowChoreography(attackerId).duration);
+    return state;
+  }
+
+  it('allows throw tech throughout the 7-frame clinch window (including frame 7) with 0 damage', () => {
+    for (const techFrame of [1, 4, THROW_TECH_WINDOW_CANONICAL]) {
+      const state = connectGrab('kael', 'yumi');
+      runFrames(state, techFrame - 1);
+      expect(state.fighters[1].state).toBe('thrown');
+
+      stepGame(state, [makeInput(), makeInput({ throwBtn: true })]);
+      expect(state.fighters[0].state, `tech at frame ${techFrame}`).toBe('throwTech');
+      expect(state.fighters[1].state, `tech at frame ${techFrame}`).toBe('throwTech');
+      expect(state.fighters[0].throwGrabConnected).toBe(false);
+      expect(state.vfxEvents.some((e) => e.type === 'throwTech')).toBe(true);
+      expect(state.callouts.some((c) => c.text === 'TECH!')).toBe(true);
+
+      runFrames(state, 20);
+      expect(state.fighters[0].health).toBe(MAX_HEALTH);
+      expect(state.fighters[1].health).toBe(MAX_HEALTH);
+    }
+  });
+
+  it('rejects late throw tech attempts after frame 7 and completes the throw to full damage', () => {
+    for (const lateAttempt of [
+      { frame: THROW_TECH_WINDOW_CANONICAL + 1, input: { throwBtn: true } },
+      { frame: 12, input: { light: true, kick: true } },
+    ]) {
+      const state = connectGrab('gaius', 'yumi');
+      const choreo = getThrowChoreography('gaius');
+
+      // Advance into the untechable cinematic phase past frame 7.
+      runFrames(state, lateAttempt.frame - 1);
+      expect(state.fighters[1].state).toBe('thrown');
+      expect(state.fighters[1].throwTechWindowFrames).toBe(0);
+
+      // Defender presses throw late -> rejected!
+      stepGame(state, [makeInput(), makeInput(lateAttempt.input)]);
+      expect(state.fighters[0].state).toBe('throwAttempt');
+      expect(state.fighters[0].throwGrabConnected).toBe(true);
+      expect(state.fighters[1].state).toBe('thrown');
+      expect(state.vfxEvents.some((e) => e.type === 'throwTech')).toBe(false);
+      expect(state.callouts.some((c) => c.text === 'TECH!')).toBe(false);
+
+      // Run remaining frames to slam completion.
+      runFrames(state, choreo.duration - lateAttempt.frame);
+      expect(state.fighters[1].state).toBe('knockdown');
+      expect(state.fighters[1].thrownFrames).toBe(0);
+      expect(state.fighters[1].health).toBe(MAX_HEALTH - GAIUS_DEF.moves.throw.damage);
+      expect(state.fighters[0].state).toBe('idle');
+      expect(state.fighters[0].throwGrabConnected).toBe(false);
+    }
+  });
+
+  it('completes full per-fighter throw duration, slam alignment, exact damage, meter, hitstop, and slam VFX for all 10 fighters', () => {
+    for (const fighterId of ROSTER_ORDER) {
+      const defenderId = fighterId === 'kael' ? 'yumi' : 'kael';
+      const state = connectGrab(fighterId, defenderId);
+      const def = FIGHTERS[fighterId];
+      const move = def.moves.throw;
+      const choreo = getThrowChoreography(fighterId);
+      const startHealth = state.fighters[1].health;
+      const attackerStartX = state.fighters[0].x;
+      const attackerStartMeter = state.fighters[0].superMeter;
+
+      // Advance through all frames prior to slam completion: victim remains thrown with 0 damage taken.
+      for (let f = 1; f < choreo.duration; f++) {
+        stepGame(state, [makeInput(), makeInput()]);
+        expect(state.fighters[0].stateFrame, `${fighterId}@${f} attacker sync`).toBe(f);
+        expect(state.fighters[1].stateFrame, `${fighterId}@${f} defender sync`).toBe(f);
+        expect(state.fighters[1].state, `${fighterId}@${f} still thrown`).toBe('thrown');
+        expect(state.fighters[1].thrownFrames, `${fighterId}@${f} countdown`).toBe(
+          choreo.duration - f,
+        );
+        expect(state.fighters[1].health, `${fighterId}@${f} no early damage`).toBe(startHealth);
+      }
+
+      // Final frame fires completeThrowSlam.
+      stepGame(state, [makeInput(), makeInput()]);
+      expect(state.fighters[1].state, `${fighterId} slam knockdown`).toBe('knockdown');
+      expect(state.fighters[1].thrownFrames, `${fighterId} thrownFrames cleared`).toBe(0);
+      expect(state.fighters[1].throwTechWindowFrames, `${fighterId} techWindow cleared`).toBe(0);
+      expect(state.fighters[1].knockdownFrames, `${fighterId} knockdown duration`).toBe(32);
+      expect(state.fighters[1].vx, `${fighterId} knockbackX`).toBe(move.knockbackX);
+      expect(state.fighters[1].vy, `${fighterId} knockbackY`).toBe(move.knockbackY);
+      expect(state.fighters[1].grounded, `${fighterId} launched`).toBe(false);
+      expect(state.fighters[1].x, `${fighterId} slamOffsetX alignment`).toBe(
+        attackerStartX + choreo.slamOffsetX,
+      );
+      expect(state.fighters[1].health, `${fighterId} exact damage`).toBe(
+        startHealth - move.damage,
+      );
+      expect(state.fighters[0].superMeter, `${fighterId} exact meter gain`).toBe(
+        attackerStartMeter + move.meterGainOnHit,
+      );
+      expect(state.fighters[1].superMeter, `${fighterId} defender meter gain`).toBe(6);
+      expect(state.fighters[0].state, `${fighterId} attacker idle`).toBe('idle');
+      expect(state.fighters[0].throwGrabConnected, `${fighterId} grab flag cleared`).toBe(false);
+      expect(state.hitstopFrames, `${fighterId} slam hitstop`).toBeGreaterThanOrEqual(
+        choreo.slamHitstop,
+      );
+      expect(state.screenShake.intensity, `${fighterId} slam shake`).toBeGreaterThanOrEqual(
+        choreo.slamShake,
+      );
+
+      const slamVfxTypes = state.vfxEvents.map((e) => e.type);
+      expect(slamVfxTypes, `${fighterId} slam hitSpark`).toContain('hitSpark');
+      expect(slamVfxTypes, `${fighterId} slam dust`).toContain('dust');
+      if (choreo.slamVfxType) {
+        expect(slamVfxTypes, `${fighterId} slam signature VFX`).toContain(choreo.slamVfxType);
+      }
+    }
+  });
+
+  it('fires mid-throw beat VFX, screen shake, defender flash, and afterimages on exact beat frames for all 10 fighters', () => {
+    for (const fighterId of ROSTER_ORDER) {
+      const defenderId = fighterId === 'yumi' ? 'kael' : 'yumi';
+      const state = connectGrab(fighterId, defenderId);
+      const choreo = getThrowChoreography(fighterId);
+      const firedBeats: Array<{ frame: number; type: VfxEventType }> = [];
+
+      for (let f = 1; f < choreo.duration; f++) {
+        const afterimagesBefore = state.afterimages.length;
+        stepGame(state, [makeInput(), makeInput()]);
+
+        if (f < THROW_TECH_WINDOW_CANONICAL) {
+          expect(state.vfxEvents.length, `${fighterId}@${f} no clinch beats`).toBe(0);
+        }
+
+        const expectedBeat = choreo.beats.find((b) => b.frame === f);
+        if (expectedBeat) {
+          const matching = state.vfxEvents.find((e) => e.type === expectedBeat.vfxType);
+          expect(matching, `${fighterId}@${f} missing ${expectedBeat.vfxType}`).toBeDefined();
+          expect(
+            state.screenShake.intensity,
+            `${fighterId}@${f} beat shake`,
+          ).toBeGreaterThanOrEqual(expectedBeat.shake);
+          expect(state.screenShake.frames, `${fighterId}@${f} beat shakeFrames`).toBeGreaterThan(0);
+          expect(state.fighters[1].flashTimer, `${fighterId}@${f} defender flash`).toBeGreaterThan(0);
+          if (expectedBeat.afterimage) {
+            expect(
+              state.afterimages.length,
+              `${fighterId}@${f} beat afterimage`,
+            ).toBeGreaterThan(afterimagesBefore);
+          }
+          firedBeats.push({ frame: f, type: expectedBeat.vfxType });
+        }
+      }
+
+      expect(firedBeats, `${fighterId} all beats fired`).toEqual(
+        choreo.beats.map((b) => ({ frame: b.frame, type: b.vfxType })),
+      );
     }
   });
 });

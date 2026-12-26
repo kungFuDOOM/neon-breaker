@@ -146,6 +146,24 @@ import {
   yumiSlashSegment,
 } from './superVfx';
 import {
+  createThrowAnimSample,
+  createThrowGhostSample,
+  getThrowChoreography,
+  sampleThrowAnim,
+  sampleThrowGhost,
+  THROW_TORSO_PIVOT_Y,
+  type ThrowAnimSample,
+  type ThrowGhostSample,
+} from './throwAnim';
+import {
+  createThrowVfxScene,
+  drawThrowBackVfx,
+  drawThrowFrontVfx,
+  drawThrowSlamResidualVfx,
+  resolveThrowVfxPalette,
+  type ThrowVfxScene,
+} from './throwVfx';
+import {
   AfterimageGhost,
   CombatCallout,
   DustPuff,
@@ -168,6 +186,8 @@ import {
   SparkEvent,
   SpriteSheetKey,
   STAGE_HEIGHT,
+  STAGE_LEFT_BOUND,
+  STAGE_RIGHT_BOUND,
   STAGE_WIDTH,
   StageId,
   VfxEventType,
@@ -397,6 +417,8 @@ interface ProceduralPoseTransform {
   scaleY: number;
   skewX: number;
   rotate: number;
+  /** Optional vertical rotation pivot in local fighter pixels (0 = feet, -96 = torso center). */
+  pivotY?: number;
 }
 
 interface AfterimageEntry {
@@ -675,6 +697,49 @@ export class ArcadeRenderer {
   private superImpactDuration: [number, number] = [1, 1];
   private superImpactStrength: [number, number] = [0, 0];
   private superImpactStyle: [SuperImpactStyle, SuperImpactStyle] = ['white', 'white'];
+
+  // Choreographed throw animation & VFX (throwAnim.ts / throwVfx.ts) — reusable zero-alloc buffers
+  private readonly throwSample: ThrowAnimSample = createThrowAnimSample();
+  private readonly throwGhost: ThrowGhostSample = createThrowGhostSample();
+  private readonly throwVfxScene: ThrowVfxScene = createThrowVfxScene();
+  private readonly throwProc: [ProceduralPoseTransform, ProceduralPoseTransform] = [
+    { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0, rotate: 0, pivotY: 0 },
+    { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0, rotate: 0, pivotY: 0 },
+  ];
+  private activeThrowAttackerIdx: PlayerIndex | -1 = -1;
+  private activeThrowVictimIdx: PlayerIndex | -1 = -1;
+  private activeThrowVictimWorldX = 0;
+  private activeThrowVictimWorldY = GROUND_Y;
+  private activeHitstopFrames = 0;
+  private readonly throwSlamResidual: {
+    active: boolean;
+    attackerIdx: PlayerIndex;
+    fighterId: FighterId;
+    attackerX: number;
+    attackerY: number;
+    slamX: number;
+    slamY: number;
+    facing: Facing;
+    age: number;
+    maxAge: number;
+    holdPoseSheet: SpriteSheetKey;
+    holdPoseFrame: number;
+    holdProc: ProceduralPoseTransform;
+  } = {
+    active: false,
+    attackerIdx: 0,
+    fighterId: 'kael',
+    attackerX: 0,
+    attackerY: GROUND_Y,
+    slamX: 0,
+    slamY: GROUND_Y,
+    facing: 1,
+    age: 0,
+    maxAge: 14,
+    holdPoseSheet: 'attacks',
+    holdPoseFrame: 1,
+    holdProc: { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0, rotate: 0, pivotY: 0 },
+  };
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -1183,6 +1248,12 @@ export class ArcadeRenderer {
     this.superImpactKey = [-1, -1];
     this.superImpactTimer = [0, 0];
     this.superImpactStrength = [0, 0];
+    this.activeThrowAttackerIdx = -1;
+    this.activeThrowVictimIdx = -1;
+    this.activeHitstopFrames = 0;
+    this.throwSample.active = false;
+    this.throwSlamResidual.active = false;
+    this.throwSlamResidual.age = 0;
   }
 
   /** Sets the looks worn by [P1, P2] and bakes their palette sheets in the background. */
@@ -1368,6 +1439,52 @@ export class ArcadeRenderer {
     return sf.active ? sf : null;
   }
 
+  /**
+   * Detects an active connected throw (`attacker.state === 'throwAttempt' && throwGrabConnected`
+   * paired with `defender.state === 'thrown'`), samples `throwAnim.ts` into the reusable buffer,
+   * and updates world-space victim coordinates for VFX, shadows, lighting, and camera focus.
+   */
+  private syncActiveThrow(state: GameState): ThrowAnimSample | null {
+    this.activeHitstopFrames = state.hitstopFrames;
+    for (let i = 0; i < 2; i++) {
+      const attacker = state.fighters[i];
+      const defender = state.fighters[1 - i];
+      if (
+        attacker.state === 'throwAttempt' &&
+        attacker.throwGrabConnected &&
+        defender.state === 'thrown'
+      ) {
+        const choreo = getThrowChoreography(attacker.fighterId);
+        const tl = clamp(defender.stateFrame, 0, Math.max(0, choreo.duration - 1));
+        sampleThrowAnim(attacker.fighterId, defender.fighterId, tl, this.animTick, this.throwSample);
+        if (this.throwSample.active) {
+          this.activeThrowAttackerIdx = attacker.playerIndex;
+          this.activeThrowVictimIdx = defender.playerIndex;
+          this.activeThrowVictimWorldX = clamp(
+            attacker.x + this.throwSample.victimRelX * attacker.facing,
+            STAGE_LEFT_BOUND,
+            STAGE_RIGHT_BOUND,
+          );
+          this.activeThrowVictimWorldY = attacker.y + this.throwSample.victimRelY;
+          return this.throwSample;
+        }
+      }
+    }
+    this.activeThrowAttackerIdx = -1;
+    this.activeThrowVictimIdx = -1;
+    this.throwSample.active = false;
+    return null;
+  }
+
+  private isThrowSlamPoseHeld(fighter: FighterState): boolean {
+    return (
+      this.throwSlamResidual.active &&
+      this.activeHitstopFrames > 0 &&
+      this.throwSlamResidual.attackerIdx === fighter.playerIndex &&
+      fighter.state === 'idle'
+    );
+  }
+
   private resolveStageId(state: GameState): StageId {
     return normalizeStageId(state.stageId);
   }
@@ -1451,6 +1568,31 @@ export class ArcadeRenderer {
       targetX = winner.x * 0.65 + mid * 0.35;
       targetY = STAGE_HEIGHT / 2 - 8;
       lerp = 0.08;
+    } else if (
+      state.phase === 'fighting' &&
+      this.activeThrowAttackerIdx !== -1 &&
+      this.throwSample.active
+    ) {
+      // Subtle choreographed throw camera zoom & mid-pair tracking (softened under reduced motion)
+      const attacker = state.fighters[this.activeThrowAttackerIdx];
+      const s = this.throwSample;
+      const calm = this.atmosphereFrame.calm || prefersReducedMotion();
+      const rawZoom = clamp(s.camZoom, CAMERA_MIN_ZOOM, 1.16);
+      targetZoom = calm ? CAMERA_MIN_ZOOM + (rawZoom - CAMERA_MIN_ZOOM) * 0.45 : rawZoom;
+      const focusWorldX = clamp(
+        attacker.x + s.camFocusX * attacker.facing,
+        STAGE_LEFT_BOUND,
+        STAGE_RIGHT_BOUND,
+      );
+      const pairMidX = (attacker.x + this.activeThrowVictimWorldX) * 0.5;
+      targetX = focusWorldX * 0.55 + pairMidX * 0.45;
+      const focusWorldY = attacker.y + s.camFocusY;
+      targetY = clamp(
+        STAGE_HEIGHT / 2 + (focusWorldY - (GROUND_Y - 104)) * 0.55,
+        STAGE_HEIGHT / 2 - 58,
+        STAGE_HEIGHT / 2 + 18,
+      );
+      lerp = calm ? 0.1 : 0.16;
     } else {
       const distX = Math.abs(f0.x - f1.x);
       const closeFactor = clamp(
@@ -1816,7 +1958,44 @@ export class ArcadeRenderer {
       return computeDashTransform('backward', fighter.stateFrame, fighter.dashFrames, false);
     }
 
-    // 3b. Tactical states: parry brace, throw reach, thrown struggle, throw-tech separation
+    // 3b. Tactical states: connected throw choreography, parry brace, unconnected throw reach, throw-tech
+    if (this.isThrowSlamPoseHeld(fighter)) {
+      return this.throwSlamResidual.holdProc;
+    }
+    if (
+      fighter.state === 'throwAttempt' &&
+      fighter.throwGrabConnected &&
+      this.activeThrowAttackerIdx === idx &&
+      this.throwSample.active
+    ) {
+      const s = this.throwSample;
+      const out = this.throwProc[idx];
+      out.offsetX = s.attackerOffsetX;
+      out.offsetY = s.attackerOffsetY;
+      out.scaleX = s.attackerScaleX;
+      out.scaleY = s.attackerScaleY;
+      out.skewX = s.attackerSkewX;
+      out.rotate = s.attackerRotate;
+      out.pivotY = Math.abs(s.attackerRotate) > 0.6 ? THROW_TORSO_PIVOT_Y : 0;
+      return out;
+    }
+    if (
+      fighter.state === 'thrown' &&
+      this.activeThrowVictimIdx === idx &&
+      this.throwSample.active
+    ) {
+      const s = this.throwSample;
+      const out = this.throwProc[idx];
+      // Exact world-to-local coordinates placing victim at (activeThrowVictimWorldX, activeThrowVictimWorldY)
+      out.offsetX = (this.activeThrowVictimWorldX - fighter.x) * fighter.facing;
+      out.offsetY = this.activeThrowVictimWorldY - fighter.y;
+      out.scaleX = s.flipVictim ? -s.victimScaleX : s.victimScaleX;
+      out.scaleY = s.victimScaleY;
+      out.skewX = s.victimSkewX;
+      out.rotate = s.victimRotate;
+      out.pivotY = s.victimPivotY || THROW_TORSO_PIVOT_Y;
+      return out;
+    }
     if (
       fighter.state === 'parry' ||
       fighter.state === 'throwAttempt' ||
@@ -2062,6 +2241,56 @@ export class ArcadeRenderer {
 
     // Super choreography: sync flash ownership, then trigger brief impact frames on new impacts
     this.syncSuperFlash(state);
+
+    // Track throw slam residual transition & decay (14f post-slam ground crater + hitstop pose hold)
+    const prevThrowAttackerIdx = this.activeThrowAttackerIdx;
+    const prevThrowVictimIdx = this.activeThrowVictimIdx;
+    if (this.throwSlamResidual.active) {
+      this.throwSlamResidual.age += 1;
+      if (this.throwSlamResidual.age >= this.throwSlamResidual.maxAge) {
+        this.throwSlamResidual.active = false;
+      }
+    }
+    const liveThrow = this.syncActiveThrow(state);
+    if (!liveThrow && prevThrowAttackerIdx !== -1 && prevThrowVictimIdx !== -1) {
+      const prevAttacker = state.fighters[prevThrowAttackerIdx];
+      const prevVictim = state.fighters[prevThrowVictimIdx];
+      if (prevVictim.state === 'knockdown' || prevVictim.state === 'ko') {
+        const choreo = getThrowChoreography(prevAttacker.fighterId);
+        sampleThrowAnim(
+          prevAttacker.fighterId,
+          prevVictim.fighterId,
+          Math.max(0, choreo.duration - 1),
+          this.animTick,
+          this.throwSample,
+        );
+        const res = this.throwSlamResidual;
+        res.active = true;
+        res.attackerIdx = prevThrowAttackerIdx;
+        res.fighterId = prevAttacker.fighterId;
+        res.attackerX = prevAttacker.x;
+        res.attackerY = prevAttacker.y;
+        res.slamX = clamp(
+          prevAttacker.x + prevAttacker.facing * choreo.slamOffsetX,
+          STAGE_LEFT_BOUND,
+          STAGE_RIGHT_BOUND,
+        );
+        res.slamY = GROUND_Y;
+        res.facing = prevAttacker.facing;
+        res.age = 0;
+        res.maxAge = 14;
+        res.holdPoseSheet = this.throwSample.attackerSheet;
+        res.holdPoseFrame = this.throwSample.attackerFrame;
+        res.holdProc.offsetX = this.throwSample.attackerOffsetX;
+        res.holdProc.offsetY = this.throwSample.attackerOffsetY;
+        res.holdProc.scaleX = this.throwSample.attackerScaleX;
+        res.holdProc.scaleY = this.throwSample.attackerScaleY;
+        res.holdProc.skewX = this.throwSample.attackerSkewX;
+        res.holdProc.rotate = this.throwSample.attackerRotate;
+        res.holdProc.pivotY = 0;
+        this.throwSample.active = false;
+      }
+    }
     for (const f of state.fighters) {
       const i = f.playerIndex;
       if (this.superImpactTimer[i] > 0) this.superImpactTimer[i] -= 1;
@@ -2997,12 +3226,20 @@ export class ArcadeRenderer {
 
     const stageId = this.resolveStageId(state);
     this.syncSuperFlash(state);
+    const activeThrow = this.syncActiveThrow(state);
     const superA = this.getSuperFrame(state.fighters[0]);
     const superB = this.getSuperFrame(state.fighters[1]);
-    // Render-only choreographed super shake layered on top of the gameplay screen shake.
+    // Render-only choreographed super/throw shake layered on top of the gameplay screen shake.
     const superShake = Math.max(superA ? superA.shake : 0, superB ? superB.shake : 0);
-    const superShakeX = superShake > 0 ? Math.sin(this.animTick * 1.91 + 0.4) * superShake : 0;
-    const superShakeY = superShake > 0 ? Math.cos(this.animTick * 2.37) * superShake * 0.6 : 0;
+    const throwShake =
+      activeThrow && !this.atmosphereFrame.calm
+        ? activeThrow.shake * 0.55
+        : activeThrow
+          ? activeThrow.shake * 0.25
+          : 0;
+    const cineShake = Math.max(superShake, throwShake);
+    const superShakeX = cineShake > 0 ? Math.sin(this.animTick * 1.91 + 0.4) * cineShake : 0;
+    const superShakeY = cineShake > 0 ? Math.cos(this.animTick * 2.37) * cineShake * 0.6 : 0;
     const shakeMult = this.activeComboIntensity.shakeMultiplier;
     const shakeX = clamp(state.screenShake.offsetX * shakeMult + superShakeX, -22, 22);
     const shakeY = clamp(state.screenShake.offsetY * shakeMult + superShakeY, -22, 22);
@@ -3074,18 +3311,66 @@ export class ArcadeRenderer {
     // 6.5. Far side of spinning chain arcs, passing behind the body
     for (const arc of this.chainArcs) drawChainArc(ctx, arc, 'back');
 
-    // 7. Fighters (attacker or super owner drawn on top for crisp overlap)
+    // 6.6. Throw back-layer VFX and behind-fighter throw clones (Kage shadow / Yumi holo)
+    if (activeThrow && this.activeThrowAttackerIdx !== -1) {
+      const throwAttacker = state.fighters[this.activeThrowAttackerIdx];
+      const sc = this.throwVfxScene;
+      sc.tick = this.animTick;
+      sc.attackerX = throwAttacker.x;
+      sc.attackerY = throwAttacker.y;
+      sc.facing = throwAttacker.facing;
+      sc.victimX = this.activeThrowVictimWorldX;
+      sc.victimY = this.activeThrowVictimWorldY;
+      sc.palette = resolveThrowVfxPalette(
+        throwAttacker.fighterId,
+        this.palettes[throwAttacker.playerIndex],
+      );
+      sc.calm = this.atmosphereFrame.calm;
+      drawThrowBackVfx(ctx, activeThrow, sc);
+      if (activeThrow.cloneActive && !activeThrow.cloneInFront) {
+        this.drawThrowClone(ctx, throwAttacker, activeThrow, sc);
+      }
+    }
+
+    // 7. Fighters (attacker, super owner, or throw victimInFront drawn on top for crisp overlap)
     const mirrorMatch = state.fighters[0].fighterId === state.fighters[1].fighterId;
-    const p1OnTop =
+    let p1OnTop =
       state.superFlashOwner === 0 ||
       (state.superFlashOwner !== 1 &&
         state.fighters[0].state === 'attack' &&
         state.fighters[1].state !== 'attack');
+    if (activeThrow && this.activeThrowAttackerIdx !== -1 && this.activeThrowVictimIdx !== -1) {
+      p1OnTop = activeThrow.victimInFront
+        ? this.activeThrowVictimIdx === 0
+        : this.activeThrowAttackerIdx === 0;
+    }
     this.drawFighter(ctx, state.fighters[p1OnTop ? 1 : 0], state, mirrorMatch);
     this.drawFighter(ctx, state.fighters[p1OnTop ? 0 : 1], state, mirrorMatch);
 
     // 7.5. Chain link & finisher arcs sweeping in front of the fighters
     for (const arc of this.chainArcs) drawChainArc(ctx, arc, 'front');
+
+    // 7.6. Front-layer throw clones, front throw VFX, and post-slam residual ground crater/debris
+    if (activeThrow && this.activeThrowAttackerIdx !== -1) {
+      const throwAttacker = state.fighters[this.activeThrowAttackerIdx];
+      if (activeThrow.cloneActive && activeThrow.cloneInFront) {
+        this.drawThrowClone(ctx, throwAttacker, activeThrow, this.throwVfxScene);
+      }
+      drawThrowFrontVfx(ctx, activeThrow, this.throwVfxScene);
+    }
+    if (this.throwSlamResidual.active) {
+      const res = this.throwSlamResidual;
+      const slamPal = resolveThrowVfxPalette(res.fighterId, this.palettes[res.attackerIdx]);
+      drawThrowSlamResidualVfx(
+        ctx,
+        res.fighterId,
+        res.slamX,
+        res.slamY,
+        res.facing,
+        res.age / res.maxAge,
+        slamPal,
+      );
+    }
 
     // 8. Projectiles
     for (const proj of state.projectiles) {
@@ -3557,6 +3842,29 @@ export class ArcadeRenderer {
         lights.push(f.x, f.y - 104, '#ffcf3a', 210, 0.4 + 0.06 * Math.sin(this.animTick * 0.45));
       }
     }
+
+    // Dynamic throw aura & slam impact lighting
+    if (this.activeThrowAttackerIdx !== -1 && this.throwSample.active) {
+      const attacker = state.fighters[this.activeThrowAttackerIdx];
+      const s = this.throwSample;
+      const pal = resolveThrowVfxPalette(attacker.fighterId, this.palettes[attacker.playerIndex]);
+      const midX = (attacker.x + this.activeThrowVictimWorldX) * 0.5;
+      const midY = Math.min(attacker.y, this.activeThrowVictimWorldY) - 96;
+      const stageBoost = s.stage === 'slam' ? 1.25 : s.stage === 'apex' ? 1.12 : 1.0;
+      lights.push(
+        midX,
+        midY,
+        pal.primary,
+        240 + 75 * s.vfxIntensity,
+        (0.22 + 0.36 * s.vfxIntensity) * stageBoost,
+      );
+    }
+    if (this.throwSlamResidual.active) {
+      const res = this.throwSlamResidual;
+      const pal = resolveThrowVfxPalette(res.fighterId, this.palettes[res.attackerIdx]);
+      const fade = 1 - res.age / res.maxAge;
+      lights.push(res.slamX, res.slamY - 36, pal.primary, 260, 0.56 * fade);
+    }
   }
 
   private isExMoveActive(fighter: FighterState): boolean {
@@ -3678,12 +3986,31 @@ export class ArcadeRenderer {
     fighter: FighterState,
   ): { sheet: SpriteSheetKey; frameIndex: number; offsetY: number } {
     const pose = this.resolveRawFighterPose(fighter);
+    const isConnectedThrowVictim =
+      fighter.state === 'thrown' &&
+      this.activeThrowVictimIdx === fighter.playerIndex &&
+      this.throwSample.active;
+    if (
+      isConnectedThrowVictim &&
+      (this.throwSample.victimRelY < -4 || Math.abs(this.throwSample.victimRotate) > 0.25)
+    ) {
+      // Skip foot-anchor shift while victim is lifted or inverted so spins never drift vertically
+      return pose;
+    }
+    const isConnectedThrowAttacker =
+      fighter.state === 'throwAttempt' &&
+      fighter.throwGrabConnected &&
+      this.activeThrowAttackerIdx === fighter.playerIndex &&
+      this.throwSample.active;
+    const effectiveGrounded = isConnectedThrowAttacker
+      ? this.throwSample.attackerOffsetY >= -2 && Math.abs(this.throwSample.attackerRotate) < 0.2
+      : fighter.grounded;
     const isKnockdownOrKo = fighter.state === 'knockdown' || fighter.state === 'ko';
     const footAdjust = getFootAnchorOffsetY(
       fighter.fighterId,
       pose.sheet,
       pose.frameIndex,
-      fighter.grounded,
+      effectiveGrounded,
       isKnockdownOrKo,
     );
     if (footAdjust !== 0) {
@@ -3698,6 +4025,14 @@ export class ArcadeRenderer {
     const def = this.getLook(fighter);
     const walkSheet = this.getSheet(fighter, 'walk');
     const walkFrames = walkSheet ? this.getSheetFrameCount(walkSheet) : undefined;
+
+    if (this.isThrowSlamPoseHeld(fighter)) {
+      return {
+        sheet: this.throwSlamResidual.holdPoseSheet,
+        frameIndex: this.throwSlamResidual.holdPoseFrame,
+        offsetY: 0,
+      };
+    }
 
     switch (fighter.state) {
       case 'idle':
@@ -3733,8 +4068,27 @@ export class ArcadeRenderer {
       case 'parry':
         return { sheet: 'reactions', frameIndex: 0, offsetY: 0 };
       case 'throwAttempt':
+        if (
+          fighter.throwGrabConnected &&
+          this.activeThrowAttackerIdx === fighter.playerIndex &&
+          this.throwSample.active
+        ) {
+          return {
+            sheet: this.throwSample.attackerSheet,
+            frameIndex: this.throwSample.attackerFrame,
+            offsetY: 0,
+          };
+        }
         return { sheet: 'attacks', frameIndex: def.attackFrameMap?.heavy ?? 1, offsetY: 0 };
       case 'thrown':
+        if (this.activeThrowVictimIdx === fighter.playerIndex && this.throwSample.active) {
+          return {
+            sheet: this.throwSample.victimSheet,
+            frameIndex: this.throwSample.victimFrame,
+            offsetY: 0,
+          };
+        }
+        return { sheet: 'reactions', frameIndex: 1, offsetY: 0 };
       case 'wallBounce':
         return { sheet: 'reactions', frameIndex: 1, offsetY: 0 };
       case 'throwTech':
@@ -3864,8 +4218,10 @@ export class ArcadeRenderer {
           ? 1.2
           : fighter.state === 'crouch' || fighter.state === 'blockCrouch'
             ? 1.14
-            : clamp(proc.scaleX, 0.9, 1.14);
-    const fx = Math.round(fighter.x + proc.offsetX * fighter.facing * 0.6);
+            : clamp(Math.abs(proc.scaleX), 0.9, 1.14);
+    const fx = Math.round(
+      fighter.x + proc.offsetX * fighter.facing * (fighter.state === 'thrown' ? 1.0 : 0.6),
+    );
     const def = this.getLook(fighter);
     const isExActive =
       Boolean(activeMove?.isEx) ||
@@ -4004,8 +4360,9 @@ export class ArcadeRenderer {
     }
     ctx.restore();
 
-    // Stage-tinted mirrored floor sprite reflection (clipped strictly below GROUND_Y across full ultrawide viewport)
-    if (state.superFlashFrames === 0 && altitude < 140) {
+    // Stage-tinted mirrored floor sprite reflection (clipped strictly below GROUND_Y across full ultrawide viewport).
+    // Skip when heavily tilted/inverted (Math.abs(proc.rotate) > 0.55) so lifted victims never cast upside-down reflections.
+    if (state.superFlashFrames === 0 && altitude < 140 && Math.abs(proc.rotate) <= 0.55) {
       const pose = this.resolveFighterPose(fighter);
       const sheetImg = this.getSheet(fighter, pose.sheet);
       if (sheetImg) {
@@ -4319,12 +4676,27 @@ export class ArcadeRenderer {
     if (superFrame && superFrame.ghostCount > 0) {
       this.drawSuperGhosts(ctx, fighter, superFrame, proc);
     }
+    // Choreographed throw motion afterimages for the throwing fighter
+    if (
+      this.activeThrowAttackerIdx === fighter.playerIndex &&
+      this.throwSample.active &&
+      this.throwSample.ghostCount > 0
+    ) {
+      this.drawThrowGhosts(ctx, fighter, this.throwSample, proc);
+    }
     // Apply dynamic procedural pose easing (anticipation pullback, lunge snap, squash/stretch, dash lean, hit recoil tilt)
     if (proc.offsetX !== 0 || proc.offsetY !== 0) {
       ctx.translate(Math.round(proc.offsetX), Math.round(proc.offsetY));
     }
     if (proc.rotate !== 0) {
-      ctx.rotate(proc.rotate);
+      const pivotY = proc.pivotY ?? 0;
+      if (pivotY !== 0) {
+        ctx.translate(0, pivotY);
+        ctx.rotate(proc.rotate);
+        ctx.translate(0, -pivotY);
+      } else {
+        ctx.rotate(proc.rotate);
+      }
     }
     if (proc.skewX !== 0) {
       ctx.transform(1, 0, proc.skewX, 1, 0, 0);
@@ -4630,6 +5002,33 @@ export class ArcadeRenderer {
       }
 
       ctx.restore();
+
+      // Subtle grab-reach glint arc during unconnected throwAttempt active frames
+      if (
+        fighter.state === 'throwAttempt' &&
+        !fighter.throwGrabConnected &&
+        state.superFlashFrames === 0
+      ) {
+        const throwMove = def.moves.throw;
+        const mf = fighter.moveFrame;
+        if (mf >= throwMove.startup && mf < throwMove.startup + throwMove.active) {
+          const p = clamp((mf - throwMove.startup) / Math.max(1, throwMove.active), 0, 1);
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.65 * (1 - p * 0.45);
+          ctx.strokeStyle = def.accentColor;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(54, -92, 16 + p * 12, -0.85, 0.85);
+          ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(58, -92, 10 + p * 8, -0.65, 0.65);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
 
       // Guard hexagonal energy shield in front of blocking fighter
       if (isBlocking) {
@@ -5093,6 +5492,7 @@ export class ArcadeRenderer {
     rawMoveId: string,
     isEx: boolean,
   ): void {
+    // Throws render through the dedicated throwAnim.ts + throwVfx.ts pipeline instead of generic smears.
     if (rawMoveId === 'throw') return;
 
     const mf = fighter.moveFrame;
@@ -6024,6 +6424,94 @@ export class ArcadeRenderer {
     }
   }
 
+  /**
+   * Choreographed motion afterimages trailing the throw attacker (uses worn palette sheets
+   * inside applyBodyScale so ghosts match idle proportions with zero shrinking).
+   */
+  private drawThrowGhosts(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    sample: ThrowAnimSample,
+    proc: ProceduralPoseTransform,
+  ): void {
+    const pal = resolveThrowVfxPalette(fighter.fighterId, this.palettes[fighter.playerIndex]);
+    for (let k = sample.ghostCount; k >= 1; k--) {
+      const g = sampleThrowGhost(sample, k, this.throwGhost);
+      if (!g.active || g.alpha <= 0.03) continue;
+      const img = this.getSheet(fighter, g.sheet);
+      if (!img) continue;
+      ctx.save();
+      ctx.translate(Math.round(proc.offsetX + g.offsetX), Math.round(proc.offsetY + g.offsetY));
+      if (g.rotate !== 0) {
+        const pivotY = proc.pivotY ?? 0;
+        if (pivotY !== 0) {
+          ctx.translate(0, pivotY);
+          ctx.rotate(g.rotate);
+          ctx.translate(0, -pivotY);
+        } else {
+          ctx.rotate(g.rotate);
+        }
+      }
+      ctx.transform(1, 0, proc.skewX * 1.15 - 0.018 * k, 1, 0, 0);
+      ctx.scale(proc.scaleX, proc.scaleY);
+      this.applyBodyScale(ctx, fighter.fighterId, g.sheet, g.frameIndex);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = (Math.ceil(g.alpha * 4) / 4) * 0.72;
+      this.blitTinted(
+        ctx,
+        img,
+        g.frameIndex,
+        g.colorIndex === 0 ? pal.primary : pal.secondary,
+        0.88,
+      );
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Renders Kage's articulated shadow-clone sprite or Yumi's flash-step holo-clone sprite
+   * inside applyBodyScale using the attacker's worn palette sheets.
+   */
+  private drawThrowClone(
+    ctx: CanvasRenderingContext2D,
+    attacker: FighterState,
+    sample: ThrowAnimSample,
+    scene: ThrowVfxScene,
+  ): void {
+    if (!sample.cloneActive || sample.cloneKind === 'none') return;
+    const img = this.getSheet(attacker, sample.cloneSheet);
+    if (!img) return;
+    const pal = scene.palette;
+    const worldX = clamp(
+      attacker.x + sample.cloneRelX * attacker.facing,
+      STAGE_LEFT_BOUND,
+      STAGE_RIGHT_BOUND,
+    );
+    const worldY = attacker.y + sample.cloneRelY;
+    const cloneFacing = attacker.facing * sample.cloneFacingSign;
+
+    ctx.save();
+    ctx.translate(Math.round(worldX), Math.round(worldY));
+    ctx.scale(cloneFacing, 1);
+    this.applyBodyScale(ctx, attacker.fighterId, sample.cloneSheet, sample.cloneFrame);
+    ctx.imageSmoothingEnabled = false;
+
+    if (sample.cloneKind === 'shadow') {
+      ctx.globalAlpha = sample.cloneAlpha * 0.86;
+      this.blitTinted(ctx, img, sample.cloneFrame, pal.shadow, 0.9);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = sample.cloneAlpha * 0.85;
+      this.blitTinted(ctx, img, sample.cloneFrame, pal.primary, 0.72, -3, 0);
+    } else {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = sample.cloneAlpha * 0.78;
+      this.blitTinted(ctx, img, sample.cloneFrame, pal.primary, 0.92);
+      ctx.globalAlpha = sample.cloneAlpha * 0.45;
+      this.blitTinted(ctx, img, sample.cloneFrame, pal.secondary, 0.88, 3, 0);
+    }
+    ctx.restore();
+  }
+
   /** Pulsing palette-colored silhouette rim around the super body (zero shadowBlur). */
   private drawSuperEnergyRim(
     ctx: CanvasRenderingContext2D,
@@ -6198,7 +6686,16 @@ export class ArcadeRenderer {
     ctx.translate(Math.round(fighter.x), Math.round(fighter.y) + pose.offsetY);
     ctx.scale(fighter.facing, 1);
     ctx.translate(Math.round(proc.offsetX), Math.round(proc.offsetY));
-    if (proc.rotate !== 0) ctx.rotate(proc.rotate);
+    if (proc.rotate !== 0) {
+      const pivotY = proc.pivotY ?? 0;
+      if (pivotY !== 0) {
+        ctx.translate(0, pivotY);
+        ctx.rotate(proc.rotate);
+        ctx.translate(0, -pivotY);
+      } else {
+        ctx.rotate(proc.rotate);
+      }
+    }
     if (proc.skewX !== 0) ctx.transform(1, 0, proc.skewX, 1, 0, 0);
     ctx.scale(proc.scaleX, proc.scaleY);
     this.applyBodyScale(ctx, fighter.fighterId, pose.sheet, pose.frameIndex);

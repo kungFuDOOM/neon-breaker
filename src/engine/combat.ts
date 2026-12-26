@@ -3,6 +3,11 @@ import { ARCADE_FINAL_BOSS_ID, buildArcadeLadder, getFighterDef } from './fighte
 import { DEFAULT_STAGE_ID, getArcadeStageForOpponent } from './stages';
 import { nextChainLink } from './comboChain';
 import { comboHitstopBonus } from './comboIntensity';
+import {
+  createThrowAnimSample,
+  getThrowChoreography,
+  sampleThrowAnim,
+} from './throwAnim';
 
 export { getArcadeStageForOpponent } from './stages';
 
@@ -67,6 +72,7 @@ const PARRY_METER_GAIN = 15;
 const THROW_DEFAULT_RANGE = 92;
 const THROW_TECH_WINDOW_FRAMES = 7;
 const THROW_TECH_RECOIL_FRAMES = 16;
+const THROW_BEAT_SAMPLE = createThrowAnimSample();
 const WALL_BOUNCE_DISTANCE = 110;
 const TRAINING_HP_REGEN_DELAY = 60;
 const TRAINING_METER_REGEN_DELAY = 90;
@@ -2195,6 +2201,13 @@ function completeThrowSlam(
 ): void {
   const def = getFighterDef(attacker.fighterId);
   const move = def.moves.throw;
+  const choreo = getThrowChoreography(attacker.fighterId);
+
+  // Align defender to the choreography's final slam coordinate before knockdown launch and VFX.
+  defender.x = Math.max(
+    STAGE_LEFT_BOUND,
+    Math.min(STAGE_RIGHT_BOUND, attacker.x + attacker.facing * choreo.slamOffsetX),
+  );
 
   if (!state.firstAttackAwarded) {
     state.firstAttackAwarded = true;
@@ -2247,8 +2260,8 @@ function completeThrowSlam(
   attacker.throwTechWindowFrames = 0;
   attacker.vx = 0;
 
-  state.hitstopFrames = Math.max(state.hitstopFrames, 8);
-  triggerScreenShake(state, 9, 10, attacker.facing, 1);
+  state.hitstopFrames = Math.max(state.hitstopFrames, choreo.slamHitstop);
+  triggerScreenShake(state, choreo.slamShake, 10, attacker.facing, 1);
 
   emitVfx(state, 'hitSpark', defender.x, GROUND_Y - 56, {
     facing: attacker.facing,
@@ -2256,7 +2269,15 @@ function completeThrowSlam(
     color: def.accentColor,
     owner: attacker.playerIndex,
   });
-  emitDustPuff(state, defender.x, GROUND_Y, attacker.facing, 5);
+  if (choreo.slamVfxType) {
+    emitVfx(state, choreo.slamVfxType, defender.x, GROUND_Y - 40, {
+      facing: attacker.facing,
+      strength: 'heavy',
+      color: def.accentColor,
+      owner: attacker.playerIndex,
+    });
+  }
+  emitDustPuff(state, defender.x, GROUND_Y, attacker.facing, 6);
 }
 
 function isDefenderThrowable(defender: FighterState): boolean {
@@ -2294,7 +2315,7 @@ function resolveThrowInteractions(
   const [f0, f1] = state.fighters;
   const dist = Math.abs(f1.x - f0.x);
 
-  // 1. Check active grab hold / tech window / slam completion.
+  // 1. Check active grab hold / 7f tech window / mid-throw beats / slam completion.
   for (let i = 0; i < 2; i++) {
     const attacker = state.fighters[i];
     const defender = state.fighters[1 - i];
@@ -2305,21 +2326,70 @@ function resolveThrowInteractions(
       attacker.throwGrabConnected &&
       defender.state === 'thrown'
     ) {
-      const defenderPressedThrow =
-        isThrowTriggered(defender, inputs[defenderIdx], state.frame) ||
-        defender.inputBuffer.some(
-          (e) => e.move === 'throw' && e.expiresFrame >= state.frame,
-        );
+      if (defender.stateFrame <= THROW_TECH_WINDOW_FRAMES) {
+        const defenderPressedThrow =
+          isThrowTriggered(defender, inputs[defenderIdx], state.frame) ||
+          defender.inputBuffer.some(
+            (e) => e.move === 'throw' && e.expiresFrame >= state.frame,
+          );
 
-      if (defenderPressedThrow) {
-        executeThrowTech(state, attacker, defender);
-        return;
+        if (defenderPressedThrow) {
+          executeThrowTech(state, attacker, defender);
+          return;
+        }
       }
 
-      if (defender.throwTechWindowFrames <= 0) {
+      if (defender.thrownFrames <= 0) {
         completeThrowSlam(state, attacker, defender);
         return;
       }
+
+      if (defender.stateFrame >= THROW_TECH_WINDOW_FRAMES) {
+        const choreo = getThrowChoreography(attacker.fighterId);
+        for (let b = 0; b < choreo.beats.length; b++) {
+          const beat = choreo.beats[b];
+          if (beat.frame === defender.stateFrame) {
+            const def = getFighterDef(attacker.fighterId);
+            const beatX = Math.max(
+              STAGE_LEFT_BOUND,
+              Math.min(STAGE_RIGHT_BOUND, attacker.x + attacker.facing * beat.offsetX),
+            );
+            emitVfx(state, beat.vfxType, beatX, GROUND_Y + beat.offsetY, {
+              facing: attacker.facing,
+              strength: 'heavy',
+              color: def.accentColor,
+              owner: attacker.playerIndex,
+            });
+            triggerScreenShake(
+              state,
+              beat.shake,
+              beat.shakeFrames,
+              attacker.facing,
+              beat.shakeDirY,
+            );
+            defender.flashTimer = Math.max(defender.flashTimer, 4);
+            if (beat.afterimage) {
+              sampleThrowAnim(
+                attacker.fighterId,
+                defender.fighterId,
+                defender.stateFrame,
+                state.frame,
+                THROW_BEAT_SAMPLE,
+              );
+              emitAfterimage(
+                state,
+                attacker,
+                THROW_BEAT_SAMPLE.attackerSheet,
+                THROW_BEAT_SAMPLE.attackerFrame,
+                def.accentColor,
+                0.62,
+              );
+            }
+            break;
+          }
+        }
+      }
+      return;
     }
   }
 
@@ -2368,9 +2438,11 @@ function resolveThrowInteractions(
         return;
       }
 
-      // Grab connects; open 7-frame throw tech window before slam completes.
+      // Grab connects; open 7-frame throw tech window before untechable throw sequence plays out.
+      const choreo = getThrowChoreography(attacker.fighterId);
       attacker.throwGrabConnected = true;
       attacker.moveConnected = true;
+      attacker.stateFrame = 0;
       attacker.throwTechWindowFrames = THROW_TECH_WINDOW_FRAMES;
 
       defender.state = 'thrown';
@@ -2380,7 +2452,7 @@ function resolveThrowInteractions(
       defender.blockstunFrames = 0;
       defender.hitstunFrames = 0;
       defender.parryWindowFrames = 0;
-      defender.thrownFrames = THROW_TECH_WINDOW_FRAMES;
+      defender.thrownFrames = choreo.duration;
       defender.throwTechWindowFrames = THROW_TECH_WINDOW_FRAMES;
       defender.vx = 0;
       defender.x = Math.max(
@@ -3599,6 +3671,7 @@ function forceStandingVictoryState(
   winner.thrownFrames = 0;
   winner.throwTechFrames = 0;
   winner.throwTechWindowFrames = 0;
+  winner.throwGrabConnected = false;
   winner.flashTimer = 0;
   winner.invincibleFrames = 0;
   winner.pendingWallBounce = false;
@@ -3661,8 +3734,13 @@ function triggerKo(state: GameState): void {
       winner.knockdownFrames = 0;
       winner.wallBounceFrames = 0;
       winner.thrownFrames = 0;
+      winner.throwTechWindowFrames = 0;
+      winner.throwGrabConnected = false;
       winner.pendingWallBounce = false;
       winner.flashTimer = 0;
+    } else if (winner.throwGrabConnected) {
+      winner.throwGrabConnected = false;
+      winner.throwTechWindowFrames = 0;
     }
   }
 
