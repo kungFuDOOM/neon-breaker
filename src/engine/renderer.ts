@@ -6,6 +6,7 @@ import {
   localBoxToRect,
 } from './combat';
 import { SPRITE_ASSET_VERSION } from './assetVersion';
+import { SPRITE_ANCHOR_ROW, bodyScaleOffsetY, getSpriteBodyScale } from './spriteScale';
 import { getFighterDef, ROSTER_ORDER } from './fighters';
 import { applyExPalette, EX_PALETTES, type PaletteId } from './palettes';
 import {
@@ -197,7 +198,7 @@ const SPRITE_FRAME_SIZE = 128;
 const SPRITE_SCALE = 3; // Crisp 3x integer scale -> 384x384 draw box
 const SPRITE_DRAW_SIZE = SPRITE_FRAME_SIZE * SPRITE_SCALE; // 384
 const ANCHOR_X = 64 * SPRITE_SCALE; // 192
-const ANCHOR_Y = 110 * SPRITE_SCALE; // 330 -> foot baseline y=110 maps directly to GROUND_Y=476
+const ANCHOR_Y = SPRITE_ANCHOR_ROW * SPRITE_SCALE; // 330 -> foot baseline y=110 maps directly to GROUND_Y=476
 
 const CAMERA_MIN_ZOOM = 1.0;
 const CAMERA_CLOSE_ZOOM = 1.12;
@@ -2644,8 +2645,11 @@ export class ArcadeRenderer {
       procScaleX = 1 - breath * 0.014;
     }
 
-    const sheetImg =
-      this.getSheetFor(fighterId, sheetKey, palette) ?? this.getSheetFor(fighterId, 'idle', palette);
+    let sheetImg = this.getSheetFor(fighterId, sheetKey, palette);
+    if (!sheetImg) {
+      sheetKey = 'idle';
+      sheetImg = this.getSheetFor(fighterId, sheetKey, palette);
+    }
 
     pCtx.save();
     pCtx.translate(cx, pedestalY);
@@ -2658,6 +2662,8 @@ export class ArcadeRenderer {
     pCtx.imageSmoothingEnabled = false;
 
     if (sheetImg) {
+      pCtx.save();
+      this.applyBodyScale(pCtx, fighterId, sheetKey, frameIndex, pixelScale);
       pCtx.drawImage(
         sheetImg,
         this.safeFrameIndex(sheetImg, frameIndex) * SPRITE_FRAME_SIZE,
@@ -2669,6 +2675,7 @@ export class ArcadeRenderer {
         drawSize,
         drawSize,
       );
+      pCtx.restore();
     } else {
       // Crisp placeholder fighter silhouette while loading
       const bodyW = Math.round(44 * pixelScale);
@@ -3303,7 +3310,8 @@ export class ArcadeRenderer {
   /**
    * Relights a fighter sprite with the strongest nearby combat lights. Light is multiplied by the
    * sprite's own pixels and masked to its silhouette, so dark outlines stay dark and nothing
-   * spills onto the background. Context must be at the fighter's sprite origin (feet anchor).
+   * spills onto the background. Context must be at the fighter's sprite origin (feet anchor),
+   * already scaled by `bodyScale`.
    */
   private drawFighterLighting(
     ctx: CanvasRenderingContext2D,
@@ -3312,6 +3320,7 @@ export class ArcadeRenderer {
     fighter: FighterState,
     originX: number,
     originY: number,
+    bodyScale: number,
   ): void {
     const n = selectFighterLights(this.frameLights, fighter.x, fighter.y, this.fighterLightIdx);
     if (n === 0) return;
@@ -3323,11 +3332,12 @@ export class ArcadeRenderer {
     t.fillStyle = '#000000';
     t.fillRect(0, 0, size, size);
     t.globalCompositeOperation = 'lighter';
+    const screenPerTexel = SPRITE_SCALE * bodyScale;
     for (let k = 0; k < n; k++) {
       const l = this.frameLights.items[this.fighterLightIdx[k]];
-      const r = (l.radius * 1.35) / SPRITE_SCALE;
-      const lx = ((l.x - originX) * fighter.facing + ANCHOR_X) / SPRITE_SCALE;
-      const ly = (l.y - originY + ANCHOR_Y) / SPRITE_SCALE;
+      const r = (l.radius * 1.35) / screenPerTexel;
+      const lx = ((l.x - originX) * fighter.facing) / screenPerTexel + ANCHOR_X / SPRITE_SCALE;
+      const ly = (l.y - originY) / screenPerTexel + ANCHOR_Y / SPRITE_SCALE;
       const strength = fighterLightStrength(l, fighter.x, fighter.y);
       drawGlow(t, this.glows.hot(l.color), lx, ly, r, r, 0.35 + strength * 0.65);
     }
@@ -3681,6 +3691,7 @@ export class ArcadeRenderer {
 
         ctx.translate(fx, GROUND_Y + 2 + altitude * 0.35);
         ctx.scale(fighter.facing * proc.scaleX, -0.42 * proc.scaleY);
+        this.applyBodyScale(ctx, fighter.fighterId, pose.sheet, pose.frameIndex);
         ctx.globalAlpha = Math.max(0.03, stageAtmo.reflectionBaseAlpha * heightScale);
         ctx.imageSmoothingEnabled = false;
         const tintedRef = this.createTintedFrame(
@@ -3703,6 +3714,25 @@ export class ArcadeRenderer {
         ctx.restore();
       }
     }
+  }
+
+  /**
+   * Scales the context so the given frame draws at the fighter's idle body size. Call it last,
+   * with the origin on the foot anchor. It pivots on the sole edge, so planted feet do not move.
+   */
+  private applyBodyScale(
+    ctx: CanvasRenderingContext2D,
+    fighterId: FighterId,
+    sheet: SpriteSheetKey,
+    frameIndex: number,
+    pixelScale = SPRITE_SCALE,
+  ): number {
+    const scale = getSpriteBodyScale(fighterId, sheet, frameIndex);
+    if (scale !== 1) {
+      ctx.translate(0, bodyScaleOffsetY(scale, pixelScale));
+      ctx.scale(scale, scale);
+    }
+    return scale;
   }
 
   private createTintedFrame(
@@ -3755,6 +3785,7 @@ export class ArcadeRenderer {
     ctx.save();
     ctx.translate(Math.round(ghost.x), Math.round(ghost.y));
     ctx.scale(ghost.facing, 1);
+    this.applyBodyScale(ctx, owner.fighterId, ghost.sheet, ghost.frameIndex);
     ctx.globalAlpha = steppedAlpha * 0.78;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(
@@ -3793,6 +3824,7 @@ export class ArcadeRenderer {
     if (entry.scaleX !== 1 || entry.scaleY !== 1) {
       ctx.scale(entry.scaleX, entry.scaleY);
     }
+    this.applyBodyScale(ctx, entry.fighterId, entry.sheet, entry.frameIndex);
     ctx.globalAlpha = steppedAlpha;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(
@@ -3939,6 +3971,10 @@ export class ArcadeRenderer {
     ctx.imageSmoothingEnabled = false;
 
     if (sheetImg) {
+      // Body scale covers the sprite, its rims and its tints. Shields and smears keep their own size.
+      ctx.save();
+      const bodyScale = this.applyBodyScale(ctx, fighter.fighterId, pose.sheet, pose.frameIndex);
+
       // Super energy rim: palette-colored silhouette outline pulsing with the aura
       if (superFrame && superFrame.choreo) {
         this.drawSuperEnergyRim(ctx, sheetImg, pose.frameIndex, superFrame);
@@ -4178,7 +4214,7 @@ export class ArcadeRenderer {
 
       // Colored light cast by nearby projectiles, impacts, EX moves and supers
       if (!isWhiteHitSilhouette) {
-        this.drawFighterLighting(ctx, sheetImg, pose.frameIndex, fighter, drawX, drawY);
+        this.drawFighterLighting(ctx, sheetImg, pose.frameIndex, fighter, drawX, drawY, bodyScale);
       }
 
       // White-hot body flash on super impact frames
@@ -4199,6 +4235,8 @@ export class ArcadeRenderer {
         );
         ctx.restore();
       }
+
+      ctx.restore();
 
       // Guard hexagonal energy shield in front of blocking fighter
       if (isBlocking) {
@@ -5306,6 +5344,7 @@ export class ArcadeRenderer {
       // Ghosts lean a touch harder than the body for a motion-smear read.
       ctx.transform(1, 0, proc.skewX * 1.2 - 0.02 * k, 1, 0, 0);
       ctx.scale(proc.scaleX * (1 + k * 0.025), proc.scaleY);
+      this.applyBodyScale(ctx, fighter.fighterId, g.sheet, g.frameIndex);
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = (Math.ceil(g.alpha * 4) / 4) * 0.72;
       this.blitTinted(
@@ -5419,7 +5458,9 @@ export class ArcadeRenderer {
         const age = sf.timeline - st.frame;
         if (age < 0 || age >= st.life) continue;
         // Alternate dash-slash (specials 0) and cross-slash (attacks 1) holo silhouettes.
-        const img = this.getSheet(fighter, s % 2 === 0 ? 'specials' : 'attacks');
+        const sheet: SpriteSheetKey = s % 2 === 0 ? 'specials' : 'attacks';
+        const frameIndex = s % 2 === 0 ? 0 : 1;
+        const img = this.getSheet(fighter, sheet);
         if (!img) continue;
         yumiSlashSegment(sf, s, seg);
         const fade = 1 - age / st.life;
@@ -5432,9 +5473,10 @@ export class ArcadeRenderer {
           ctx.save();
           ctx.translate(Math.round(vx), Math.round(vy));
           ctx.scale(v === 0 ? dir : -dir, 1);
+          this.applyBodyScale(ctx, fighter.fighterId, sheet, frameIndex);
           ctx.globalCompositeOperation = 'lighter';
           ctx.globalAlpha = (v === 0 ? 0.62 : 0.5) * fade;
-          this.blitTinted(ctx, img, s % 2 === 0 ? 0 : 1, v === 0 ? p.primary : p.secondary, 0.92);
+          this.blitTinted(ctx, img, frameIndex, v === 0 ? p.primary : p.secondary, 0.92);
           ctx.restore();
         }
       }
@@ -5459,6 +5501,7 @@ export class ArcadeRenderer {
         ctx.translate(Math.round(cx), Math.round(cy));
         ctx.scale(dir, 1);
         if (!waiting) ctx.transform(1, 0, -0.22, 1, 0, 0);
+        this.applyBodyScale(ctx, fighter.fighterId, pose.sheet, pose.frameIndex);
         ctx.globalAlpha = fade * 0.85;
         this.blitTinted(ctx, img, pose.frameIndex, p.shadow, 0.88);
         ctx.globalCompositeOperation = 'lighter';
@@ -5492,6 +5535,7 @@ export class ArcadeRenderer {
     if (proc.rotate !== 0) ctx.rotate(proc.rotate);
     if (proc.skewX !== 0) ctx.transform(1, 0, proc.skewX, 1, 0, 0);
     ctx.scale(proc.scaleX, proc.scaleY);
+    this.applyBodyScale(ctx, fighter.fighterId, pose.sheet, pose.frameIndex);
     ctx.globalAlpha = alpha;
     ctx.imageSmoothingEnabled = false;
     this.blitTinted(ctx, img, pose.frameIndex, color, 1);
