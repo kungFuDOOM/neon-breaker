@@ -2,7 +2,8 @@
 
 import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
 import { getFighterDef } from '../engine/fighters';
-import { EX_PALETTES, type PaletteId } from '../engine/palettes';
+import { getFighterPalette, type PaletteId } from '../engine/palettes';
+import { getMasteryRankForClears } from '../engine/progress';
 import { getStageDef } from '../engine/stages';
 import type { FighterId, StageId } from '../engine/types';
 
@@ -16,6 +17,8 @@ export interface VsSplashSide {
   /** Small tag above the name: P1, P2, CPU, BOSS, YOU, OPPONENT... */
   tag: string;
   portraitSrc: string;
+  /** Optional Arcade clear count for mastery badge / crown display (3/5/10 clears). */
+  clears?: number;
 }
 
 export interface VsSplashOptions {
@@ -35,27 +38,65 @@ export interface VsSideText {
   title: string;
   paletteLabel: string;
   accentColor: string;
+  secondaryColor: string;
+  masteryBadge: string;
+  masteryTier: PaletteId;
 }
 
-/** Display text and accent for one side, in the look it is wearing. */
-export function getVsSideText(fighterId: FighterId, palette: PaletteId): VsSideText {
+/** Display text, mastery badge, and accent for one side, in the look it is wearing. */
+export function getVsSideText(fighterId: FighterId, palette: PaletteId, clears = 0): VsSideText {
   const def = getFighterDef(fighterId);
-  const ex = palette === 'ex' ? EX_PALETTES[fighterId] : null;
+  const meta = getFighterPalette(fighterId, palette);
+  const rank = getMasteryRankForClears(clears);
+
+  let paletteLabel = 'DEFAULT COLORS';
+  if (palette === 'ex') {
+    paletteLabel = `EX · ${meta.name}`;
+  } else if (palette === 'overdrive') {
+    paletteLabel = `T3 OVERDRIVE · ${meta.name}`;
+  } else if (palette === 'apex') {
+    paletteLabel = `T5 APEX · ${meta.name}`;
+  } else if (palette === 'gold') {
+    paletteLabel = `♛ 24K GOLD · ${meta.name}`;
+  }
+
+  let masteryBadge = '';
+  if (rank.paletteId === 'gold') {
+    masteryBadge = '♛ ★10 LEGEND';
+  } else if (rank.paletteId === 'apex') {
+    masteryBadge = '★5 APEX';
+  } else if (rank.paletteId === 'overdrive') {
+    masteryBadge = '★3 OVERDRIVE';
+  }
+
   return {
     name: def.name,
     title: def.title,
-    paletteLabel: ex ? `EX · ${ex.name}` : 'DEFAULT COLORS',
-    accentColor: ex ? ex.accentColor : def.accentColor,
+    paletteLabel,
+    accentColor: palette === 'default' ? def.accentColor : meta.accentColor,
+    secondaryColor: palette === 'default' ? def.secondaryColor : meta.secondaryColor,
+    masteryBadge,
+    masteryTier: rank.paletteId,
   };
 }
 
 function renderSide(side: VsSplashSide, slot: 'p1' | 'p2'): string {
-  const text = getVsSideText(side.fighterId, side.palette);
+  const text = getVsSideText(side.fighterId, side.palette, side.clears ?? 0);
+  const masteryHtml = text.masteryBadge
+    ? `<span class="vs-mastery tier-${text.masteryTier}">${text.masteryBadge}</span>`
+    : '';
   return `
-    <div class="vs-side ${slot}" style="--vs-accent: ${text.accentColor};">
+    <div
+      class="vs-side ${slot} tier-${side.palette}"
+      data-palette="${side.palette}"
+      style="--vs-accent: ${text.accentColor}; --vs-secondary: ${text.secondaryColor};"
+    >
       <div class="vs-portrait"><img src="${side.portraitSrc}" alt="${text.name}" draggable="false" /></div>
       <div class="vs-side-text">
-        <span class="vs-tag">${side.tag}</span>
+        <div class="vs-tag-row">
+          <span class="vs-tag">${side.tag}</span>
+          ${masteryHtml}
+        </div>
         <span class="vs-name">${text.name}</span>
         <span class="vs-title">${text.title}</span>
         <span class="vs-palette ${side.palette}">${text.paletteLabel}</span>

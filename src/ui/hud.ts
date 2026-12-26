@@ -1,7 +1,18 @@
 import { AiDifficulty } from '../engine/ai';
 import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
-import { EX_PALETTES, type PaletteId } from '../engine/palettes';
+import {
+  getFighterPalette,
+  MASTERY_TIERS,
+  PALETTE_ORDER,
+  type PaletteId,
+} from '../engine/palettes';
+import {
+  getMasteryRankForClears,
+  getNextMilestoneForClears,
+  getUnlockedTiersForClears,
+  isTierUnlockedForClears,
+} from '../engine/progress';
 import { STAGE_LIST } from '../engine/stages';
 import { getTitleStageForPair } from '../engine/titleRotation';
 import {
@@ -43,7 +54,7 @@ export interface HudCallbacks {
   onStartFight: () => void;
   onNextArcadeStage: () => void;
   onNextSurvivalFight: () => void;
-  /** DEFAULT / EX look for the given side on Character Select. */
+  /** Mastery palette tier selection for the given side on Character Select. */
   onSelectPalette: (slot: 0 | 1, palette: PaletteId) => void;
   onResume: () => void;
   onRematch: () => void;
@@ -119,8 +130,10 @@ export interface UiConfigSnapshot {
   matchEndSubtitle: string;
   /** Looks worn by [P1, P2] after the mirror-match rule is applied. */
   palettes: [PaletteId, PaletteId];
-  /** Fighters whose Arcade run has been cleared (this also unlocks their EX look). */
+  /** Fighters whose Arcade run has been cleared at least once. */
   clearedFighters: readonly FighterId[];
+  /** Total Arcade clears per fighter (drives 1/3/5/10 mastery badges & palette unlocks). */
+  clearCounts: Partial<Record<FighterId, number>>;
   /** Best Arcade clear time per cleared fighter, formatted for display. */
   bestClearTimes: Partial<Record<FighterId, string>>;
   /** Portrait image URL for a fighter in the given look. */
@@ -388,37 +401,120 @@ export function isSoloMode(mode: GameMode): boolean {
   return mode === 'arcade' || mode === 'survival';
 }
 
-function getAccent(def: FighterDefinition, palette: PaletteId): string {
-  return palette === 'ex' ? EX_PALETTES[def.id].accentColor : def.accentColor;
+export function getPaletteAccent(def: FighterDefinition, palette: PaletteId): string {
+  return palette === 'default' ? def.accentColor : getFighterPalette(def.id, palette).accentColor;
 }
 
-/** DEFAULT / EX switch, or how to unlock EX while it is locked. */
-function renderPaletteRow(def: FighterDefinition, slot: 0 | 1, config: UiConfigSnapshot): string {
-  const ex = EX_PALETTES[def.id];
-  const worn = config.palettes[slot];
-  const swatch = `<span class="cs-swatch" aria-hidden="true">${ex.swatch
-    .map((color) => `<i style="background: ${color}"></i>`)
-    .join('')}</span>`;
-
-  if (!config.clearedFighters.includes(def.id)) {
-    return `
-      <div class="cs-palette-row locked">
-        ${swatch}
-        <span class="cs-palette-hint">🔒 <span class="cs-palette-name">EX ${ex.name}: </span>CLEAR ARCADE WITH ${def.name}</span>
-      </div>`;
+/** Resolves a fighter's active palette choice without ever equipping a locked tier. */
+export function resolveFighterPaletteChoice(
+  clears: number,
+  fighterChoice: PaletteId | undefined,
+  slotPreference: PaletteId,
+): PaletteId {
+  if (fighterChoice && isTierUnlockedForClears(clears, fighterChoice)) {
+    return fighterChoice;
   }
-  const button = (id: PaletteId, label: string): string => `
-    <button
-      type="button"
-      class="cs-palette-btn ${id} ${worn === id ? 'active' : ''}"
-      data-cs-palette="${id}"
-      data-cs-palette-slot="${slot}"
-      aria-pressed="${worn === id}"
-    >${label}</button>`;
+  if (isTierUnlockedForClears(clears, slotPreference)) {
+    return slotPreference;
+  }
+  const unlocked = getUnlockedTiersForClears(clears);
+  return unlocked[unlocked.length - 1] ?? 'default';
+}
+
+/** Compact mastery progress label for Character Select. */
+export function getMasteryProgressCaption(clears: number): { text: string; mastered: boolean } {
+  const safeClears = Math.max(0, Math.floor(clears));
+  const next = getNextMilestoneForClears(safeClears);
+  if (!next) {
+    return { text: '★10 MASTERED', mastered: true };
+  }
+  const targetName =
+    next.paletteId === 'ex'
+      ? 'EX'
+      : next.paletteId === 'overdrive'
+        ? 'OVERDRIVE'
+        : next.paletteId === 'apex'
+          ? 'APEX'
+          : 'GOLD';
+  return {
+    text: `${safeClears}/${next.requiredClears} CLEARS → ${targetName}`,
+    mastered: false,
+  };
+}
+
+/** Compact mastery rank badge shown on Character Select roster tiles. */
+export function getRosterMasteryBadge(clears: number): { text: string; tier: PaletteId } | null {
+  const rank = getMasteryRankForClears(clears);
+  if (!rank.badgeText) return null;
+  if (rank.paletteId === 'gold') {
+    return { text: '♛ ★10', tier: 'gold' };
+  }
+  return { text: rank.badgeText, tier: rank.paletteId };
+}
+
+/** 5-tier mastery palette selector (DEF / EX / T3 / T5 / GOLD) with single-line status caption. */
+export function renderPaletteRow(
+  def: FighterDefinition,
+  slot: 0 | 1,
+  config: UiConfigSnapshot,
+): string {
+  const clears = config.clearCounts[def.id] ?? (config.clearedFighters.includes(def.id) ? 1 : 0);
+  const worn = config.palettes[slot];
+  const activeMeta = getFighterPalette(def.id, worn);
+  const progress = getMasteryProgressCaption(clears);
+
+  const buttons = PALETTE_ORDER.map((tierId) => {
+    const meta = getFighterPalette(def.id, tierId);
+    const unlocked = isTierUnlockedForClears(clears, tierId);
+    const active = unlocked && worn === tierId;
+    const swatch = `<span class="cs-tier-swatch" aria-hidden="true">${meta.swatch
+      .map((color) => `<i style="background: ${color}"></i>`)
+      .join('')}</span>`;
+
+    if (!unlocked) {
+      const tierLabel = tierId === 'gold' ? '24K GOLD' : MASTERY_TIERS[tierId].name;
+      const tip = `LOCKED · ${clears}/${meta.requiredClears} CLEARS → ${tierLabel} (${meta.name})`;
+      return `
+        <button
+          type="button"
+          class="cs-tier-btn tier-${tierId} locked"
+          data-cs-palette="${tierId}"
+          data-cs-palette-slot="${slot}"
+          data-cs-palette-locked="true"
+          disabled
+          aria-disabled="true"
+          title="${tip}"
+        >
+          ${swatch}
+          <span class="cs-tier-label"><span class="cs-tier-lock" aria-hidden="true">🔒</span>${meta.requiredClears}</span>
+        </button>`;
+    }
+
+    const tip = `${meta.shortLabel} · ${meta.name}`;
+    return `
+      <button
+        type="button"
+        class="cs-tier-btn tier-${tierId} ${active ? 'active' : ''}"
+        data-cs-palette="${tierId}"
+        data-cs-palette-slot="${slot}"
+        aria-pressed="${active}"
+        title="${tip}"
+        style="--tier-accent: ${meta.accentColor};"
+      >
+        ${swatch}
+        <span class="cs-tier-label">${meta.shortLabel}</span>
+      </button>`;
+  }).join('');
+
   return `
-    <div class="cs-palette-row">
-      ${button('default', 'DEFAULT')}
-      ${button('ex', `${swatch}EX ${ex.name}`)}
+    <div class="cs-palette-picker" data-active-tier="${worn}">
+      <div class="cs-palette-tiers" role="group" aria-label="${def.name} Palette Tiers">
+        ${buttons}
+      </div>
+      <div class="cs-palette-caption">
+        <span class="cs-palette-active-name tier-${worn}" style="color: ${activeMeta.accentColor};">${activeMeta.name}</span>
+        <span class="cs-palette-progress ${progress.mastered ? 'is-mastered' : ''}">${progress.text}</span>
+      </div>
     </div>`;
 }
 
@@ -810,8 +906,8 @@ export class ArcadeHud {
       this.lastMountedLooks = looks;
       const d0 = getFighterDef(f0Id);
       const d1 = getFighterDef(f1Id);
-      const accent0 = getAccent(d0, config.palettes[0]);
-      const accent1 = getAccent(d1, config.palettes[1]);
+      const accent0 = getPaletteAccent(d0, config.palettes[0]);
+      const accent1 = getPaletteAccent(d1, config.palettes[1]);
 
       this.p1PortraitEl.src = config.portraitSrc(f0Id, config.palettes[0]);
       this.p2PortraitEl.src = config.portraitSrc(f1Id, config.palettes[1]);
@@ -820,6 +916,8 @@ export class ArcadeHud {
       this.p1TitleEl.textContent = d0.title;
       this.p2TitleEl.textContent = d1.title;
 
+      this.p1FighterRoot.dataset.palette = config.palettes[0];
+      this.p2FighterRoot.dataset.palette = config.palettes[1];
       this.p1FighterRoot.style.setProperty('--fighter-accent', accent0);
       this.p1FighterRoot.style.setProperty('--fighter-glow', `${accent0}88`);
       this.p2FighterRoot.style.setProperty('--fighter-accent', accent1);
@@ -1131,6 +1229,7 @@ export class ArcadeHud {
       matchEndSubtitle: config.matchEndSubtitle,
       palettes: config.palettes,
       clearedFighters: config.clearedFighters,
+      clearCounts: config.clearCounts,
       bestClearTimes: config.bestClearTimes,
       winQuote: config.winQuote,
       survivalBest: config.survivalBest,
@@ -1327,12 +1426,13 @@ export class ArcadeHud {
     const isBoss = def.id === ARCADE_FINAL_BOSS_ID;
     const moves = getSignatureMoves(def);
     const hpPct = (def.maxHealth / MAX_ROSTER_HP) * 100;
-    const accent = getAccent(def, config.palettes[slot]);
+    const accent = getPaletteAccent(def, config.palettes[slot]);
     const isCpuPick = slot === 1 && isSoloMode(config.mode);
 
     return `
       <div
         class="cs-info-panel cs-info-${slot === 0 ? 'p1' : 'p2'} ${focused ? 'is-focused' : ''} ${isBoss ? 'is-boss' : ''}"
+        data-palette="${config.palettes[slot]}"
         style="--fighter-accent: ${accent}; --fighter-glow: ${accent}77;"
       >
         <div class="cs-info-top">
@@ -1384,8 +1484,8 @@ export class ArcadeHud {
     const displayedRivalId = isSolo ? config.arcadePreviewOpponent : config.p2Fighter;
     const p1Def = getFighterDef(config.p1Fighter);
     const rivalDef = getFighterDef(displayedRivalId);
-    const p1Accent = getAccent(p1Def, config.palettes[0]);
-    const rivalAccent = getAccent(rivalDef, config.palettes[1]);
+    const p1Accent = getPaletteAccent(p1Def, config.palettes[0]);
+    const rivalAccent = getPaletteAccent(rivalDef, config.palettes[1]);
     const activeSlot: 0 | 1 = isSolo ? 0 : config.activeSelectSlot;
     const showDifficulty = config.mode === 'arcade' || config.mode === 'vsCpu';
 
@@ -1430,7 +1530,11 @@ export class ArcadeHud {
       const isP1 = config.p1Fighter === id;
       const isP2 = displayedRivalId === id;
       const isBoss = id === ARCADE_FINAL_BOSS_ID;
-      const cleared = config.clearedFighters.includes(id);
+      const clears = config.clearCounts[id] ?? (config.clearedFighters.includes(id) ? 1 : 0);
+      const masteryBadge = getRosterMasteryBadge(clears);
+      const bestTime = config.bestClearTimes[id];
+      const rank = getMasteryRankForClears(clears);
+      const badgeTitle = `${clears} Arcade ${clears === 1 ? 'clear' : 'clears'} · ${rank.title}${bestTime ? ` · Best ${bestTime}` : ''}`;
       const isCurrentTarget = (activeSlot === 0 && isP1) || (activeSlot === 1 && isP2);
 
       const classes = [
@@ -1440,6 +1544,7 @@ export class ArcadeHud {
         isP1 && isP2 ? 'picked-both' : '',
         isCurrentTarget ? 'focused-pick' : '',
         isBoss ? 'boss-tile' : '',
+        masteryBadge ? `mastery-tile-${masteryBadge.tier}` : '',
       ]
         .filter(Boolean)
         .join(' ');
@@ -1457,8 +1562,8 @@ export class ArcadeHud {
           </div>
           ${isBoss ? '<span class="cs-tile-boss-crown">★ BOSS</span>' : ''}
           ${
-            cleared
-              ? `<span class="cs-tile-clear" title="Arcade cleared · Best ${config.bestClearTimes[id] ?? ''}">✓ CLEAR</span>`
+            masteryBadge
+              ? `<span class="cs-tile-clear mastery-${masteryBadge.tier}" title="${badgeTitle}">${masteryBadge.text}</span>`
               : ''
           }
           <div class="cs-tile-portrait-wrap">
@@ -1713,8 +1818,9 @@ export class ArcadeHud {
       });
     });
 
-    this.overlayLayer.querySelectorAll<HTMLElement>('[data-cs-palette]').forEach((btn) => {
+    this.overlayLayer.querySelectorAll<HTMLButtonElement>('[data-cs-palette]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (btn.disabled || btn.dataset.csPaletteLocked === 'true') return;
         const slot = Number(btn.dataset.csPaletteSlot) as 0 | 1;
         this.cb.onSelectPalette(slot, btn.dataset.csPalette as PaletteId);
       });

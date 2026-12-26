@@ -8,7 +8,13 @@ import {
 import { SPRITE_ASSET_VERSION } from './assetVersion';
 import { SPRITE_ANCHOR_ROW, bodyScaleOffsetY, getSpriteBodyScale } from './spriteScale';
 import { getFighterDef, ROSTER_ORDER } from './fighters';
-import { applyExPalette, EX_PALETTES, type PaletteId } from './palettes';
+import {
+  applyPalette,
+  getFighterPalette,
+  getPaletteVisualTier,
+  type PaletteId,
+  type PaletteVisualTier,
+} from './palettes';
 import {
   KO_CALM_ZOOM,
   KO_PEAK_ZOOM,
@@ -231,6 +237,111 @@ const PARRY_RIM_OFFSETS: ReadonlyArray<readonly [number, number]> = [[-4, 0], [4
 const NO_SHAKE = { x: 0, y: 0 } as const;
 
 // Fixed glow ramps, rendered once and reused as sprites.
+const GOLD_MASTERY_AURA_STOPS: GlowStops = [
+  [0, 'rgba(255, 248, 204, 0.56)'],
+  [0.36, 'rgba(255, 212, 71, 0.36)'],
+  [0.72, 'rgba(184, 123, 18, 0.18)'],
+  [1, 'rgba(184, 123, 18, 0)'],
+];
+
+export interface MasteryRimSpec {
+  color: string;
+  outerColor: string | null;
+  alpha: number;
+  outerAlpha: number;
+  offsetPx: number;
+  outerOffsetPx: number;
+}
+
+export interface GoldSheenSample {
+  /** Whether the periodic diagonal sheen band is currently sweeping across the sprite. */
+  active: boolean;
+  /** Normalized progress across the active sweep [0..1]. */
+  progress: number;
+  /** Sweep band center in 128px frame coordinates (x + y = bandOffset). */
+  bandOffset: number;
+  /** Overall opacity of the specular sweep [0..1]. */
+  alpha: number;
+}
+
+/** Samples the periodic diagonal 24K gold shimmer sweep in 128x128 sprite-frame space. */
+export function sampleGoldSheen(tick: number, calm = false): GoldSheenSample {
+  const period = calm ? 150 : 108;
+  const duration = 28;
+  const safeTick = Number.isFinite(tick) ? Math.floor(tick) : 0;
+  const phase = ((safeTick % period) + period) % period;
+  if (phase >= duration) {
+    return { active: false, progress: 0, bandOffset: -24, alpha: 0 };
+  }
+  const progress = phase / duration;
+  const bandOffset = -24 + progress * 304;
+  const alpha = Math.sin(progress * Math.PI) * (calm ? 0.45 : 0.74);
+  return { active: true, progress, bandOffset, alpha };
+}
+
+/** Samples the silhouette rim specification for Tier 3, Tier 5, and Tier 10 mastery palettes. */
+export function sampleMasteryRim(
+  palette: PaletteId,
+  accentColor: string,
+  secondaryColor: string,
+  tick: number,
+  calm = false,
+): MasteryRimSpec | null {
+  const tier = getPaletteVisualTier(palette);
+  if (tier < 3) return null;
+  const speed = calm ? 0.5 : 1;
+  const wave = Math.sin(tick * 0.16 * speed);
+  const wave2 = Math.sin(tick * 0.2 * speed + 1.1);
+
+  if (tier === 3) {
+    return {
+      color: accentColor,
+      outerColor: null,
+      alpha: 0.34 + 0.12 * wave,
+      outerAlpha: 0,
+      offsetPx: 2,
+      outerOffsetPx: 0,
+    };
+  }
+
+  if (tier === 5) {
+    return {
+      color: accentColor,
+      outerColor: secondaryColor,
+      alpha: 0.5 + 0.16 * wave,
+      outerAlpha: 0.22 + 0.08 * wave2,
+      offsetPx: 3,
+      outerOffsetPx: 5,
+    };
+  }
+
+  const sheen = sampleGoldSheen(tick, calm);
+  const isGlint = sheen.active || Math.sin(tick * 0.18 * speed) > 0.68;
+  return {
+    color: isGlint ? '#fff6c2' : '#ffd84d',
+    outerColor: '#ffd84d',
+    alpha: isGlint ? 0.72 : 0.56 + 0.14 * wave,
+    outerAlpha: 0.28 + 0.1 * wave2,
+    offsetPx: 3,
+    outerOffsetPx: 5,
+  };
+}
+
+/** Resolves the upgraded dash/afterimage trail tint for the worn mastery palette. */
+export function resolveMasteryTrailColor(
+  palette: PaletteId,
+  accentColor: string,
+  secondaryColor: string,
+  fallbackColor: string,
+  tick: number,
+): string {
+  const tier = getPaletteVisualTier(palette);
+  if (tier === 10) return tick % 4 === 0 ? '#fff3b0' : '#ffd84d';
+  if (tier === 5) return tick % 4 === 0 ? secondaryColor : accentColor;
+  if (tier === 3) return accentColor;
+  return fallbackColor;
+}
+
 const EX_AURA_STOPS: GlowStops = [
   [0, 'rgba(255, 250, 195, 0.52)'],
   [0.45, 'rgba(255, 215, 0, 0.32)'],
@@ -321,6 +432,10 @@ interface SparkInstance {
   seed: number;
   /** Size multiplier for hits landed deeper into a regular chain (default 1). */
   chainScale?: number;
+  /** Visual mastery tier of the attacker/owner (0, 1, 3, 5, 10) for tier-specific spark accents. */
+  masteryTier?: PaletteVisualTier;
+  /** Secondary tier accent color for multi-tone mastery spark flares. */
+  secondaryColor?: string;
 }
 
 interface RainDrop {
@@ -368,6 +483,7 @@ interface AuraSpark {
   color: string;
   life: number;
   maxLife: number;
+  shape?: 'streak' | 'diamond';
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -423,10 +539,10 @@ export class ArcadeRenderer {
   private stageFloorGradients: Record<StageId, CanvasGradient>;
   private stageVignetteGradient: CanvasGradient;
   private sheets: Record<FighterId, SheetMap>;
-  /** Recolored copies of the sheets, baked the first time an EX look is worn. */
-  private readonly exSheets = new Map<FighterId, SheetMap>();
-  private readonly exPortraitUrls = new Map<FighterId, string>();
-  private readonly exLooks = new Map<FighterId, FighterDefinition>();
+  /** Recolored copies of the sheets, keyed by `${fighterId}:${palette}`, baked lazily. */
+  private readonly paletteSheets = new Map<string, SheetMap>();
+  private readonly portraitUrls = new Map<string, string>();
+  private readonly paletteLooks = new Map<string, FighterDefinition>();
   private palettes: readonly [PaletteId, PaletteId] = ['default', 'default'];
 
   // Pre-rendered glows & cached gradients shared by every effect (no per-frame gradient builds)
@@ -434,6 +550,7 @@ export class ArcadeRenderer {
   private readonly gradients = new GradientCache();
   private readonly meterAuras = new Map<string, HTMLCanvasElement>();
   private readonly superAuras = new Map<string, HTMLCanvasElement>();
+  private readonly apexAuras = new Map<string, HTMLCanvasElement>();
   private readonly atmosphere = new StageAtmosphere(this.glows);
   private readonly atmosphereFrame: AtmosphereFrame = {
     tick: 0,
@@ -1068,13 +1185,16 @@ export class ArcadeRenderer {
     this.superImpactStrength = [0, 0];
   }
 
-  /** Sets the looks worn by [P1, P2] and bakes their EX sheets in the background. */
+  /** Sets the looks worn by [P1, P2] and bakes their palette sheets in the background. */
   public setPalettes(palettes: readonly [PaletteId, PaletteId], ids: readonly [FighterId, FighterId]): void {
     this.palettes = [palettes[0], palettes[1]];
     const pending: Array<() => void> = [];
     ids.forEach((id, i) => {
-      if (palettes[i] !== 'ex') return;
-      for (const key of SHEET_KEYS) pending.push(() => this.getSheetFor(id, key, 'ex'));
+      const palette = palettes[i];
+      if (palette === 'default') return;
+      for (const key of SHEET_KEYS) {
+        pending.push(() => this.getSheetFor(id, key, palette));
+      }
     });
     // One sheet per task, so the recolor never blocks a frame for long
     const bakeNext = (): void => {
@@ -1084,22 +1204,43 @@ export class ArcadeRenderer {
     if (pending.length > 0) setTimeout(bakeNext, 0);
   }
 
+  /** Portrait data URL in any mastery palette tier, or null while the art is still loading. */
+  public getPortraitDataUrl(fighterId: FighterId, palette: PaletteId = 'default'): string | null {
+    const cacheKey = `${fighterId}:${palette}`;
+    const cached = this.portraitUrls.get(cacheKey);
+    if (cached) return cached;
+    const base = this.sheets[fighterId].portrait;
+    if (!base) return null;
+    const isCanvasLike = (img: SpriteImage | null): img is HTMLCanvasElement =>
+      Boolean(img && typeof (img as HTMLCanvasElement).toDataURL === 'function');
+    const portrait =
+      palette === 'default'
+        ? isCanvasLike(base)
+          ? base
+          : applyPalette(fighterId, 'default', base)
+        : this.getSheetFor(fighterId, 'portrait', palette);
+    if (!isCanvasLike(portrait) || portrait.width <= 0 || portrait.height <= 0) {
+      return null;
+    }
+    try {
+      const url = portrait.toDataURL('image/png');
+      this.portraitUrls.set(cacheKey, url);
+      return url;
+    } catch {
+      return null;
+    }
+  }
+
   /** Portrait image URL in the EX look, or null while the art is still loading. */
   public getExPortraitUrl(fighterId: FighterId): string | null {
-    const cached = this.exPortraitUrls.get(fighterId);
-    if (cached) return cached;
-    const portrait = this.getSheetFor(fighterId, 'portrait', 'ex');
-    if (!(portrait instanceof HTMLCanvasElement)) return null;
-    const url = portrait.toDataURL('image/png');
-    this.exPortraitUrls.set(fighterId, url);
-    return url;
+    return this.getPortraitDataUrl(fighterId, 'ex');
   }
 
   private getSheet(fighter: FighterState, key: SpriteSheetKey): SpriteImage | null {
     return this.getSheetFor(fighter.fighterId, key, this.palettes[fighter.playerIndex]);
   }
 
-  /** Sheet in the requested look. Falls back to the default art if it cannot be recolored. */
+  /** Sheet in the requested mastery tier. Falls back to the default art if it cannot be recolored. */
   private getSheetFor(
     fighterId: FighterId,
     key: SpriteSheetKey,
@@ -1107,28 +1248,22 @@ export class ArcadeRenderer {
   ): SpriteImage | null {
     const base = this.sheets[fighterId][key];
     if (palette === 'default' || !base) return base;
-    let baked = this.exSheets.get(fighterId);
+    const cacheKey = `${fighterId}:${palette}`;
+    let baked = this.paletteSheets.get(cacheKey);
     if (!baked) {
       baked = { idle: null, walk: null, attacks: null, specials: null, reactions: null, portrait: null };
-      this.exSheets.set(fighterId, baked);
+      this.paletteSheets.set(cacheKey, baked);
     }
-    return (baked[key] ??= this.bakeExSheet(fighterId, base));
+    return (baked[key] ??= this.bakePaletteSheet(fighterId, palette, base));
   }
 
-  private bakeExSheet(fighterId: FighterId, base: SpriteImage): SpriteImage {
-    const canvas = document.createElement('canvas');
-    canvas.width = base.width;
-    canvas.height = base.height;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return base;
-    ctx.drawImage(base, 0, 0);
-    try {
-      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      applyExPalette(fighterId, pixels.data);
-      ctx.putImageData(pixels, 0, 0);
-    } catch {
-      return base;
-    }
+  private bakePaletteSheet(
+    fighterId: FighterId,
+    palette: PaletteId,
+    base: SpriteImage,
+  ): SpriteImage {
+    const canvas = applyPalette(fighterId, palette, base);
+    if (canvas.width <= 0 || canvas.height <= 0) return base;
     return canvas;
   }
 
@@ -1140,11 +1275,12 @@ export class ArcadeRenderer {
   private getLookFor(fighterId: FighterId, palette: PaletteId): FighterDefinition {
     const def = getFighterDef(fighterId);
     if (palette === 'default') return def;
-    let look = this.exLooks.get(fighterId);
+    const cacheKey = `${fighterId}:${palette}`;
+    let look = this.paletteLooks.get(cacheKey);
     if (!look) {
-      const { accentColor, secondaryColor } = EX_PALETTES[fighterId];
+      const { accentColor, secondaryColor } = getFighterPalette(fighterId, palette);
       look = { ...def, accentColor, secondaryColor };
-      this.exLooks.set(fighterId, look);
+      this.paletteLooks.set(cacheKey, look);
     }
     return look;
   }
@@ -1159,8 +1295,16 @@ export class ArcadeRenderer {
   }
 
   private withWornColor(ev: SparkEvent, state: GameState): SparkEvent {
-    if (!ev.color || ev.owner === undefined) return ev;
-    const color = this.wornColor(ev.color, state.fighters[ev.owner]);
+    if (ev.owner === undefined) return ev;
+    const fighter = state.fighters[ev.owner];
+    const palette = this.palettes[fighter.playerIndex];
+    if (palette === 'default') return ev;
+    if (!ev.color) {
+      return ev.type === 'hitSpark'
+        ? { ...ev, color: this.getLook(fighter).accentColor }
+        : ev;
+    }
+    const color = this.wornColor(ev.color, fighter);
     return color === ev.color ? ev : { ...ev, color };
   }
 
@@ -1402,6 +1546,11 @@ export class ArcadeRenderer {
     const light = getEventLightSpec(ev.type, ev.strength ?? 'heavy');
     if (light) this.lightPool.spawn(light, ev.x, ev.y, ev.color ?? '#ffd447');
 
+    const ownerFighter = ev.owner !== undefined ? state.fighters[ev.owner] : null;
+    const ownerPalette = ownerFighter ? this.palettes[ownerFighter.playerIndex] : 'default';
+    const masteryTier = getPaletteVisualTier(ownerPalette);
+    const secondaryColor = ownerFighter ? this.getLook(ownerFighter).secondaryColor : undefined;
+
     this.pushSpark({
       type: ev.type,
       x: ev.x,
@@ -1414,6 +1563,8 @@ export class ArcadeRenderer {
       maxAge,
       seed: (ev.id * 2654435761) >>> 0,
       chainScale,
+      masteryTier,
+      secondaryColor,
     });
   }
 
@@ -2207,13 +2358,16 @@ export class ArcadeRenderer {
       const shouldSampleDash =
         isDash && (isBurstDash ? this.animTick % 2 === 0 : f.stateFrame > 0 && f.stateFrame % 2 === 1 && f.dashFrames > 2);
 
+      const palette = this.palettes[i];
+      const visualTier = getPaletteVisualTier(palette);
+
       if (
         state.superFlashFrames === 0 &&
         (shouldSampleDash || (!isDash && (isSpecialMove || isAirAttack || isSuperMove) && this.animTick % 2 === 0))
       ) {
         const pose = this.resolveFighterPose(f);
         const proc = this.computeProceduralPoseTransform(f, activeMove, rawMoveId);
-        const trailColor = isBurstDash
+        const baseTrailColor = isBurstDash
           ? this.animTick % 4 === 0
             ? '#00f5ff'
             : '#ffd700'
@@ -2226,7 +2380,17 @@ export class ArcadeRenderer {
                 : isAirAttack
                   ? def.accentColor
                   : def.secondaryColor;
-        const trailAlpha = isBurstDash
+        const trailColor =
+          isBurstDash || isExMove
+            ? baseTrailColor
+            : resolveMasteryTrailColor(
+                palette,
+                def.accentColor,
+                def.secondaryColor,
+                baseTrailColor,
+                this.animTick,
+              );
+        const baseAlpha = isBurstDash
           ? 0.72
           : isSuperMove
             ? 0.72
@@ -2237,6 +2401,8 @@ export class ArcadeRenderer {
                 : isAirAttack
                   ? 0.48
                   : 0.56;
+        const trailAlpha =
+          visualTier >= 3 ? Math.min(0.82, baseAlpha + (visualTier === 10 ? 0.08 : 0.05)) : baseAlpha;
         const trailLife = isSuperMove ? 13 : isBurstDash || isExMove ? 11 : isDash ? 9 : 9;
         this.pushRingAfterimage(
           f,
@@ -2259,11 +2425,18 @@ export class ArcadeRenderer {
         if (link.isChained && f.moveFrame < activeMove.startup + activeMove.active) {
           const level = getChainIntensity(link.step, link.tier);
           const pose = this.resolveFighterPose(f);
+          const chainTrailColor = resolveMasteryTrailColor(
+            palette,
+            def.accentColor,
+            def.secondaryColor,
+            link.isFinisher && this.animTick % 4 === 0 ? def.secondaryColor : def.accentColor,
+            this.animTick,
+          );
           this.pushRingAfterimage(
             f,
             pose.sheet,
             pose.frameIndex,
-            link.isFinisher && this.animTick % 4 === 0 ? def.secondaryColor : def.accentColor,
+            chainTrailColor,
             level.trailAlpha,
             level.trailLife,
             this.computeProceduralPoseTransform(f, activeMove, rawMoveId),
@@ -2272,8 +2445,10 @@ export class ArcadeRenderer {
         }
       }
 
-      // Emit rising golden sparks during EX specials, or fighter accent sparks when super ready/active
+      // Emit rising golden sparks during EX specials, fighter accent sparks when super ready/active,
+      // or mastery aura motes for Tier 5 (Apex) and Tier 10 (24K Gold), all bounded by MAX_AURA_SPARKS.
       const hasFullMeter = f.superMeter >= MAX_SUPER_METER;
+      const calmMotion = prefersReducedMotion();
 
       if (isExMove && this.animTick % 2 === 0) {
         const spread = ((this.animTick * 41 + f.playerIndex * 59) % 86) - 43;
@@ -2296,7 +2471,36 @@ export class ArcadeRenderer {
           color: this.animTick % 2 === 0 ? def.accentColor : def.secondaryColor,
           life: 0,
           maxLife: 22,
+          shape: visualTier === 10 && this.animTick % 6 === 0 ? 'diamond' : 'streak',
         });
+      } else if (state.superFlashFrames === 0 && f.state !== 'ko') {
+        if (visualTier === 10 && (this.animTick + i * 2) % (calmMotion ? 8 : 4) === 0) {
+          const spread = ((this.animTick * 43 + i * 67) % 84) - 42;
+          const isDiamond = ((this.animTick + i) & 1) === 0;
+          this.pushAuraSpark({
+            x: f.x + spread,
+            y: f.y - 10 - ((this.animTick * 29 + i * 31) % 124),
+            vy: -1.6 - ((this.animTick * 13) % 7) * 0.2,
+            size: isDiamond ? 3 + (this.animTick % 3) : 2 + (this.animTick % 2),
+            color: this.animTick % 3 === 0 ? '#fff3b0' : '#ffd84d',
+            life: 0,
+            maxLife: 24,
+            shape: isDiamond ? 'diamond' : 'streak',
+          });
+        } else if (visualTier === 5 && (this.animTick + i * 2) % (calmMotion ? 10 : 5) === 0) {
+          const spread = ((this.animTick * 37 + i * 59) % 80) - 40;
+          const isDiamond = (this.animTick + i) % 3 === 0;
+          this.pushAuraSpark({
+            x: f.x + spread,
+            y: f.y - 8 - ((this.animTick * 23 + i * 29) % 116),
+            vy: -1.8 - ((this.animTick * 11) % 7) * 0.2,
+            size: isDiamond ? 3 : 2 + (this.animTick % 2),
+            color: this.animTick % 2 === 0 ? def.accentColor : def.secondaryColor,
+            life: 0,
+            maxLife: 22,
+            shape: isDiamond ? 'diamond' : 'streak',
+          });
+        }
       }
     }
 
@@ -2474,8 +2678,10 @@ export class ArcadeRenderer {
     if (w <= 0 || h <= 0) return;
 
     const def = this.getLookFor(fighterId, palette);
+    const visualTier = getPaletteVisualTier(palette);
     const f = Math.max(0, Math.floor(frame));
 
+    pCtx.imageSmoothingEnabled = false;
     pCtx.save();
     pCtx.clearRect(0, 0, w, h);
     pCtx.imageSmoothingEnabled = false;
@@ -2496,13 +2702,13 @@ export class ArcadeRenderer {
 
     const drawSize = Math.round(SPRITE_FRAME_SIZE * pixelScale);
     const anchorX = Math.round(64 * pixelScale);
-    const anchorY = Math.round(110 * pixelScale);
+    const anchorY = Math.round(SPRITE_ANCHOR_ROW * pixelScale);
 
-    // 1. Subtle radial energy aura behind fighter
+    // 1. Subtle radial energy aura behind fighter (+ Tier 5 Apex / Tier 10 24K Gold mastery aura)
     const auraR = Math.round(Math.min(w, h) * 0.48);
+    const auraY = pedestalY - Math.round(h * 0.34);
     const previewKey = `${fighterId}:${palette}:${w}x${h}`;
     pCtx.fillStyle = this.gradients.get(`preview-aura:${previewKey}`, pCtx, (c) => {
-      const auraY = pedestalY - Math.round(h * 0.34);
       const grad = c.createRadialGradient(cx, auraY, 8, cx, auraY, auraR);
       grad.addColorStop(0, tintedRgba(def.accentColor, 0.27));
       grad.addColorStop(0.55, tintedRgba(def.secondaryColor, 0.13));
@@ -2510,6 +2716,20 @@ export class ArcadeRenderer {
       return grad;
     });
     pCtx.fillRect(0, 0, w, h);
+
+    if (visualTier >= 5) {
+      this.drawMasteryBackAura(
+        pCtx,
+        palette,
+        def.accentColor,
+        def.secondaryColor,
+        cx,
+        auraY,
+        auraR * 0.92,
+        f,
+        1,
+      );
+    }
 
     // 2. Subtle angled energy speed streaks & rising pixel particles behind fighter
     pCtx.save();
@@ -2520,21 +2740,52 @@ export class ArcadeRenderer {
       const travel = ((f * (3 + (i % 3)) + i * 53) % (w + streakW)) - streakW;
       const sx = facing === 1 ? travel : w - travel - streakW;
       pCtx.fillStyle = i % 2 === 0 ? def.accentColor : def.secondaryColor;
-      pCtx.globalAlpha = anim === 'attack' ? 0.24 : 0.13;
+      pCtx.globalAlpha = anim === 'attack' ? 0.24 : visualTier >= 3 ? 0.18 : 0.13;
       pCtx.fillRect(Math.round(sx), sy, streakW, i % 3 === 0 ? 3 : 2);
     }
 
-    const particleCount = 12;
+    const particleCount = visualTier === 10 ? 16 : visualTier === 5 ? 14 : 12;
     for (let i = 0; i < particleCount; i++) {
       const phase = (f * (1.2 + (i % 4) * 0.35) + i * 29) % Math.max(40, h * 0.78);
       const px = cx + Math.sin(i * 2.1 + f * 0.04) * (w * 0.34);
       const py = pedestalY - phase;
       const fade = Math.sin((phase / Math.max(40, h * 0.78)) * Math.PI);
       const sz = i % 3 === 0 ? 4 : 3;
-      pCtx.fillStyle =
-        i % 4 === 0 ? '#ffffff' : i % 2 === 0 ? def.accentColor : def.secondaryColor;
-      pCtx.globalAlpha = fade * (anim === 'attack' ? 0.72 : 0.48);
-      pCtx.fillRect(Math.round(px), Math.round(py), sz, sz);
+      const partAlpha = fade * (anim === 'attack' ? 0.76 : visualTier >= 5 ? 0.64 : 0.48);
+      if (visualTier === 10 && i % 3 === 0) {
+        this.drawPixelDiamondGlint(
+          pCtx,
+          px,
+          py,
+          sz + 1,
+          i % 2 === 0 ? '#ffd84d' : '#fff3b0',
+          '#fffbe0',
+          partAlpha,
+        );
+      } else if (visualTier === 5 && i % 4 === 0) {
+        this.drawPixelDiamondGlint(
+          pCtx,
+          px,
+          py,
+          sz,
+          i % 2 === 0 ? def.accentColor : def.secondaryColor,
+          '#ffffff',
+          partAlpha,
+        );
+      } else {
+        pCtx.fillStyle =
+          visualTier === 10
+            ? i % 3 === 1
+              ? '#fff3b0'
+              : '#ffd84d'
+            : i % 4 === 0
+              ? '#ffffff'
+              : i % 2 === 0
+                ? def.accentColor
+                : def.secondaryColor;
+        pCtx.globalAlpha = partAlpha;
+        pCtx.fillRect(Math.round(px), Math.round(py), sz, sz);
+      }
     }
     pCtx.restore();
 
@@ -2543,7 +2794,7 @@ export class ArcadeRenderer {
     const pedRy = Math.max(8, Math.round(pedRx * 0.23));
 
     pCtx.save();
-    // Additive neon underglow beneath pedestal
+    // Additive underglow beneath pedestal
     pCtx.globalCompositeOperation = 'lighter';
     pCtx.fillStyle = this.gradients.get(`preview-pedestal:${previewKey}`, pCtx, (c) => {
       const grad = c.createRadialGradient(cx, pedestalY + 2, 4, cx, pedestalY + 2, pedRx * 1.35);
@@ -2565,16 +2816,16 @@ export class ArcadeRenderer {
 
     // Outer crisp accent ellipse ring
     const ringPulse = 0.75 + Math.sin(f * 0.14) * 0.2;
-    pCtx.strokeStyle = def.accentColor;
+    pCtx.strokeStyle = visualTier === 10 ? '#ffd84d' : def.accentColor;
     pCtx.globalAlpha = ringPulse;
-    pCtx.lineWidth = 2.5;
+    pCtx.lineWidth = visualTier === 10 ? 3 : 2.5;
     pCtx.beginPath();
     pCtx.ellipse(cx, pedestalY + 2, pedRx, pedRy, 0, 0, Math.PI * 2);
     pCtx.stroke();
 
     // Inner rotating segmented accent ring
-    pCtx.strokeStyle = def.secondaryColor;
-    pCtx.globalAlpha = 0.72;
+    pCtx.strokeStyle = visualTier === 10 ? '#fff3b0' : def.secondaryColor;
+    pCtx.globalAlpha = visualTier === 10 ? 0.86 : 0.72;
     pCtx.lineWidth = 1.5;
     pCtx.setLineDash([8, 6]);
     pCtx.lineDashOffset = -f * 0.75;
@@ -2664,6 +2915,21 @@ export class ArcadeRenderer {
     if (sheetImg) {
       pCtx.save();
       this.applyBodyScale(pCtx, fighterId, sheetKey, frameIndex, pixelScale);
+      if (visualTier >= 3) {
+        this.drawMasteryRim(
+          pCtx,
+          sheetImg,
+          frameIndex,
+          palette,
+          def.accentColor,
+          def.secondaryColor,
+          f,
+          anchorX,
+          anchorY,
+          drawSize,
+          pixelScale,
+        );
+      }
       pCtx.drawImage(
         sheetImg,
         this.safeFrameIndex(sheetImg, frameIndex) * SPRITE_FRAME_SIZE,
@@ -2675,6 +2941,17 @@ export class ArcadeRenderer {
         drawSize,
         drawSize,
       );
+      if (visualTier === 10) {
+        this.drawGoldSheenOverlay(
+          pCtx,
+          sheetImg,
+          frameIndex,
+          f,
+          anchorX,
+          anchorY,
+          drawSize,
+        );
+      }
       pCtx.restore();
     } else {
       // Crisp placeholder fighter silhouette while loading
@@ -2697,6 +2974,19 @@ export class ArcadeRenderer {
     }
 
     pCtx.restore();
+
+    // Foreground 4-point pixel diamond glints for Tier 10 (24K Gold) preview showcase
+    if (visualTier === 10) {
+      this.drawMasteryForegroundGlints(
+        pCtx,
+        cx,
+        auraY,
+        Math.round(w * 0.24),
+        Math.round(h * 0.28),
+        f,
+      );
+    }
+
     pCtx.restore();
   }
 
@@ -3637,6 +3927,46 @@ export class ArcadeRenderer {
       ctx.globalAlpha = 1;
     }
 
+    // Subtle 24K golden ground ring shimmer under feet for Tier 10 fighters
+    const fighterPalette = this.palettes[fighter.playerIndex];
+    const visualTier = getPaletteVisualTier(fighterPalette);
+    if (visualTier === 10 && altitude < 110 && victoryShadowFactor > 0.25) {
+      const shimmerPulse = 0.26 + Math.sin(this.animTick * 0.14) * 0.1;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = '#ffd84d';
+      ctx.globalAlpha = shimmerPulse * heightScale;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(
+        fx,
+        GROUND_Y + 3,
+        66 * heightScale * widthMult,
+        13 * heightScale,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fff3b0';
+      ctx.globalAlpha = shimmerPulse * 0.85 * heightScale;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([7, 7]);
+      ctx.lineDashOffset = -this.animTick * 0.65;
+      ctx.beginPath();
+      ctx.ellipse(
+        fx,
+        GROUND_Y + 3,
+        52 * heightScale * widthMult,
+        10 * heightScale,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     // Crisp additive ground ring glow when EX special is active, super meter is full, or during super
     if (isExActive || hasFullMeter || isSuperActive) {
       const pulse = 0.44 + Math.sin(this.animTick * 0.25) * 0.18;
@@ -3781,7 +4111,16 @@ export class ArcadeRenderer {
 
     // Crisp stepped-opacity quantization (Guilty Gear / SF Alpha pixel echo feel)
     const steppedAlpha = Math.ceil(clamp(ghost.alpha, 0, 0.8) * 4) / 4;
-    const tinted = this.createTintedFrame(sheetImg, ghost.frameIndex, this.wornColor(ghost.color, owner), 0.86);
+    const ownerPalette = this.palettes[owner.playerIndex];
+    const ownerLook = this.getLook(owner);
+    const ghostTint = resolveMasteryTrailColor(
+      ownerPalette,
+      ownerLook.accentColor,
+      ownerLook.secondaryColor,
+      this.wornColor(ghost.color, owner),
+      Math.round(ghost.x + ghost.y) + this.animTick,
+    );
+    const tinted = this.createTintedFrame(sheetImg, ghost.frameIndex, ghostTint, 0.86);
     ctx.save();
     ctx.translate(Math.round(ghost.x), Math.round(ghost.y));
     ctx.scale(ghost.facing, 1);
@@ -3843,11 +4182,18 @@ export class ArcadeRenderer {
 
   private drawAuraSparks(ctx: CanvasRenderingContext2D): void {
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     for (const p of this.auraSparks) {
-      const alpha = 1 - p.life / p.maxLife;
-      ctx.globalAlpha = alpha * 0.88;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size * 2);
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      const px = Math.round(p.x);
+      const py = Math.round(p.y);
+      if (p.shape === 'diamond') {
+        this.drawPixelDiamondGlint(ctx, px, py, p.size, p.color, '#fffbe0', alpha * 0.92);
+      } else {
+        ctx.globalAlpha = alpha * 0.88;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(px, py, p.size, p.size * 2);
+      }
     }
     ctx.restore();
   }
@@ -3910,6 +4256,24 @@ export class ArcadeRenderer {
       (fighter.state === 'attack' && rawMoveId === 'super') ||
       (state.superFlashFrames > 0 && state.superFlashOwner === fighter.playerIndex);
     const hasFullMeter = fighter.superMeter >= MAX_SUPER_METER;
+    const fighterPalette = this.palettes[fighter.playerIndex];
+    const visualTier = getPaletteVisualTier(fighterPalette);
+
+    // Tier 5 (Apex) & Tier 10 (24K Gold) mastery back aura behind fighter (crisp, zero shadowBlur)
+    if (visualTier >= 5 && fighter.state !== 'ko') {
+      const masteryAtten = isExActive || isSuperActive ? 0.52 : 1;
+      this.drawMasteryBackAura(
+        ctx,
+        fighterPalette,
+        def.accentColor,
+        def.secondaryColor,
+        0,
+        -106,
+        104,
+        this.animTick,
+        masteryAtten,
+      );
+    }
 
     // Additive EX golden energy halo or Super aura halo behind fighter (crisp, zero shadowBlur)
     if (isExActive) {
@@ -4025,6 +4389,22 @@ export class ArcadeRenderer {
         ctx.restore();
       } else if (chainLink.isChained && activeMove) {
         this.drawChainRim(ctx, sheetImg, pose.frameIndex, fighter, activeMove, chainLink);
+      } else if (visualTier >= 3) {
+        const meterBoost = hasFullMeter && state.phase === 'fighting' ? 0.08 : 0;
+        this.drawMasteryRim(
+          ctx,
+          sheetImg,
+          pose.frameIndex,
+          fighterPalette,
+          def.accentColor,
+          def.secondaryColor,
+          this.animTick,
+          ANCHOR_X,
+          ANCHOR_Y,
+          SPRITE_DRAW_SIZE,
+          SPRITE_SCALE,
+          meterBoost,
+        );
       } else if (hasFullMeter && state.phase === 'fighting') {
         // Subtle pulsing Super-Ready silhouette rim (readable on mobile without visual noise)
         const readyRim = this.createTintedFrame(sheetImg, pose.frameIndex, def.accentColor, 1.0);
@@ -4212,6 +4592,19 @@ export class ArcadeRenderer {
         );
       }
 
+      // Tier 10 (24K Gold) periodic diagonal shimmer sheen inside the exact same applyBodyScale transform
+      if (visualTier === 10 && !isWhiteHitSilhouette) {
+        this.drawGoldSheenOverlay(
+          ctx,
+          sheetImg,
+          pose.frameIndex,
+          this.animTick,
+          ANCHOR_X,
+          ANCHOR_Y,
+          SPRITE_DRAW_SIZE,
+        );
+      }
+
       // Colored light cast by nearby projectiles, impacts, EX moves and supers
       if (!isWhiteHitSilhouette) {
         this.drawFighterLighting(ctx, sheetImg, pose.frameIndex, fighter, drawX, drawY, bodyScale);
@@ -4312,6 +4705,11 @@ export class ArcadeRenderer {
       ctx.restore();
     }
 
+    // Crisp foreground 4-point pixel diamond glints for Tier 10 (24K Gold) mastery
+    if (visualTier === 10 && fighter.state !== 'ko') {
+      this.drawMasteryForegroundGlints(ctx, 0, -108, 62, 82, this.animTick + fighter.playerIndex * 31);
+    }
+
     // Small P1 / P2 indicator chevron above fighter in mirror matches
     if (mirrorMatch && state.phase === 'fighting') {
       ctx.font = 'bold italic 13px Impact, sans-serif';
@@ -4382,6 +4780,274 @@ export class ArcadeRenderer {
       sprites.set(accentColor, sprite);
     }
     return sprite;
+  }
+
+  /** Pre-rendered layered radial aura sprite for Tier 5 (Apex) mastery fighters. */
+  private getApexMasteryAura(accentColor: string, secondaryColor: string): HTMLCanvasElement {
+    const key = `${accentColor}:${secondaryColor}`;
+    let sprite = this.apexAuras.get(key);
+    if (!sprite) {
+      sprite = this.glows.ramp(`apex-aura:${key}`, [
+        [0, tintedRgba(secondaryColor, 0.42, 0.3)],
+        [0.38, tintedRgba(accentColor, 0.34)],
+        [0.72, tintedRgba(secondaryColor, 0.16)],
+        [1, tintedRgba(accentColor, 0)],
+      ]);
+      this.apexAuras.set(key, sprite);
+    }
+    return sprite;
+  }
+
+  /** Crisp 4-point pixel diamond glint (integer pixel geometry, zero shadowBlur). */
+  private drawPixelDiamondGlint(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    arm: number,
+    outerColor: string,
+    coreColor: string,
+    alpha: number,
+  ): void {
+    if (alpha <= 0.02 || arm < 2) return;
+    const x = Math.round(cx);
+    const y = Math.round(cy);
+    const r = Math.max(2, Math.round(arm));
+    const mid = Math.max(1, Math.round(r * 0.42));
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.fillStyle = outerColor;
+    ctx.fillRect(x - r, y - 1, r * 2 + 1, 2);
+    ctx.fillRect(x - 1, y - r, 2, r * 2 + 1);
+    if (mid >= 2) {
+      ctx.fillRect(x - mid, y - mid, mid * 2 + 1, mid * 2 + 1);
+    }
+    ctx.fillStyle = coreColor;
+    ctx.globalAlpha = clamp(alpha * 1.15, 0, 1);
+    ctx.fillRect(x - 1, y - 1, 3, 3);
+  }
+
+  /** Draws Tier 5 (Apex) pulsing elite aura or Tier 10 (24K Gold) radial aura behind a fighter. */
+  private drawMasteryBackAura(
+    ctx: CanvasRenderingContext2D,
+    palette: PaletteId,
+    accentColor: string,
+    secondaryColor: string,
+    cx: number,
+    cy: number,
+    baseRadius: number,
+    tick: number,
+    attenuation = 1,
+  ): void {
+    const tier = getPaletteVisualTier(palette);
+    if (tier < 5 || attenuation <= 0.02) return;
+    const calm = prefersReducedMotion();
+    const speed = calm ? 0.5 : 1;
+    const pulse = 1 + Math.sin(tick * 0.13 * speed) * 0.09;
+    const rad = baseRadius * pulse;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    if (tier === 10) {
+      const goldSprite = this.glows.ramp('gold-mastery-aura', GOLD_MASTERY_AURA_STOPS);
+      drawGlow(ctx, goldSprite, cx, cy, rad * 1.12, rad * 1.18, 0.92 * attenuation);
+      // Stepped pixel-crisp golden corona bands pulsing behind silhouette
+      const bandAlpha = (0.16 + 0.08 * Math.sin(tick * 0.17 * speed)) * attenuation;
+      ctx.strokeStyle = '#ffd447';
+      ctx.globalAlpha = bandAlpha;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rad * 0.62, rad * 0.78, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fff8cc';
+      ctx.globalAlpha = bandAlpha * 0.75;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 8]);
+      ctx.lineDashOffset = -tick * 0.7 * speed;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rad * 0.46, rad * 0.6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      const apexSprite = this.getApexMasteryAura(accentColor, secondaryColor);
+      drawGlow(ctx, apexSprite, cx, cy, rad * 1.06, rad * 1.14, 0.88 * attenuation);
+      // Layered pixel-stepped elite energy surge rings
+      const stepPhase = (tick * 0.04 * speed) % 1;
+      for (let k = 0; k < 2; k++) {
+        const p = (stepPhase + k * 0.5) % 1;
+        const ringAlpha = Math.sin(p * Math.PI) * 0.24 * attenuation;
+        if (ringAlpha <= 0.02) continue;
+        ctx.strokeStyle = k === 0 ? accentColor : secondaryColor;
+        ctx.globalAlpha = ringAlpha;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(
+          cx,
+          cy + (0.5 - p) * 14,
+          rad * (0.42 + p * 0.34),
+          rad * (0.56 + p * 0.36),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    ctx.imageSmoothingEnabled = false;
+  }
+
+  /**
+   * Draws Tier 3 / Tier 5 / Tier 10 mastery silhouette rim inside the caller's applyBodyScale
+   * transform so the rim tracks body-normalized frames pixel-for-pixel.
+   */
+  private drawMasteryRim(
+    ctx: CanvasRenderingContext2D,
+    img: SpriteImage,
+    frameIndex: number,
+    palette: PaletteId,
+    accentColor: string,
+    secondaryColor: string,
+    tick: number,
+    anchorX: number,
+    anchorY: number,
+    drawSize: number,
+    pixelScale: number,
+    alphaBoost = 0,
+  ): void {
+    const spec = sampleMasteryRim(palette, accentColor, secondaryColor, tick, prefersReducedMotion());
+    if (!spec) return;
+    const scaleRatio = pixelScale / SPRITE_SCALE;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.imageSmoothingEnabled = false;
+
+    if (spec.outerColor && spec.outerAlpha > 0.02 && spec.outerOffsetPx > 0) {
+      const outerStep = Math.max(1, Math.round(spec.outerOffsetPx * scaleRatio));
+      const outerRim = this.createTintedFrame(img, frameIndex, spec.outerColor, 1.0);
+      ctx.globalAlpha = clamp(spec.outerAlpha + alphaBoost * 0.5, 0, 0.9);
+      ctx.drawImage(outerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX - outerStep, -anchorY, drawSize, drawSize);
+      ctx.drawImage(outerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX + outerStep, -anchorY, drawSize, drawSize);
+      ctx.drawImage(outerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX, -anchorY - outerStep, drawSize, drawSize);
+      ctx.drawImage(outerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX, -anchorY + outerStep, drawSize, drawSize);
+    }
+
+    const innerStep = Math.max(1, Math.round(spec.offsetPx * scaleRatio));
+    const innerRim = this.createTintedFrame(img, frameIndex, spec.color, 1.0);
+    ctx.globalAlpha = clamp(spec.alpha + alphaBoost, 0, 0.95);
+    ctx.drawImage(innerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX - innerStep, -anchorY, drawSize, drawSize);
+    ctx.drawImage(innerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX + innerStep, -anchorY, drawSize, drawSize);
+    ctx.drawImage(innerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX, -anchorY - innerStep, drawSize, drawSize);
+    ctx.drawImage(innerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX, -anchorY + innerStep, drawSize, drawSize);
+    ctx.restore();
+  }
+
+  /**
+   * Periodic diagonal 24K gold shimmer sheen sweep masked strictly to the current sprite frame.
+   * Must be called inside the exact same applyBodyScale transform as the main sprite blit so it
+   * never drifts or misaligns across poses, reflections, or Character Select previews.
+   */
+  private drawGoldSheenOverlay(
+    ctx: CanvasRenderingContext2D,
+    img: SpriteImage,
+    frameIndex: number,
+    tick: number,
+    anchorX: number,
+    anchorY: number,
+    drawSize: number,
+  ): void {
+    const sheen = sampleGoldSheen(tick, prefersReducedMotion());
+    if (!sheen.active || sheen.alpha <= 0.02) return;
+
+    const size = SPRITE_FRAME_SIZE;
+    const t = this.tintCtx;
+    const sx = this.safeFrameIndex(img, frameIndex) * size;
+    const c = sheen.bandOffset;
+    const outerHalf = 18;
+    const coreHalf = 6;
+
+    t.globalCompositeOperation = 'source-over';
+    t.globalAlpha = 1;
+    t.clearRect(0, 0, size, size);
+    t.imageSmoothingEnabled = false;
+    t.drawImage(img, sx, 0, size, size, 0, 0, size, size);
+
+    // Mask strictly to the sprite's opaque pixels while discarding pixels outside the sheen band
+    t.globalCompositeOperation = 'source-in';
+    t.fillStyle = '#ffe478';
+    t.beginPath();
+    t.moveTo(c - outerHalf + 16, -16);
+    t.lineTo(c + outerHalf + 16, -16);
+    t.lineTo(c + outerHalf - (size + 16), size + 16);
+    t.lineTo(c - outerHalf - (size + 16), size + 16);
+    t.closePath();
+    t.fill();
+
+    // Paint bright champagne specular core strictly inside the masked golden sheen band
+    t.globalCompositeOperation = 'source-atop';
+    t.fillStyle = '#fffbe0';
+    t.beginPath();
+    t.moveTo(c - coreHalf + 16, -16);
+    t.lineTo(c + coreHalf + 16, -16);
+    t.lineTo(c + coreHalf - (size + 16), size + 16);
+    t.lineTo(c - coreHalf - (size + 16), size + 16);
+    t.closePath();
+    t.fill();
+
+    t.globalCompositeOperation = 'source-over';
+    t.globalAlpha = 1;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = sheen.alpha;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      this.tintCanvas,
+      0,
+      0,
+      size,
+      size,
+      -anchorX,
+      -anchorY,
+      drawSize,
+      drawSize,
+    );
+    ctx.restore();
+  }
+
+  /** Deterministic twinkling 4-point pixel diamond glints around a Tier 10 (24K Gold) fighter. */
+  private drawMasteryForegroundGlints(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    spreadX: number,
+    spreadY: number,
+    tick: number,
+  ): void {
+    const calm = prefersReducedMotion();
+    const speed = calm ? 0.5 : 1;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.imageSmoothingEnabled = false;
+    for (let i = 0; i < 3; i++) {
+      const cycle = ((tick * 0.045 * speed + i * 0.34) % 1 + 1) % 1;
+      const twinkle = Math.sin(cycle * Math.PI);
+      if (twinkle <= 0.15) continue;
+      const slot = Math.floor(tick * 0.045 * speed + i * 0.34) + i * 17;
+      const ox = Math.sin(slot * 2.31 + i * 1.9) * spreadX;
+      const oy = Math.cos(slot * 1.73 + i * 2.4) * spreadY - cycle * 12;
+      const arm = Math.round(3 + twinkle * 4);
+      this.drawPixelDiamondGlint(
+        ctx,
+        cx + ox,
+        cy + oy,
+        arm,
+        '#ffd84d',
+        '#fffbe0',
+        twinkle * 0.9,
+      );
+    }
+    ctx.restore();
   }
 
   /**
@@ -6732,6 +7398,66 @@ export class ArcadeRenderer {
           ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffe066' : sp.color;
           ctx.globalAlpha = alpha * 0.95;
           ctx.fillRect(Math.round(px) - 2, Math.round(py) - 2, sz, sz);
+        }
+
+        // 6. Mastery-tier combat spark accents (Tier 3 accent slash, Tier 5 dual-tone energy, Tier 10 24K gold glints)
+        if (sp.masteryTier === 10) {
+          if (t < 0.68) {
+            ctx.strokeStyle = '#ffd84d';
+            ctx.globalAlpha = (1 - t / 0.68) * 0.85;
+            ctx.lineWidth = 2.6 * (1 - t * 0.45);
+            ctx.beginPath();
+            ctx.arc(0, 0, size * (0.42 + t * 0.86), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          for (let g = 0; g < 4; g++) {
+            const ang = rot + (g * Math.PI) / 2 + Math.PI / 4;
+            const dist = size * (0.36 + t * 0.92);
+            this.drawPixelDiamondGlint(
+              ctx,
+              Math.cos(ang) * dist,
+              Math.sin(ang) * dist,
+              Math.round(4 + (1 - t) * 4),
+              '#ffd84d',
+              '#fffbe0',
+              alpha * 0.95,
+            );
+          }
+        } else if (sp.masteryTier === 5) {
+          const sec = sp.secondaryColor ?? '#ffffff';
+          if (t < 0.62) {
+            ctx.strokeStyle = sec;
+            ctx.globalAlpha = (1 - t / 0.62) * 0.72;
+            ctx.lineWidth = 2.2 * (1 - t * 0.45);
+            ctx.beginPath();
+            ctx.arc(0, 0, size * (0.46 + t * 0.82), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          for (let g = 0; g < 3; g++) {
+            const ang = rot + (g * Math.PI * 2) / 3;
+            const dist = size * (0.34 + t * 0.84);
+            this.drawPixelDiamondGlint(
+              ctx,
+              Math.cos(ang) * dist,
+              Math.sin(ang) * dist,
+              Math.round(3 + (1 - t) * 3),
+              g % 2 === 0 ? sp.color : sec,
+              '#ffffff',
+              alpha * 0.88,
+            );
+          }
+        } else if (sp.masteryTier === 3 && t < 0.55) {
+          const edgeFade = 1 - t / 0.55;
+          const crossLen = size * (0.78 + t * 0.62);
+          ctx.strokeStyle = sp.color;
+          ctx.globalAlpha = edgeFade * 0.84;
+          ctx.lineWidth = 2.4 * edgeFade;
+          ctx.beginPath();
+          ctx.moveTo(-crossLen * 0.6, -crossLen * 0.32);
+          ctx.lineTo(crossLen * 0.6, crossLen * 0.32);
+          ctx.moveTo(-crossLen * 0.32, crossLen * 0.6);
+          ctx.lineTo(crossLen * 0.32, -crossLen * 0.6);
+          ctx.stroke();
         }
       } else if (sp.type === 'parrySpark' || sp.type === 'parry') {
         // Crisp 3rd-Strike-inspired anamorphic cyan/gold parry lens-flare + counter-rotating geometric rings

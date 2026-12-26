@@ -44,6 +44,7 @@ import { ArcadeMapScene } from './ui/arcadeMapScene';
 import {
   ArcadeHud,
   isSoloMode,
+  resolveFighterPaletteChoice,
   ScreenMode,
   SurvivalUiState,
   UiConfigSnapshot,
@@ -143,8 +144,13 @@ class NeonBreakerApp {
   private arcadeClear: (ArcadeClearResult & { timeMs: number }) | null = null;
 
   private readonly progress = new ProgressStore();
-  /** Whether each side asked for the EX look; it only applies to fighters that unlocked it. */
-  private wantsEx: [boolean, boolean] = [false, false];
+  /** Per-fighter unlocked palette choices for [P1, P2]. */
+  private selectedPalettes: [
+    Partial<Record<FighterId, PaletteId>>,
+    Partial<Record<FighterId, PaletteId>>,
+  ] = [{}, {}];
+  /** Most recently selected palette tier per slot (reused on fighter switch when unlocked). */
+  private preferredSlotPalette: [PaletteId, PaletteId] = ['default', 'default'];
 
   // Survival: the run being played, or the one Character Select is previewing
   private survivalRun: SurvivalRun = createSurvivalRun('kael', 1);
@@ -308,8 +314,6 @@ class NeonBreakerApp {
       onNextArcadeStage: () => this.advanceArcadeStage(),
       onNextSurvivalFight: () => this.launchNextSurvivalFight(),
       onSelectPalette: (slot, palette) => {
-        this.audio.unlock();
-        this.audio.playUiSelect();
         this.setPalette(slot, palette);
       },
       onResume: () => this.resumeMatch(),
@@ -824,16 +828,21 @@ class NeonBreakerApp {
   }
 
   // ---------- Palettes ----------
-  /** Looks for a pairing: each side's choice where unlocked, and never the same look twice. */
-  private getPalettes(p1: FighterId, p2: FighterId): [PaletteId, PaletteId] {
-    if (this.onlineFight) return resolveMatchPalettes(p1, p2, false, false);
-    const p2Picks = !isSoloMode(this.mode);
-    return resolveMatchPalettes(
-      p1,
-      p2,
-      this.wantsEx[0] && this.progress.isExUnlocked(p1),
-      p2Picks && this.wantsEx[1] && this.progress.isExUnlocked(p2),
+  private getSlotPaletteChoice(slot: 0 | 1, fighterId: FighterId): PaletteId {
+    return resolveFighterPaletteChoice(
+      this.progress.getClearCount(fighterId),
+      this.selectedPalettes[slot][fighterId],
+      this.preferredSlotPalette[slot],
     );
+  }
+
+  /** Looks for a pairing: each side's unlocked choice, and never the same look twice in mirrors. */
+  private getPalettes(p1: FighterId, p2: FighterId): [PaletteId, PaletteId] {
+    if (this.onlineFight) return resolveMatchPalettes(p1, p2, 'default', 'default');
+    const p2Picks = !isSoloMode(this.mode);
+    const p1Choice = this.getSlotPaletteChoice(0, p1);
+    const p2Choice: PaletteId = p2Picks ? this.getSlotPaletteChoice(1, p2) : 'default';
+    return resolveMatchPalettes(p1, p2, p1Choice, p2Choice);
   }
 
   private getMatchPalettes(): [PaletteId, PaletteId] {
@@ -847,27 +856,48 @@ class NeonBreakerApp {
   }
 
   private getPortraitSrc = (id: FighterId, palette: PaletteId): string => {
-    const ex = palette === 'ex' ? this.renderer.getExPortraitUrl(id) : null;
-    return ex ?? `${import.meta.env.BASE_URL}sprites/${id}/portrait.png?v=${SPRITE_ASSET_VERSION}`;
+    const baked = palette !== 'default' ? this.renderer.getPortraitDataUrl(id, palette) : null;
+    return baked ?? `${import.meta.env.BASE_URL}sprites/${id}/portrait.png?v=${SPRITE_ASSET_VERSION}`;
   };
 
   private setPalette(slot: 0 | 1, palette: PaletteId): void {
-    const wantsEx = palette === 'ex';
-    this.wantsEx[slot] = wantsEx;
+    if (slot === 1 && isSoloMode(this.mode)) return;
     const rival = this.getPreviewOpponent();
-    // In a mirror match P1's choice decides both looks, so P2 picking one hands P1 the other.
-    if (slot === 1 && this.p1Fighter === rival) this.wantsEx[0] = !wantsEx;
+    const fighterId = slot === 0 ? this.p1Fighter : rival;
+    if (!this.progress.isTierUnlocked(fighterId, palette)) return;
+
+    this.audio.unlock();
+    this.audio.playUiSelect();
+    this.selectedPalettes[slot][fighterId] = palette;
+    this.preferredSlotPalette[slot] = palette;
+
+    // In a mirror match, P2 choosing P1's active tier shifts P1 to a distinct unlocked tier.
+    if (slot === 1 && this.p1Fighter === rival) {
+      const p1Cur = this.getSlotPaletteChoice(0, this.p1Fighter);
+      if (p1Cur === palette) {
+        const p1Unlocked = this.progress.getUnlockedTiers(this.p1Fighter);
+        const alt =
+          p1Unlocked.find((tier) => tier !== palette) ?? (palette === 'default' ? 'ex' : 'default');
+        if (this.progress.isTierUnlocked(this.p1Fighter, alt)) {
+          this.selectedPalettes[0][this.p1Fighter] = alt;
+        }
+      }
+    }
+
     this.previewAttackFrames[slot] = PREVIEW_ATTACK_BURST_FRAMES;
     this.applyMatchPalettes();
     this.syncUi();
   }
 
   private togglePalette(slot: 0 | 1): void {
+    if (slot === 1 && isSoloMode(this.mode)) return;
     const id = slot === 0 ? this.p1Fighter : this.p2Fighter;
-    if (!this.progress.isExUnlocked(id)) return;
-    this.audio.playUiSelect();
+    const unlocked = this.progress.getUnlockedTiers(id);
+    if (unlocked.length <= 1) return;
     const worn = this.getPalettes(this.p1Fighter, this.getPreviewOpponent())[slot];
-    this.setPalette(slot, worn === 'ex' ? 'default' : 'ex');
+    const idx = unlocked.indexOf(worn);
+    const next = unlocked[(idx + 1) % unlocked.length];
+    this.setPalette(slot, next);
   }
 
   // ---------- Survival ----------
@@ -964,6 +994,7 @@ class NeonBreakerApp {
     if (!result) return;
     const id = this.p1Fighter;
     const palette = this.getMatchPalettes()[0];
+    const unlockedTier = result.highestNewlyUnlocked;
     this.input.clearAllInputs();
     this.audio.setMusicScene('menu');
     this.ending = new ArcadeEndingScene({
@@ -971,6 +1002,7 @@ class NeonBreakerApp {
       fighterId: id,
       palette,
       portraitSrc: this.getPortraitSrc(id, palette),
+      unlockPortraitSrc: unlockedTier ? this.getPortraitSrc(id, unlockedTier) : undefined,
       exPortraitSrc: this.getPortraitSrc(id, 'ex'),
       ending: ARCADE_ENDINGS[id],
       winQuote: this.winQuote?.text ?? '',
@@ -981,6 +1013,7 @@ class NeonBreakerApp {
       roundsLost: this.arcadeRun.roundsLost,
       stagesCleared: this.arcadeLadder.length,
       clears: result.clears,
+      highestNewlyUnlocked: unlockedTier,
       exNewlyUnlocked: result.exNewlyUnlocked,
       onAdvance: () => this.audio.playUiSelect(),
       onPlayAgain: () => this.startMatch(),
@@ -1094,6 +1127,7 @@ class NeonBreakerApp {
     }
 
     const cleared = this.progress.getClearedFighters();
+    const clearCounts = this.progress.getClearCounts();
     const bestClearTimes: UiConfigSnapshot['bestClearTimes'] = {};
     for (const id of cleared) {
       const record = this.progress.getClear(id);
@@ -1108,6 +1142,7 @@ class NeonBreakerApp {
           ? this.getPalettes(this.p1Fighter, this.getPreviewOpponent())
           : this.getMatchPalettes(),
       clearedFighters: cleared,
+      clearCounts,
       bestClearTimes,
       portraitSrc: this.getPortraitSrc,
       winQuote: this.winQuote,
@@ -1259,12 +1294,14 @@ class NeonBreakerApp {
         palette: p1Palette,
         tag: this.mode === 'local2p' ? 'PLAYER 1' : 'YOU',
         portraitSrc: this.getPortraitSrc(this.p1Fighter, p1Palette),
+        clears: this.progress.getClearCount(this.p1Fighter),
       },
       p2: {
         fighterId: this.p2Fighter,
         palette: p2Palette,
         tag: isBoss ? 'BOSS' : this.mode === 'local2p' ? 'PLAYER 2' : 'CPU',
         portraitSrc: this.getPortraitSrc(this.p2Fighter, p2Palette),
+        clears: this.mode === 'local2p' ? this.progress.getClearCount(this.p2Fighter) : 0,
       },
       stageId: this.state.stageId,
       matchLabel:
