@@ -68,6 +68,7 @@ interface MockContext {
   closePath(): void;
   moveTo(x: number, y: number): void;
   lineTo(x: number, y: number): void;
+  quadraticCurveTo(cpx: number, cpy: number, x: number, y: number): void;
   arc(x: number, y: number, r: number, start: number, end: number): void;
   ellipse(
     x: number,
@@ -233,6 +234,7 @@ function createMockCanvas(width = 128, height = 128): MockCanvas {
     lineTo() {
       return undefined;
     },
+    quadraticCurveTo() {},
     arc() {
       return undefined;
     },
@@ -497,6 +499,34 @@ describe('ArcadeRenderer multi-tier caching, preview, and alignment', () => {
         state,
       );
       expect(mapped.color).toBe(palette === 'default' ? baseKael.accentColor : expected.accentColor);
+    }
+  });
+
+  it('draws NYX specials in the worn outfit colors and renders her super for every tier', () => {
+    const { renderer, mainCanvas } = setupRendererWithMockSheets(['nyx', 'kael']);
+    const moves = getFighterDef('nyx').moves;
+    for (const palette of PALETTE_ORDER) {
+      renderer.setPalettes([palette, 'default'], ['nyx', 'kael']);
+      const worn = getFighterPalette('nyx', palette);
+      const accent = palette === 'default' ? getFighterDef('nyx').accentColor : worn.accentColor;
+      for (const moveId of ['special1', 'special2', 'exSpecial1', 'exSpecial2', 'super'] as const) {
+        const state = createGameState('nyx', 'kael', { skipIntro: true });
+        state.fighters[0].state = 'attack';
+        state.fighters[0].currentMove = moveId;
+        state.fighters[0].moveFrame = moves[moveId].hitWindows[0].startFrame + 1;
+        mainCanvas.ctx.records.length = 0;
+        renderer.render(state);
+        const slashFills = mainCanvas.ctx.records.filter(
+          (r) => r.op === 'fill' && r.composite === 'lighter' && r.fillStyle === accent,
+        );
+        if (moveId === 'super') {
+          // Supers draw through the shared choreography layer, which keeps signature colors
+          expect(mainCanvas.ctx.records.length, `${palette} super`).toBeGreaterThan(0);
+        } else {
+          expect(slashFills.length, `${palette} ${moveId}`).toBeGreaterThan(0);
+        }
+        expect(mainCanvas.ctx.shadowBlurWrites).toBe(0);
+      }
     }
   });
 

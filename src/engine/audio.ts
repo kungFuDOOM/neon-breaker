@@ -1453,7 +1453,7 @@ export class ArcadeAudio {
     osc.stop(now + 0.1);
   }
 
-  /** NYX Arc Mine detonation: crisp cyber shock crackle + sub thump. */
+  /** Electric shock detonation (VOLT impacts, trap blasts): crisp crackle + sub thump. */
   public playMineDetonate(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
@@ -1773,6 +1773,9 @@ export class ArcadeAudio {
         ) {
           this.playExBurst();
           playedExBurst = true;
+        } else if (f.fighterId === 'nyx' && f.currentMove === 'special2') {
+          // Blink wind-up cue; the cut itself sounds off with its slash trail
+          this.playDash(false);
         } else if (
           f.currentMove === 'special2' ||
           f.currentMove === 'specialDown' ||
@@ -1793,7 +1796,7 @@ export class ArcadeAudio {
         } else if (
           f.currentMove === 'specialFwd' ||
           f.currentMove === 'airSpecial1' ||
-          (f.currentMove === 'special1' && f.fighterId === 'raja')
+          (f.currentMove === 'special1' && (f.fighterId === 'raja' || f.fighterId === 'nyx'))
         ) {
           this.playKickWhoosh(true);
         } else if (f.currentMove !== 'super' && f.currentMove !== 'special1') {

@@ -2969,6 +2969,33 @@ function updateFighterPreMove(
           0.6,
         );
       }
+    } else if (fighter.fighterId === 'nyx') {
+      // One starblade streak per slash, on the first active frame of every hit window
+      const slash =
+        fighter.currentMove === 'special1' ||
+        fighter.currentMove === 'special2' ||
+        fighter.currentMove === 'exSpecial1' ||
+        fighter.currentMove === 'exSpecial2' ||
+        fighter.currentMove === 'super'
+          ? move.hitWindows.find((w) => w.startFrame === fighter.moveFrame)
+          : undefined;
+      if (slash) {
+        emitVfx(
+          state,
+          'slashTrail',
+          fighter.x + fighter.facing * slash.hitbox.offsetX,
+          fighter.y + slash.hitbox.offsetY,
+          {
+            facing: fighter.facing,
+            strength: slash.knockdown ? move.strength : 'special',
+            color: move.isEx ? '#ffd700' : def.accentColor,
+            owner: fighter.playerIndex,
+          },
+        );
+        if (fighter.currentMove === 'super' && slash.knockdown) {
+          triggerScreenShake(state, 13, 12, fighter.facing, -1);
+        }
+      }
     }
 
     if (move.velocityImpulses) {
@@ -3012,6 +3039,14 @@ function updateFighterPreMove(
               STAGE_LEFT_BOUND,
               Math.min(STAGE_RIGHT_BOUND, opponent.x - dirToOpp * 58),
             );
+          }
+          if (tp.maxTravel !== undefined) {
+            const gap = Math.abs(opponent.x - fighter.x);
+            let travel = (targetX - fighter.x) * dirToOpp;
+            // Out of range: fall short without ever landing on top of the opponent
+            if (travel > tp.maxTravel) travel = Math.min(tp.maxTravel, gap - 58);
+            // Never a retreat: already closer than the stopping point means no movement
+            targetX = fighter.x + dirToOpp * Math.max(0, travel);
           }
           fighter.x = targetX;
           if (tp.offsetY !== undefined) {

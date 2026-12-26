@@ -70,7 +70,7 @@ export type FighterArchetype =
   | 'SHOTO'
   | 'RUSHDOWN'
   | 'POWER'
-  | 'ZONER'
+  | 'DUELIST'
   | 'NINJA'
   | 'MUAY THAI'
   | 'BOSS'
@@ -168,11 +168,6 @@ export type ProjectileVisualType =
   | 'exEmberWave'
   | 'exPhaseSlash'
   | 'exSeismicWave'
-  | 'plasmaRailbeam'
-  | 'exPlasmaRailbeam'
-  | 'arcMine'
-  | 'exArcMine'
-  | 'orbitalSingularity'
   | 'crimsonCrescent'
   | 'exCrimsonHorizon'
   | 'voltaicOrb'
@@ -302,8 +297,16 @@ export interface MoveVelocityImpulse {
 export interface MoveTeleportSpec {
   /** Move frame on which the teleport fires. */
   frame: number;
-  /** Horizontal distance past the opponent (behind them relative to attacker's prior side). */
+  /**
+   * Horizontal distance past the opponent (behind them relative to attacker's prior side).
+   * Negative values stop that far in front of them instead.
+   */
   behindOffset: number;
+  /**
+   * Longest distance (px) the teleport may cover. Out of range it falls short, still in front of
+   * the opponent, and it never moves the attacker away from them. Omit for unlimited range.
+   */
+  maxTravel?: number;
   /** Optional vertical offset relative to GROUND_Y (default 0 = grounded). */
   offsetY?: number;
   /** Flip facing toward the opponent after teleporting (default true). */

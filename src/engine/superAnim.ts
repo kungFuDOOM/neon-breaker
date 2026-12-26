@@ -951,24 +951,25 @@ const GAIUS: SuperChoreography = {
 };
 
 // ---------------------------------------------------------------------------
-// 4. NYX — ORBITAL SINGULARITY
-// hitWindow 7-12, orbitalSingularity projectile at 9, total 50.
+// 4. NYX: STARFALL REQUIEM
+// hitWindows 9-12 / 15-18 / 21-24 / 27-30 / 36-42, total 68. All melee, no projectile.
 // ---------------------------------------------------------------------------
 const NYX_LOTUS = key(0, -14, 0, 0, 1.0, 1.02);
 const NYX_CONSTELLATION = key(0, -24, 0, 0, 1.02, 1.02);
-const NYX_RIFT = key(-6, -30, -0.06, 0.05, 1.04, 1.0);
-const NYX_CONVERGE = key(-4, -30, -0.04, 0.04, 1.04, 0.98);
-const NYX_BEAM = key(-10, -28, -0.08, 0.08, 1.06, 0.96);
-const NYX_BEAM_END = key(-14, -26, -0.06, 0.06, 1.04, 0.98);
-const NYX_NOVA_END = key(-6, -16, -0.02, 0.02, 1.02, 1.0);
+const NYX_GLIDE = key(10, -16, 0.06, -0.16, 1.1, 0.94);
+const NYX_WALTZ = key(8, -14, 0.02, -0.1, 1.05, 0.97);
+const NYX_WALTZ_END = key(12, -14, 0.04, -0.12, 1.06, 0.96);
+const NYX_ZENITH = key(-10, -26, -0.1, 0.1, 0.98, 1.06);
+const NYX_STARFALL = key(26, -12, 0.12, -0.24, 1.18, 0.9);
+const NYX_STARFALL_END = key(12, -4, 0.04, -0.08, 1.05, 0.97);
 
 const NYX_ASCEND = key(0, -30, -0.02, 0.02, 1.04, 1.04);
 
 const NYX: SuperChoreography = {
   fighterId: 'nyx',
-  moveName: 'ORBITAL SINGULARITY',
+  moveName: 'STARFALL REQUIEM',
   flashFrames: SUPER_FLASH_FRAMES,
-  totalFrames: 50,
+  totalFrames: 68,
   palette: {
     primary: '#c04dff',
     secondary: '#00e5ff',
@@ -976,7 +977,7 @@ const NYX: SuperChoreography = {
     accent: '#ff5ad1',
     shadow: '#07021a',
   },
-  vfx: { ringCount: 8, particleCount: 20, burstRadius: 250, reach: 900, spinRate: 0.12, impactX: 170, impactY: -132 },
+  vfx: { ringCount: 8, particleCount: 20, burstRadius: 210, reach: 190, spinRate: 0.12, impactX: 112, impactY: -128 },
   phases: [
     phase({
       name: 'astral-lotus',
@@ -1015,91 +1016,95 @@ const NYX: SuperChoreography = {
       shake: 2,
     }),
     phase({
-      name: 'void-rift',
+      name: 'comet-glide',
       start: 0,
-      end: 7,
+      end: 9,
       stage: 'startup',
-      poses: [pose('specials', 2)],
+      poses: [pose('specials', 0)],
       from: NYX_CONSTELLATION,
-      to: NYX_RIFT,
-      ghosts: 2,
-      ghostSpacing: 8,
-      ghostLift: -6,
-      ghostAlpha: 0.4,
-      cam: cam(1.2, 100, -140),
+      to: NYX_GLIDE,
+      ghosts: 4,
+      ghostSpacing: 20,
+      ghostAlpha: 0.5,
+      cam: cam(1.2, 60, -126),
       shake: 1,
       darken: 0.35,
     }),
     phase({
-      name: 'blade-converge',
-      start: 7,
-      end: 9,
+      name: 'starblade-waltz',
+      start: 9,
+      end: 31,
       stage: 'active',
-      poses: [pose('specials', 3)],
-      from: NYX_RIFT,
-      to: NYX_CONVERGE,
+      // One pose per slash: strikes land at 9, 15, 21 and 27
+      poses: [pose('specials', 2), pose('attacks', 1), pose('attacks', 2), pose('specials', 1)],
+      poseHold: 6,
+      from: NYX_WALTZ,
+      to: NYX_WALTZ_END,
+      ease: 'linear',
+      snap: 12,
       ghosts: 3,
-      ghostSpacing: 10,
+      ghostSpacing: 18,
       ghostAlpha: 0.5,
-      cam: cam(1.18, 130, -130),
+      cam: cam(1.2, 74, -120),
       shake: 2,
-      darken: 0.45,
+      darken: 0.42,
     }),
     phase({
-      name: 'singularity-beam',
-      start: 9,
-      end: 24,
-      stage: 'finisher',
-      poses: [pose('specials', 1)],
-      from: NYX_BEAM,
-      to: NYX_BEAM_END,
-      ease: 'linear',
-      jitter: square(2, 0, 0.01, 2),
-      ghosts: 3,
-      ghostSpacing: 12,
-      ghostAlpha: 0.45,
-      cam: cam(1.08, 190, -110, 0.14),
-      shake: 3.5,
+      name: 'zenith-coil',
+      start: 31,
+      end: 36,
+      stage: 'active',
+      poses: [pose('specials', 3)],
+      from: NYX_WALTZ_END,
+      to: NYX_ZENITH,
+      ghosts: 2,
+      ghostSpacing: 8,
+      ghostAlpha: 0.4,
+      cam: cam(1.26, 70, -130, 0.2),
+      shake: 1.5,
       darken: 0.55,
     }),
     phase({
-      name: 'supernova-collapse',
-      start: 24,
-      end: 34,
+      name: 'starfall-cut',
+      start: 36,
+      end: 50,
       stage: 'finisher',
-      poses: [pose('specials', 3)],
-      from: NYX_BEAM_END,
-      to: NYX_NOVA_END,
-      ghosts: 1,
-      ghostSpacing: 6,
-      ghostAlpha: 0.3,
-      cam: cam(1.12, 160, -120),
-      shake: 3,
-      darken: 0.45,
+      poses: [pose('specials', 2)],
+      from: NYX_STARFALL,
+      to: NYX_STARFALL_END,
+      ghosts: 5,
+      ghostSpacing: 24,
+      ghostAlpha: 0.65,
+      cam: cam(1.2, 90, -120, 0.2),
+      shake: 5,
+      darken: 0.5,
     }),
     phase({
       name: 'astral-descent',
-      start: 34,
-      end: 50,
+      start: 50,
+      end: 68,
       stage: 'recovery',
       poses: [pose('specials', 0), pose('idle', 0)],
-      poseHold: 9,
-      from: NYX_NOVA_END,
+      poseHold: 10,
+      from: NYX_STARFALL_END,
       to: NEUTRAL,
       cam: cam(1.06, 40, -110, 0.1),
       darken: 0.25,
     }),
   ],
   strikes: [
-    strike(7, 0, 150, 60, -130, 1, 4),
-    strike(9, 0, 520, 50, -132, 1, 15),
+    strike(9, 0.5, 150, 14, -116, 1),
+    strike(15, -0.5, 156, 14, -116, -1),
+    strike(21, 0.15, 160, 14, -120, 1),
+    strike(27, -0.7, 164, 14, -120, -1),
+    strike(36, 0.6, 190, 10, -128, 1, 10),
   ],
   impacts: [
-    impact(9, 'white', 0.8, 3, 'projectile'),
-    impact(24, 'flash', 1, 3, 'flourish'),
+    impact(9, 'white', 0.6, 2, 'hit'),
+    impact(36, 'flash', 1, 3, 'hit'),
   ],
-  finisherFrame: 24,
-  burstFrames: 10,
+  finisherFrame: 36,
+  burstFrames: 13,
 };
 
 // ---------------------------------------------------------------------------

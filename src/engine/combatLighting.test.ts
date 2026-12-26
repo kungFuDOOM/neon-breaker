@@ -91,8 +91,6 @@ describe('light specs', () => {
       ['emberWave', 'exEmberWave'],
       ['phaseSlash', 'exPhaseSlash'],
       ['seismicWave', 'exSeismicWave'],
-      ['plasmaRailbeam', 'exPlasmaRailbeam'],
-      ['arcMine', 'exArcMine'],
       ['crimsonCrescent', 'exCrimsonHorizon'],
       ['voltaicOrb', 'exVoltaicOrb'],
       ['iceLance', 'exIceLance'],

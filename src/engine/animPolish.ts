@@ -466,6 +466,20 @@ export function computeSmearArcWindow(
   };
 }
 
+/** Body opacity around each teleport of a move: fades out over 3 frames, back in over 3. */
+export function sampleBlinkAlpha(
+  move: { readonly teleports?: readonly { readonly frame: number }[] },
+  moveFrame: number,
+): number {
+  let alpha = 1;
+  for (const tp of move.teleports ?? []) {
+    const d = moveFrame - tp.frame;
+    const a = d < 0 ? (d >= -3 ? 0.15 - 0.25 * (d + 1) : 1) : d < 3 ? 0.3 + 0.25 * d : 1;
+    alpha = Math.min(alpha, a);
+  }
+  return alpha;
+}
+
 /**
  * Tailored per-stage lighting, floor reflection tint, ambient ground bounce, and atmospheric
  * particle drift profiles across all 10 stages.

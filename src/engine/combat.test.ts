@@ -985,13 +985,13 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
     expect(FIGHTERS.kage).toBe(KAGE_DEF);
 
     expect(NYX_DEF.title).toBe('NEON PULSE');
-    expect(NYX_DEF.archetype).toBe('ZONER');
+    expect(NYX_DEF.archetype).toBe('DUELIST');
     expect(NYX_DEF.accentColor).toBe('#c04dff');
     expect(NYX_DEF.secondaryColor).toBe('#00e5ff');
-    expect(NYX_DEF.stats).toEqual({ power: 4, speed: 3, range: 5 });
-    expect(NYX_DEF.maxHealth).toBe(940);
-    expect(NYX_DEF.walkForwardSpeed).toBe(5.8);
-    expect(NYX_DEF.walkBackwardSpeed).toBe(5.0);
+    expect(NYX_DEF.stats).toEqual({ power: 4, speed: 4, range: 4 });
+    expect(NYX_DEF.maxHealth).toBe(980);
+    expect(NYX_DEF.walkForwardSpeed).toBe(6.2);
+    expect(NYX_DEF.walkBackwardSpeed).toBe(4.6);
 
     expect(KAGE_DEF.title).toBe('SHADOW FANG');
     expect(KAGE_DEF.archetype).toBe('NINJA');
@@ -1018,76 +1018,6 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
     expect(kageDelta).toBeGreaterThan(nyxDelta);
     expect(KAEL_DEF.walkForwardSpeed).toBeGreaterThanOrEqual(6.0);
     expect(YUMI_DEF.walkForwardSpeed).toBeGreaterThanOrEqual(6.8);
-  });
-
-  it('fires NYX Plasma Railbeam projectile, deploys Arc Mine with proximity detonation, and executes Orbital Singularity', () => {
-    // 1. Plasma Railbeam (special1) fast horizontal laser bolt hits opponent.
-    const beamState = createGameState('nyx', 'kael', { skipIntro: true });
-    beamState.fighters[0].x = 240;
-    beamState.fighters[1].x = 640;
-
-    stepGame(beamState, [makeInput({ special1: true }), makeInput()]);
-    runFrames(beamState, 11);
-    expect(beamState.projectiles.length).toBe(1);
-    expect(beamState.projectiles[0].visualType).toBe('plasmaRailbeam');
-    expect(beamState.projectiles[0].vx).toBeGreaterThan(14);
-
-    runFrames(beamState, 35);
-    expect(beamState.fighters[1].health).toBe(MAX_HEALTH - NYX_DEF.moves.special1.damage);
-    expect(beamState.projectiles.length).toBe(0);
-
-    // 2. Arc Mine (special2) deploys a stationary cyber shock trap and detonates when opponent steps into proximity!
-    const mineState = createGameState('nyx', 'kael', { skipIntro: true });
-    mineState.fighters[0].x = 260;
-    mineState.fighters[1].x = 680;
-
-    stepGame(mineState, [makeInput({ special2: true }), makeInput()]);
-    runFrames(mineState, 15);
-    expect(mineState.projectiles.length).toBe(1);
-    const mine = mineState.projectiles[0];
-    expect(mine.visualType).toBe('arcMine');
-    expect(mine.isTrap).toBe(true);
-    expect(mine.triggerRadius).toBeGreaterThan(50);
-
-    // Opponent walks left toward the armed Arc Mine -> triggers proximity shock detonation!
-    let sawMineDetonate = false;
-    for (let i = 0; i < 60; i++) {
-      stepGame(mineState, [makeInput(), makeInput({ left: true })]);
-      if (mineState.vfxEvents.some((e) => e.type === 'mineDetonate')) {
-        sawMineDetonate = true;
-      }
-      if (sawMineDetonate) break;
-    }
-    expect(sawMineDetonate).toBe(true);
-    expect(mineState.projectiles.length).toBe(0);
-    expect(mineState.fighters[1].health).toBe(MAX_HEALTH - NYX_DEF.moves.special2.damage);
-
-    // 3. EX Dual Arc Mines spawns two staggered shock traps spending 50 meter.
-    const exMineState = createGameState('nyx', 'kael', { skipIntro: true });
-    exMineState.fighters[0].x = 240;
-    exMineState.fighters[1].x = 760;
-    exMineState.fighters[0].superMeter = EX_METER_COST;
-
-    stepGame(exMineState, [makeInput({ exBtn: true, special2: true }), makeInput()]);
-    expect(exMineState.fighters[0].currentMove).toBe('exSpecial2');
-    expect(exMineState.fighters[0].superMeter).toBe(0);
-    runFrames(exMineState, 11);
-    expect(exMineState.projectiles.length).toBe(2);
-    expect(exMineState.projectiles.every((p) => p.visualType === 'exArcMine' && p.isTrap)).toBe(
-      true,
-    );
-
-    // 4. Orbital Singularity Super flashes and blasts opponent with massive multi-hit damage.
-    const superState = createGameState('nyx', 'kael', { skipIntro: true });
-    superState.fighters[0].x = 300;
-    superState.fighters[1].x = 560;
-    superState.fighters[0].superMeter = MAX_SUPER_METER;
-
-    stepGame(superState, [makeInput({ super: true }), makeInput()]);
-    expect(superState.superFlashMoveName).toBe('ORBITAL SINGULARITY');
-    // Full ~1s load-up freeze, then the whole singularity beam plays out.
-    runFrames(superState, NYX_DEF.moves.super.superFlashFrames + 92);
-    expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 200);
   });
 
   it('teleports KAGE behind opponent with facing flip on Shadow Blink and lands Crescent Dive Kick & Phantom Mirage', () => {
@@ -1160,7 +1090,7 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
     expect(superState.fighters[1].health).toBeLessThan(NYX_DEF.maxHealth - 200);
   });
 
-  it('runs deterministic CPU AI match between NYX (zoner) and KAGE (ninja) within bounds', () => {
+  it('runs deterministic CPU AI match between NYX (duelist) and KAGE (ninja) within bounds', () => {
     const state = createGameState('nyx', 'kage', { skipIntro: true });
     const aiNyx = createAiState('hard', 44444);
     const aiKage = createAiState('hard', 55555);

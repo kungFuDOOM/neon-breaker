@@ -38,6 +38,7 @@ import {
   computeHitstopShake,
   computeKnockdownSettleTransform,
   computeSmearArcWindow,
+  sampleBlinkAlpha,
   computeSpecialStatePose,
   computeTurnaroundTransform,
   computeWakeupTransform,
@@ -367,22 +368,6 @@ const EX_AURA_STOPS: GlowStops = [
   [0.45, 'rgba(255, 215, 0, 0.32)'],
   [1, 'rgba(255, 175, 0, 0)'],
 ];
-const MINE_HALO_STOPS: GlowStops = [
-  [0, 'rgba(180, 250, 255, 0.82)'],
-  [0.45, 'rgba(192, 77, 255, 0.48)'],
-  [1, 'rgba(192, 77, 255, 0)'],
-];
-const EX_MINE_HALO_STOPS: GlowStops = [
-  [0, 'rgba(255, 245, 175, 0.85)'],
-  [0.45, 'rgba(255, 215, 0, 0.42)'],
-  [1, 'rgba(255, 215, 0, 0)'],
-];
-const ORBITAL_AURA_STOPS: GlowStops = [
-  [0, 'rgba(255, 255, 255, 0.95)'],
-  [0.28, 'rgba(0, 229, 255, 0.82)'],
-  [0.62, 'rgba(192, 77, 255, 0.65)'],
-  [1, 'rgba(90, 10, 180, 0)'],
-];
 const FISSURE_STOPS: GlowStops = [
   [0, 'rgba(255, 110, 32, 0.62)'],
   [0.6, 'rgba(220, 30, 20, 0.25)'],
@@ -458,6 +443,8 @@ interface SparkInstance {
   masteryTier?: PaletteVisualTier;
   /** Secondary tier accent color for multi-tone mastery spark flares. */
   secondaryColor?: string;
+  /** Fighter who caused the spark, for effects that change shape per fighter. */
+  fighterId?: FighterId;
 }
 
 interface RainDrop {
@@ -1707,6 +1694,7 @@ export class ArcadeRenderer {
       chainScale,
       masteryTier,
       secondaryColor,
+      fighterId: ownerFighter?.fighterId,
     });
   }
 
@@ -4709,10 +4697,17 @@ export class ArcadeRenderer {
     if (sheetImg) {
       // Body scale covers the sprite, its rims and its tints. Shields and smears keep their own size.
       ctx.save();
+      const blinkAlpha =
+        fighter.fighterId === 'nyx' && fighter.state === 'attack' && activeMove
+          ? sampleBlinkAlpha(activeMove, fighter.moveFrame)
+          : 1;
+      ctx.globalAlpha *= blinkAlpha;
       const bodyScale = this.applyBodyScale(ctx, fighter.fighterId, pose.sheet, pose.frameIndex);
 
       // Super energy rim: palette-colored silhouette outline pulsing with the aura
-      if (superFrame && superFrame.choreo) {
+      if (blinkAlpha < 1) {
+        // No outline while she fades through a blink: it would show as a solid ghost
+      } else if (superFrame && superFrame.choreo) {
         this.drawSuperEnergyRim(ctx, sheetImg, pose.frameIndex, superFrame);
       } else if (isExActive) {
         // Crisp additive glowing gold pixel outline behind fighter during EX specials
@@ -5049,7 +5044,11 @@ export class ArcadeRenderer {
         !chainLink.isFinisher &&
         state.superFlashFrames === 0
       ) {
-        this.drawFighterAttackSmear(ctx, fighter, activeMove, rawMoveId, isExActive);
+        if (fighter.fighterId === 'nyx' && activeMove?.category === 'special') {
+          this.drawNyxStarblade(ctx, fighter, activeMove);
+        } else {
+          this.drawFighterAttackSmear(ctx, fighter, activeMove, rawMoveId, isExActive);
+        }
       }
 
       // Kage Crescent Dive Kick emerald/gold kinetic slash arc trail (zero shadowBlur)
@@ -5918,48 +5917,48 @@ export class ArcadeRenderer {
       }
 
       case 'nyx': {
-        // NYX: electric violet-magenta plasma streaks & rail flares
+        // NYX normals: short violet-magenta pulse flare off the palm or foot (specials use the starblade)
         const violet = '#c04dff';
         const magenta = isEx ? '#ffd700' : '#ff38c7';
         const cyan = '#00e5ff';
         const cy = isSweep ? -24 : isAir ? -58 : -86;
         const thrust = 0.75 + 0.3 * Math.min(1, progress * 2.4);
-        const beamReach = (isSuper ? 156 : isFireball ? 136 : isLight ? 92 : 122) * snap * thrust;
+        const pulseReach = (isLight ? 92 : 122) * snap * thrust;
 
-        // Hexagonal plasma rail muzzle flare
-        const muzzleX = 44;
-        const hexR = (isLight ? 22 : isSuper ? 44 : 32) * (0.78 + progress * 0.32);
+        // Hexagonal pulse flare at the striking limb
+        const flareX = 44;
+        const hexR = (isLight ? 22 : 32) * (0.78 + progress * 0.32);
         ctx.globalAlpha = fade * 0.85;
         ctx.strokeStyle = magenta;
         ctx.lineWidth = 3.5;
-        this.strokePolygon(ctx, muzzleX, cy, hexR, 6, progress * 0.8);
+        this.strokePolygon(ctx, flareX, cy, hexR, 6, progress * 0.8);
         ctx.strokeStyle = cyan;
         ctx.lineWidth = 2;
-        this.strokePolygon(ctx, muzzleX, cy, hexR * 0.62, 6, -progress * 1.1);
+        this.strokePolygon(ctx, flareX, cy, hexR * 0.62, 6, -progress * 1.1);
 
-        // Parallel electric violet-magenta plasma rail streaks
+        // Parallel violet-magenta pulse streaks
         const streakCount = isLight ? 3 : 5;
         for (let i = 0; i < streakCount; i++) {
           const offset = (i - (streakCount - 1) / 2) * (isLight ? 11 : 14);
-          const len = beamReach * (1 - Math.abs(offset) / 96);
+          const len = pulseReach * (1 - Math.abs(offset) / 96);
           ctx.fillStyle = i % 2 === 0 ? violet : magenta;
           ctx.globalAlpha = fade * 0.8;
-          ctx.fillRect(muzzleX - 6, Math.round(cy + offset - 3), Math.round(len), i === Math.floor(streakCount / 2) ? 6 : 3);
+          ctx.fillRect(flareX - 6, Math.round(cy + offset - 3), Math.round(len), i === Math.floor(streakCount / 2) ? 6 : 3);
         }
 
-        // White-cyan razor center rail lance
+        // White-cyan razor center line
         ctx.globalAlpha = fade;
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(muzzleX, Math.round(cy - 2), Math.round(beamReach * 0.88), 4);
+        ctx.fillRect(flareX, Math.round(cy - 2), Math.round(pulseReach * 0.88), 4);
 
-        // Jagged electric lightning arc crackling over the plasma rail
+        // Jagged electric arc crackling over the pulse
         ctx.strokeStyle = cyan;
         ctx.globalAlpha = fade * 0.92;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(muzzleX, cy);
+        ctx.moveTo(flareX, cy);
         for (let s = 1; s <= 5; s++) {
-          const sx = muzzleX + (beamReach * 0.92 * s) / 5;
+          const sx = flareX + (pulseReach * 0.92 * s) / 5;
           const sy = cy + Math.sin(frameSeed * 1.9 + s * 2.7) * (isLight ? 12 : 20);
           ctx.lineTo(Math.round(sx), Math.round(sy));
         }
@@ -6854,6 +6853,196 @@ export class ArcadeRenderer {
     ctx.restore();
   }
 
+  /**
+   * NYX starblade: a star glint telegraphs the cut during startup, then one crescent per hit window
+   * sweeps out to the edge of the real hitbox, so the slash you see is the slash that hits.
+   * Colors come from the worn outfit; EX cuts are gold.
+   */
+  private drawNyxStarblade(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    move: MoveDefinition,
+  ): void {
+    const mf = fighter.moveFrame;
+    const look = this.getLook(fighter);
+    const blade = move.isEx ? '#ffd700' : look.accentColor;
+    const edge = move.isEx ? look.accentColor : look.secondaryColor;
+    const blinkFrame = move.teleports?.[0]?.frame ?? 0;
+    // Low, launching and blink cuts travel upward; the rest come down
+    const rises = move.id === 'specialDown' || move.id === 'exFollowup' || blinkFrame > 0;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Startup telegraph: a growing star at the blade hand (after a blink, once she has reappeared)
+    if (mf >= blinkFrame && mf < move.startup) {
+      const u = clamp((mf - blinkFrame + 1) / Math.max(1, move.startup - blinkFrame), 0, 1);
+      const gx = rises ? 48 : 58;
+      const gy = rises ? -56 : -122;
+      this.strokeStarGlint(ctx, gx, gy, 16 + 34 * u, blade, 0.95 * u);
+      this.strokeStarGlint(ctx, gx, gy, 8 + 18 * u, '#ffffff', u);
+      ctx.globalAlpha = 0.75 * u;
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 14 + 34 * (1 - u), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < move.hitWindows.length; i++) {
+      const win = move.hitWindows[i];
+      const life = win.endFrame - win.startFrame + 5;
+      const age = mf - win.startFrame;
+      if (age < 0 || age >= life) continue;
+      const progress = age / life;
+      const fade = clamp(1.05 - progress * 0.95, 0, 1);
+      const up = rises !== (i % 2 === 1 && !move.launcher);
+      const w = up
+        ? computeSmearArcWindow(Math.PI * 0.34, -Math.PI * 0.58, progress)
+        : computeSmearArcWindow(-Math.PI * 0.58, Math.PI * 0.34, progress);
+      const cx = 14;
+      const cy = win.hitbox.offsetY;
+      const rx = win.hitbox.offsetX + win.hitbox.width / 2 - cx;
+      const ry = win.hitbox.height / 2;
+
+      ctx.globalAlpha = fade * 0.42;
+      ctx.fillStyle = blade;
+      this.fillFacetedCrescent(ctx, cx, cy, rx, ry, rx * 0.62, ry * 0.66, -16, 0, w.startAng, w.endAng, 12);
+      ctx.globalAlpha = fade * 0.85;
+      ctx.fillStyle = edge;
+      this.fillFacetedCrescent(ctx, cx, cy, rx * 0.98, ry * 0.97, rx * 0.8, ry * 0.82, -8, 0, w.startAng, w.endAng, 12);
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = '#ffffff';
+      this.fillFacetedCrescent(ctx, cx, cy, rx * 0.97, ry * 0.96, rx * 0.89, ry * 0.9, -3, 0, w.startAng, w.endAng, 12);
+
+      this.strokeStarGlint(
+        ctx,
+        cx + Math.cos(w.tipAng) * rx * 0.94,
+        cy + Math.sin(w.tipAng) * ry * 0.93,
+        (move.isEx ? 30 : 24) * fade,
+        '#ffffff',
+        fade,
+      );
+
+      // Stardust left hanging along the cut
+      for (let k = 0; k < 7; k++) {
+        const a = w.startAng + ((w.endAng - w.startAng) * k) / 6;
+        const drift = 0.7 + ((k * 37) % 11) * 0.03 + progress * 0.14;
+        const size = k % 3 === 0 ? 5 : 3;
+        ctx.globalAlpha = fade * 0.9;
+        ctx.fillStyle = k % 2 === 0 ? '#ffffff' : blade;
+        ctx.fillRect(
+          Math.round(cx + Math.cos(a) * rx * drift),
+          Math.round(cy + Math.sin(a) * ry * drift - progress * 10),
+          size,
+          size,
+        );
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Crisp four-point star glint. */
+  private strokeStarGlint(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    arm: number,
+    color: string,
+    alpha: number,
+  ): void {
+    if (arm <= 1 || alpha <= 0.01) return;
+    const px = Math.round(x);
+    const py = Math.round(y);
+    const waist = Math.max(2, arm * 0.14);
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(px - arm, py);
+    ctx.lineTo(px - waist, py - waist);
+    ctx.lineTo(px, py - arm * 1.2);
+    ctx.lineTo(px + waist, py - waist);
+    ctx.lineTo(px + arm, py);
+    ctx.lineTo(px + waist, py + waist);
+    ctx.lineTo(px, py + arm * 1.2);
+    ctx.lineTo(px - waist, py + waist);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /** NYX blink: a dark eclipse disc with a bright corona snaps shut, scattering starlight. */
+  private drawEclipseBlinkSpark(
+    ctx: CanvasRenderingContext2D,
+    sp: SparkInstance,
+    t: number,
+    alpha: number,
+  ): void {
+    const rim = sp.secondaryColor ?? '#00e5ff';
+    const r = 58 * (1 - t) + 4;
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = alpha * 0.8;
+    ctx.fillStyle = '#07021a';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.62, r, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = sp.color;
+    ctx.lineWidth = 5 * (1 - t * 0.6);
+    ctx.stroke();
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.8, r * 1.14, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    this.strokeStarGlint(ctx, 0, 0, 52 * (1 - t * 0.7), '#ffffff', alpha * 0.9);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + (sp.seed % 7) * 0.1;
+      const d = 24 + t * (44 + (i % 3) * 14);
+      this.strokeStarGlint(
+        ctx,
+        Math.cos(a) * d * 0.7,
+        Math.sin(a) * d,
+        i % 2 === 0 ? 9 : 6,
+        i % 2 === 0 ? rim : sp.color,
+        alpha,
+      );
+    }
+    ctx.restore();
+  }
+
+  /** NYX starblade contact streak: a thin tapered cut with a star at its center. */
+  private drawStarbladeSpark(
+    ctx: CanvasRenderingContext2D,
+    sp: SparkInstance,
+    t: number,
+    alpha: number,
+  ): void {
+    const big = sp.strength === 'super';
+    const len = (big ? 170 : 92) * (0.7 + t * 0.45);
+    const thick = (big ? 11 : 6) * (1 - t * 0.75);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.rotate(sp.facing * (big ? -0.5 : sp.seed % 2 === 0 ? -0.62 : 0.46));
+    for (const [scale, color] of [
+      [1, sp.color],
+      [0.5, '#ffffff'],
+    ] as const) {
+      ctx.globalAlpha = alpha * (scale === 1 ? 0.8 : 1);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(-len, 0);
+      ctx.lineTo(0, -thick * scale);
+      ctx.lineTo(len, 0);
+      ctx.lineTo(0, thick * scale);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    this.strokeStarGlint(ctx, 0, 0, (big ? 46 : 26) * (1 - t * 0.6), '#ffffff', alpha);
+  }
+
   private drawKageDiveKickTrail(
     ctx: CanvasRenderingContext2D,
     isEx: boolean,
@@ -7106,228 +7295,6 @@ export class ArcadeRenderer {
             ? '#ff8aa0'
             : '#ff1e42';
         ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 6 : 4, isEx ? 4 : 3);
-      }
-
-      ctx.restore();
-    } else if (proj.visualType === 'plasmaRailbeam' || proj.visualType === 'exPlasmaRailbeam') {
-      const isEx = proj.visualType === 'exPlasmaRailbeam';
-      const beamLen = (isEx ? 156 : 118) * pulse;
-      const halfH = (isEx ? 22 : 13) * pulse;
-
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-
-      // Outer violet-magenta plasma sheath (layered additive fills, zero shadowBlur)
-      // Beam gradients are cached in unit space and stretched to the pulsing beam length.
-      ctx.save();
-      ctx.scale(beamLen, 1);
-      ctx.fillStyle = this.gradients.get(isEx ? 'rail-sheath-ex' : 'rail-sheath', ctx, (c) => {
-        const grad = c.createLinearGradient(0.45, 0, -0.95, 0);
-        grad.addColorStop(0, isEx ? 'rgba(255, 224, 96, 0.85)' : 'rgba(0, 229, 255, 0.82)');
-        grad.addColorStop(0.32, isEx ? 'rgba(192, 77, 255, 0.72)' : 'rgba(192, 77, 255, 0.68)');
-        grad.addColorStop(1, 'rgba(192, 77, 255, 0)');
-        return grad;
-      });
-      ctx.fillRect(-0.95, -halfH * 1.45, 1.4, halfH * 2.9);
-      ctx.restore();
-
-      // EX golden overdrive top/bottom laser rails
-      if (isEx) {
-        ctx.fillStyle = 'rgba(255, 215, 0, 0.82)';
-        ctx.fillRect(-beamLen * 0.75, -halfH * 1.12, beamLen * 1.12, 3.5);
-        ctx.fillRect(-beamLen * 0.75, halfH * 1.12 - 3.5, beamLen * 1.12, 3.5);
-      }
-
-      // Inner cyber-cyan plasma beam body
-      ctx.save();
-      ctx.scale(beamLen, 1);
-      ctx.fillStyle = this.gradients.get('rail-body', ctx, (c) => {
-        const grad = c.createLinearGradient(0.45, 0, -0.85, 0);
-        grad.addColorStop(0, '#ffffff');
-        grad.addColorStop(0.25, '#00e5ff');
-        grad.addColorStop(0.75, '#c04dff');
-        grad.addColorStop(1, 'rgba(192, 77, 255, 0)');
-        return grad;
-      });
-      ctx.fillRect(-0.85, -halfH * 0.72, 1.3, halfH * 1.44);
-      ctx.restore();
-
-      // White-hot razor laser core
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-beamLen * 0.55, -halfH * 0.28, beamLen * 0.98, halfH * 0.56);
-
-      // Leading piercing shockcone chevron(s)
-      const coneCount = isEx ? 2 : 1;
-      for (let c = 0; c < coneCount; c++) {
-        const cx = beamLen * 0.42 - c * 22;
-        ctx.strokeStyle = c === 0 ? '#ffffff' : '#ffd700';
-        ctx.lineWidth = isEx ? 3.5 : 2.5;
-        ctx.beginPath();
-        ctx.moveTo(cx - 18, -halfH * 1.25);
-        ctx.lineTo(cx + 12, 0);
-        ctx.lineTo(cx - 18, halfH * 1.25);
-        ctx.stroke();
-      }
-
-      // Crackling violet/cyan pixel plasma sparks along railbeam
-      const sparkCount = isEx ? 10 : 6;
-      for (let i = 0; i < sparkCount; i++) {
-        const sx = beamLen * 0.35 - ((proj.age * 11 + i * 19) % Math.round(beamLen * 1.2));
-        const sy = Math.sin(proj.age * 0.9 + i * 2.3) * (halfH * 1.35);
-        ctx.fillStyle = isEx && i % 3 === 0 ? '#ffd700' : i % 2 === 0 ? '#00e5ff' : '#e08aff';
-        ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 5 : 4, 3);
-      }
-
-      ctx.restore();
-    } else if (proj.visualType === 'arcMine' || proj.visualType === 'exArcMine') {
-      const isEx = proj.visualType === 'exArcMine';
-      const hoverY = Math.sin(proj.age * 0.22) * 3.5;
-      const armed = proj.age >= (proj.armDelay ?? 0);
-      const remainingRatio = Math.max(0, 1 - proj.age / Math.max(1, proj.lifetime));
-      const blinkFreq = remainingRatio < 0.25 ? 0.65 : 0.24;
-      const ringPulse = 0.55 + Math.sin(proj.age * blinkFreq) * 0.35;
-      const trigR = proj.triggerRadius ?? (isEx ? 86 : 72);
-      const floorLocalY = Math.round(GROUND_Y - proj.y);
-
-      // Ground projection tether shadow/glow
-      ctx.save();
-      ctx.fillStyle = isEx ? 'rgba(255, 215, 0, 0.28)' : 'rgba(192, 77, 255, 0.28)';
-      ctx.beginPath();
-      ctx.ellipse(0, floorLocalY + 1, 24, 6, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.translate(0, Math.round(hoverY));
-
-      // Pulsing proximity trigger zone ring (dashed neon sensor perimeter)
-      ctx.save();
-      ctx.strokeStyle = isEx ? '#ffd700' : '#00e5ff';
-      ctx.globalAlpha = armed ? (isEx ? 0.34 : 0.32) * ringPulse : 0.14;
-      ctx.lineWidth = isEx ? 2.5 : 2;
-      ctx.setLineDash([8, 6]);
-      ctx.beginPath();
-      ctx.arc(0, 0, trigR * (0.94 + ringPulse * 0.06), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.restore();
-
-      // Additive neon core halo (zero shadowBlur)
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const haloR = (isEx ? 42 : 34) * (0.9 + ringPulse * 0.16);
-      const halo = isEx
-        ? this.glows.ramp('mine-halo-ex', EX_MINE_HALO_STOPS)
-        : this.glows.ramp('mine-halo', MINE_HALO_STOPS);
-      drawGlow(ctx, halo, 0, 0, haloR, haloR, 1);
-      ctx.restore();
-
-      // Rotating outer cyber hexagonal frame
-      const hexR = isEx ? 25 : 20;
-      const rot = proj.age * (isEx ? 0.09 : 0.06);
-      ctx.fillStyle = 'rgba(10, 14, 34, 0.88)';
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) {
-        const a = (Math.PI / 3) * i + rot;
-        const px = Math.cos(a) * hexR;
-        const py = Math.sin(a) * hexR;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.strokeStyle = isEx ? '#ffd700' : '#c04dff';
-      ctx.lineWidth = isEx ? 3.5 : 2.8;
-      this.strokePolygon(ctx, 0, 0, hexR, 6, rot);
-
-      // Counter-rotating inner shock ring
-      ctx.strokeStyle = isEx ? '#c04dff' : '#00e5ff';
-      ctx.lineWidth = 2;
-      this.strokePolygon(ctx, 0, 0, hexR * 0.64, 4, -rot * 1.4);
-
-      // White-cyan pulsing central crystal core
-      ctx.fillStyle = remainingRatio < 0.25 && proj.age % 6 < 3 ? '#ff3b6b' : '#ffffff';
-      ctx.fillRect(-4, -4, 8, 8);
-
-      // Orbiting electric pixel sparks around the mine
-      const orbCount = isEx ? 4 : 3;
-      for (let i = 0; i < orbCount; i++) {
-        const a = rot * 2.2 + (i * Math.PI * 2) / orbCount;
-        const ox = Math.cos(a) * (hexR + 7);
-        const oy = Math.sin(a) * (hexR + 7);
-        ctx.fillStyle = i % 2 === 0 ? '#00e5ff' : isEx ? '#ffd700' : '#c04dff';
-        ctx.fillRect(Math.round(ox) - 2, Math.round(oy) - 2, 4, 4);
-      }
-      ctx.restore();
-    } else if (proj.visualType === 'orbitalSingularity') {
-      // Massive anime plasma cannon blast projectile (zero shadowBlur)
-      const rx = 82 * pulse;
-      const ry = 54 * pulse;
-
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-
-      // Wide streaking plasma cannon tail beam
-      ctx.save();
-      ctx.scale(rx, ry);
-      ctx.fillStyle = this.gradients.get('orbital-tail', ctx, (c) => {
-        const grad = c.createLinearGradient(0.5, 0, -2.1, 0);
-        grad.addColorStop(0, 'rgba(0, 229, 255, 0.85)');
-        grad.addColorStop(0.35, 'rgba(192, 77, 255, 0.72)');
-        grad.addColorStop(1, 'rgba(120, 20, 220, 0)');
-        return grad;
-      });
-      ctx.fillRect(-2.1, -0.92, 2.5, 1.84);
-      ctx.restore();
-
-      // Swirling plasma outer aura (fades fully at its rim, so the ellipse has no hard edge)
-      drawGlow(
-        ctx,
-        this.glows.ramp('orbital-aura', ORBITAL_AURA_STOPS),
-        0,
-        0,
-        rx * 1.25,
-        ry * 1.25,
-        1,
-      );
-
-      // Concentric orbital rings
-      ctx.strokeStyle = '#00e5ff';
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx * 0.88, ry * 0.72, Math.sin(proj.age * 0.25) * 0.22, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#ffd700';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx * 0.72, ry * 0.96, -Math.sin(proj.age * 0.25) * 0.22, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Dark-violet singularity void rim + white-hot core
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = '#1b0736';
-      ctx.beginPath();
-      ctx.ellipse(6, 0, rx * 0.36, ry * 0.42, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.ellipse(10, 0, rx * 0.24, ry * 0.26, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Leading plasma shockwave arcs + high-speed sparks
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(16, 0, ry * 1.08, -Math.PI * 0.46, Math.PI * 0.46);
-      ctx.stroke();
-
-      for (let i = 0; i < 14; i++) {
-        const sx = rx * 0.4 - ((proj.age * 13 + i * 21) % 210);
-        const sy = Math.sin(proj.age * 0.65 + i * 1.7) * (ry * 1.15);
-        ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#00e5ff' : '#c04dff';
-        ctx.fillRect(Math.round(sx), Math.round(sy), 6, 4);
       }
 
       ctx.restore();
@@ -8267,7 +8234,7 @@ export class ArcadeRenderer {
         ctx.arc(0, 0, rad * 0.68, 0, Math.PI * 2);
         ctx.stroke();
       } else if (sp.type === 'mineDetonate') {
-        // NYX Arc Mine cyber shock detonation burst (zero shadowBlur)
+        // Electric shock detonation burst (VOLT impacts, trap blasts; zero shadowBlur)
         const rOuter = 20 + t * 92;
         const rInner = 12 + t * 56;
         ctx.globalAlpha = alpha;
@@ -8317,6 +8284,10 @@ export class ArcadeRenderer {
           ctx.fillStyle = i % 2 === 0 ? '#00e5ff' : sp.color || '#c04dff';
           ctx.fillRect(Math.round(Math.cos(ang) * d) - 2, Math.round(Math.sin(ang) * d) - 2, 5, 5);
         }
+      } else if (sp.type === 'shadowBlink' && sp.fighterId === 'nyx') {
+        this.drawEclipseBlinkSpark(ctx, sp, t, alpha);
+      } else if (sp.type === 'slashTrail' && sp.fighterId === 'nyx') {
+        this.drawStarbladeSpark(ctx, sp, t, alpha);
       } else if (sp.type === 'shadowBlink') {
         // KAGE Shadow Blink emerald smoke puff + diamond shinobi flash (zero shadowBlur)
         const emerald = sp.color || '#10ff88';
