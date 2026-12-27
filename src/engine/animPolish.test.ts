@@ -195,7 +195,7 @@ describe('animPolish', () => {
   });
 
   describe('STAGE_ATMOSPHERE_PROFILES', () => {
-    it('covers all 10 stages with valid reflection tints and particle modes', () => {
+    it('covers all 10 stages with valid reflection tints, directional key lighting, and particle modes', () => {
       expect(STAGE_ORDER.length).toBe(10);
       for (const stageId of STAGE_ORDER) {
         const profile = getStageAtmosphereProfile(stageId);
@@ -204,6 +204,11 @@ describe('animPolish', () => {
         expect(profile.reflectionBaseAlpha).toBeGreaterThan(0.1);
         expect(profile.reflectionBaseAlpha).toBeLessThan(0.3);
         expect(profile.groundBounceAlpha).toBeGreaterThan(0.1);
+        expect([-1, 0, 1]).toContain(profile.keyLightDirX);
+        expect(profile.rimColor.startsWith('#')).toBe(true);
+        expect(profile.rimAlpha).toBeGreaterThanOrEqual(0.16);
+        expect(profile.rimAlpha).toBeLessThanOrEqual(0.28);
+        expect(profile.shadeTint.startsWith('#')).toBe(true);
       }
     });
   });

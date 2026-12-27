@@ -11,9 +11,12 @@ import {
   STAGE_ART_HEIGHT,
   STAGE_ART_WIDTH,
   STAGE_SCENES,
+  StageAtmosphere,
   wrapX,
+  type AtmosphereFrame,
   type Mote,
 } from './stageAtmosphere';
+import { GlowSpriteCache, GradientCache } from './renderUtil';
 import { STAGE_ORDER } from './stages';
 import { GROUND_Y } from './types';
 
@@ -145,5 +148,89 @@ describe('ambient particles', () => {
     seedMotes(a, layer, 0, 960);
     seedMotes(b, layer, 0, 960);
     expect(a).toEqual(b);
+  });
+});
+
+describe('StageAtmosphere rendering across all 10 stages', () => {
+  function makeStubCtx() {
+    let draws = 0;
+    let fills = 0;
+    let strokes = 0;
+    const noop = () => {};
+    const grad = () => ({ addColorStop: noop });
+    const ctx = {
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      imageSmoothingEnabled: false,
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineJoin: 'miter',
+      save: noop,
+      restore: noop,
+      beginPath: noop,
+      closePath: noop,
+      moveTo: noop,
+      lineTo: noop,
+      arc: noop,
+      ellipse: noop,
+      quadraticCurveTo: noop,
+      fillRect: () => {
+        fills += 1;
+      },
+      fill: () => {
+        fills += 1;
+      },
+      stroke: () => {
+        strokes += 1;
+      },
+      drawImage: () => {
+        draws += 1;
+      },
+      createLinearGradient: grad,
+      createRadialGradient: grad,
+    };
+    return {
+      ctx: ctx as unknown as CanvasRenderingContext2D,
+      counts: () => ({ draws, fills, strokes }),
+      reset: () => {
+        draws = 0;
+        fills = 0;
+        strokes = 0;
+      },
+    };
+  }
+
+  it('renders drawBack and drawFront cleanly for every stage in normal and calm modes with bounded caches', () => {
+    const glowStub = makeStubCtx();
+    const glows = new GlowSpriteCache(80, () => ({ getContext: () => glowStub.ctx }) as unknown as HTMLCanvasElement);
+    const gradients = new GradientCache(96);
+    const atmo = new StageAtmosphere(glows, gradients);
+    const stub = makeStubCtx();
+
+    for (const calm of [false, true]) {
+      for (const stageId of STAGE_ORDER) {
+        atmo.advance(stageId, 120, -40, 1000, 1);
+        const frame: AtmosphereFrame = {
+          tick: 120,
+          left: -40,
+          right: 1000,
+          camX: 480,
+          art: { x: -52, y: -30, scale: 0.83 },
+          reactive: 0.4,
+          reactiveColor: '#00e5ff',
+          lightning: 0.5,
+          calm,
+        };
+        stub.reset();
+        atmo.drawBack(stub.ctx, stageId, frame);
+        atmo.drawFront(stub.ctx, stageId, frame);
+        const c = stub.counts();
+        expect(c.draws + c.fills + c.strokes, `${stageId} calm=${calm}`).toBeGreaterThan(10);
+      }
+    }
+
+    expect(glows.size).toBeLessThanOrEqual(80);
+    expect(gradients.size).toBeLessThanOrEqual(96);
   });
 });

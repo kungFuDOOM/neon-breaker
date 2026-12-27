@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createGameState } from './combat';
-import { getFighterDef } from './fighters';
+import { getFighterDef, ROSTER_ORDER } from './fighters';
 import { getFighterPalette, PALETTE_ORDER, type PaletteId } from './palettes';
+import { STAGE_ORDER } from './stages';
 import {
   ArcadeRenderer,
   resolveMasteryTrailColor,
@@ -623,5 +624,72 @@ describe('ArcadeRenderer multi-tier caching, preview, and alignment', () => {
     const kaelBodyScale = getSpriteBodyScale('kael', 'attacks', 1);
     expect(kaelBodyScale).toBeGreaterThan(1);
     expect(bodyScaleOffsetY(kaelBodyScale, 3)).toBeCloseTo(3 * (1 - kaelBodyScale), 5);
+  });
+
+  it('bounds contour, stage rim, and floor bounce sprite caches and allocates zero canvases on steady-state frames', () => {
+    const { created } = installMockDocument();
+    const mainCanvas = createMockCanvas(960, 540);
+    const renderer = new ArcadeRenderer(mainCanvas as unknown as HTMLCanvasElement);
+
+    const internal = renderer as unknown as {
+      sheets: Record<FighterId, Record<SpriteSheetKey, unknown>>;
+      contourCache: Map<string, HTMLCanvasElement>;
+      rimCache: Map<string, HTMLCanvasElement>;
+      bounceCache: Map<string, HTMLCanvasElement>;
+    };
+
+    const keys: SpriteSheetKey[] = ['idle', 'walk', 'attacks', 'specials', 'reactions', 'portrait'];
+    for (const id of ROSTER_ORDER) {
+      for (const key of keys) {
+        const w = key === 'walk' ? 128 * 8 : key === 'portrait' ? 128 : 128 * 4;
+        internal.sheets[id][key] = createMockCanvas(w, 128);
+      }
+    }
+
+    // Exercise all 10 fighters across all 10 stages, both facings, and multiple states/palettes
+    for (let i = 0; i < ROSTER_ORDER.length; i++) {
+      const p1 = ROSTER_ORDER[i];
+      const p2 = ROSTER_ORDER[(i + 1) % ROSTER_ORDER.length];
+      const stageId = STAGE_ORDER[i];
+      const state = createGameState(p1, p2, { skipIntro: true, stageId });
+      state.fighters[0].state = 'walkForward';
+      state.fighters[1].state = 'attack';
+      state.fighters[1].currentMove = 'heavy';
+      for (let sf = 0; sf < 8; sf++) {
+        state.fighters[0].stateFrame = sf * 3;
+        state.fighters[1].moveFrame = sf;
+        state.fighters[0].facing = sf % 2 === 0 ? 1 : -1;
+        renderer.render(state);
+        expect(internal.contourCache.size).toBeLessThanOrEqual(32);
+        expect(internal.rimCache.size).toBeLessThanOrEqual(48);
+        expect(internal.bounceCache.size).toBeLessThanOrEqual(32);
+      }
+    }
+
+    // Steady-state frames on the same matchup & stage must allocate ZERO new offscreen canvases
+    const steadyState = createGameState('kael', 'yumi', { skipIntro: true, stageId: 'neon_rooftop' });
+    steadyState.fighters[0].state = 'idle';
+    steadyState.fighters[1].state = 'idle';
+    // Warm up the idle frames
+    for (let t = 0; t < 24; t++) {
+      steadyState.fighters[0].stateFrame = t;
+      steadyState.fighters[1].stateFrame = t;
+      renderer.render(steadyState);
+    }
+    const canvasesBeforeSteady = created.length;
+    for (let t = 0; t < 24; t++) {
+      steadyState.fighters[0].stateFrame = t;
+      steadyState.fighters[1].stateFrame = t;
+      renderer.render(steadyState);
+    }
+    expect(created.length).toBe(canvasesBeforeSteady);
+    expect(mainCanvas.ctx.shadowBlurWrites).toBe(0);
+    expect(mainCanvas.ctx.filterWrites).toBe(0);
+
+    // Mirror match renders skewed P1/P2 indicator cleanly without errors or filters
+    const mirror = createGameState('kael', 'kael', { skipIntro: true, stageId: 'kyoto_night_market' });
+    renderer.render(mirror);
+    expect(mainCanvas.ctx.shadowBlurWrites).toBe(0);
+    expect(mainCanvas.ctx.filterWrites).toBe(0);
   });
 });

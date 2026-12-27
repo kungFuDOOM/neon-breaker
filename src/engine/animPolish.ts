@@ -42,6 +42,14 @@ export interface StageAtmosphereProfile {
   groundBounceColor: string;
   /** Opacity of the subtle ambient ground bounce disc. */
   groundBounceAlpha: number;
+  /** Horizontal direction of dominant stage key light (-1 = left, 0 = overhead, 1 = right). */
+  keyLightDirX: -1 | 0 | 1;
+  /** Directional 1-texel ambient rim highlight color cast by the stage onto fighters. */
+  rimColor: string;
+  /** Opacity of the directional stage rim highlight (bounded <= 0.28). */
+  rimAlpha: number;
+  /** Deep atmospheric tint used for subtle mid-ground fighter separation. */
+  shadeTint: string;
   /** Atmospheric particle motion mode. */
   particleMode: StageParticleMode;
   /** Horizontal drift multiplier for ambient particles. */
@@ -492,6 +500,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.19,
     groundBounceColor: 'rgba(0, 229, 255, 0.14)',
     groundBounceAlpha: 0.16,
+    keyLightDirX: -1,
+    rimColor: '#5ceeff',
+    rimAlpha: 0.22,
+    shadeTint: '#0b1938',
     particleMode: 'rain',
     driftVx: -1.8,
     driftVy: 1,
@@ -503,6 +515,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.15,
     groundBounceColor: 'rgba(255, 174, 82, 0.16)',
     groundBounceAlpha: 0.18,
+    keyLightDirX: -1,
+    rimColor: '#ffc06b',
+    rimAlpha: 0.24,
+    shadeTint: '#261430',
     particleMode: 'sunset_drift',
     driftVx: -0.65,
     driftVy: -0.45,
@@ -514,6 +530,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.15,
     groundBounceColor: 'rgba(255, 118, 36, 0.2)',
     groundBounceAlpha: 0.22,
+    keyLightDirX: 0,
+    rimColor: '#ffa84c',
+    rimAlpha: 0.24,
+    shadeTint: '#1f0c08',
     particleMode: 'foundry_rise',
     driftVx: 0.12,
     driftVy: -1.15,
@@ -525,6 +545,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.2,
     groundBounceColor: 'rgba(139, 232, 255, 0.16)',
     groundBounceAlpha: 0.18,
+    keyLightDirX: 0,
+    rimColor: '#a6e9ff',
+    rimAlpha: 0.22,
+    shadeTint: '#111033',
     particleMode: 'astral_drift',
     driftVx: 0.18,
     driftVy: -0.22,
@@ -536,6 +560,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.18,
     groundBounceColor: 'rgba(52, 232, 158, 0.14)',
     groundBounceAlpha: 0.16,
+    keyLightDirX: 0,
+    rimColor: '#6ef5c2',
+    rimAlpha: 0.2,
+    shadeTint: '#061a1c',
     particleMode: 'rain',
     driftVx: -1.4,
     driftVy: 0.9,
@@ -547,6 +575,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.16,
     groundBounceColor: 'rgba(255, 188, 72, 0.17)',
     groundBounceAlpha: 0.19,
+    keyLightDirX: 1,
+    rimColor: '#ffd97d',
+    rimAlpha: 0.23,
+    shadeTint: '#1a0d24',
     particleMode: 'bangkok_sparks',
     driftVx: -0.25,
     driftVy: -0.78,
@@ -558,6 +590,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.18,
     groundBounceColor: 'rgba(255, 42, 76, 0.18)',
     groundBounceAlpha: 0.2,
+    keyLightDirX: 0,
+    rimColor: '#ff526d',
+    rimAlpha: 0.24,
+    shadeTint: '#240710',
     particleMode: 'citadel_ash',
     driftVx: -0.55,
     driftVy: 0.38,
@@ -569,6 +605,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.19,
     groundBounceColor: 'rgba(0, 245, 212, 0.16)',
     groundBounceAlpha: 0.18,
+    keyLightDirX: 1,
+    rimColor: '#48ffea',
+    rimAlpha: 0.23,
+    shadeTint: '#061c24',
     particleMode: 'voltaic_sparks',
     driftVx: 0.15,
     driftVy: -0.95,
@@ -580,6 +620,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.2,
     groundBounceColor: 'rgba(125, 211, 252, 0.16)',
     groundBounceAlpha: 0.17,
+    keyLightDirX: 1,
+    rimColor: '#a5e4ff',
+    rimAlpha: 0.22,
+    shadeTint: '#0b1d38',
     particleMode: 'glacier_snow',
     driftVx: -0.42,
     driftVy: 0.55,
@@ -591,6 +635,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.2,
     groundBounceColor: 'rgba(255, 118, 48, 0.16)',
     groundBounceAlpha: 0.18,
+    keyLightDirX: 1,
+    rimColor: '#ffa864',
+    rimAlpha: 0.22,
+    shadeTint: '#1e101c',
     particleMode: 'rain',
     driftVx: -1.5,
     driftVy: 0.95,

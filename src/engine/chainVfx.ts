@@ -378,6 +378,29 @@ export function drawChainBurst(
 
   ctx.save();
   ctx.translate(Math.round(burst.x), Math.round(burst.y));
+
+  // Brief obsidian starburst backing behind the additive flash so links pop on bright stages
+  if (t < 0.35) {
+    const backFade = 1 - t / 0.35;
+    const spikes = finisher ? 8 : 6;
+    const outerR = burst.radius * (finisher ? 0.64 : 0.48) * (0.85 + t * 0.5);
+    const innerR = outerR * 0.38;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = backFade * (finisher ? 0.56 : 0.44);
+    ctx.fillStyle = '#050712';
+    ctx.beginPath();
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? outerR : innerR;
+      const a = (i * Math.PI) / spikes;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
   ctx.globalCompositeOperation = 'lighter';
 
   drawGlow(

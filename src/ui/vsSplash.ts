@@ -128,6 +128,7 @@ export class VsSplash {
       <div class="vs-bg" style="background-image: url('${import.meta.env.BASE_URL}${stage.imageFile}?v=${SPRITE_ASSET_VERSION}')"></div>
       ${renderSide(opts.p1, 'p1')}
       ${renderSide(opts.p2, 'p2')}
+      <div class="vs-seam" aria-hidden="true"></div>
       <div class="vs-mark" aria-hidden="true">VS</div>
       <div class="vs-footer">
         ${opts.matchLabel ? `<span class="vs-match">${opts.matchLabel}</span>` : ''}

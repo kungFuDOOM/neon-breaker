@@ -575,10 +575,12 @@ export class ArcadeHud {
   private p1FighterRoot!: HTMLElement;
   private p2FighterRoot!: HTMLElement;
 
+  private portraitFrameEls: [HTMLElement, HTMLElement] = [null!, null!];
   private healthTrackEls: [HTMLElement, HTMLElement] = [null!, null!];
   private healthFillEls: [HTMLElement, HTMLElement] = [null!, null!];
   private healthDrainEls: [HTMLElement, HTMLElement] = [null!, null!];
   private pipContainers: [HTMLElement, HTMLElement] = [null!, null!];
+  private meterWrapEls: [HTMLElement, HTMLElement] = [null!, null!];
   private meterFillEls: [HTMLElement, HTMLElement] = [null!, null!];
   private meterTrackEls: [HTMLElement, HTMLElement] = [null!, null!];
   private meterLabelEls: [HTMLElement, HTMLElement] = [null!, null!];
@@ -729,6 +731,7 @@ export class ArcadeHud {
             <div class="hud-health-track">
               <div id="hud-p1-drain" class="hud-health-drain"></div>
               <div id="hud-p1-fill" class="hud-health-fill"></div>
+              <div class="hud-health-ticks" aria-hidden="true"></div>
               <div class="hud-health-shine"></div>
             </div>
           </div>
@@ -771,6 +774,7 @@ export class ArcadeHud {
             <div class="hud-health-track">
               <div id="hud-p2-drain" class="hud-health-drain"></div>
               <div id="hud-p2-fill" class="hud-health-fill"></div>
+              <div class="hud-health-ticks" aria-hidden="true"></div>
               <div class="hud-health-shine"></div>
             </div>
           </div>
@@ -818,6 +822,10 @@ export class ArcadeHud {
     this.p1TagEl = this.hudLayer.querySelector('#hud-p1-tag')!;
     this.p2TagEl = this.hudLayer.querySelector('#hud-p2-tag')!;
 
+    this.portraitFrameEls = [
+      this.hudLayer.querySelector('#hud-p1 .hud-portrait-frame')!,
+      this.hudLayer.querySelector('#hud-p2 .hud-portrait-frame')!,
+    ];
     this.healthTrackEls = [
       this.hudLayer.querySelector('#hud-p1 .hud-health-track')!,
       this.hudLayer.querySelector('#hud-p2 .hud-health-track')!,
@@ -833,6 +841,10 @@ export class ArcadeHud {
     this.pipContainers = [
       this.hudLayer.querySelector('#hud-p1-pips')!,
       this.hudLayer.querySelector('#hud-p2-pips')!,
+    ];
+    this.meterWrapEls = [
+      this.hudLayer.querySelector('.hud-meter-wrap.p1')!,
+      this.hudLayer.querySelector('.hud-meter-wrap.p2')!,
     ];
     this.meterFillEls = [
       this.hudLayer.querySelector('#hud-p1-meter-fill')!,
@@ -885,6 +897,7 @@ export class ArcadeHud {
       resetDamageTrail(this.damageTrails[i]);
       // Left in place, the class would replay its flash when the hidden HUD is shown again
       this.healthTrackEls[i].classList.remove('hit-a', 'hit-b');
+      this.portraitFrameEls[i].classList.remove('hit-a', 'hit-b');
     }
   }
 
@@ -1107,6 +1120,8 @@ export class ArcadeHud {
         this.hitFlashAlt[i] = alt;
         this.healthTrackEls[i].classList.toggle('hit-a', alt);
         this.healthTrackEls[i].classList.toggle('hit-b', !alt);
+        this.portraitFrameEls[i].classList.toggle('hit-a', alt);
+        this.portraitFrameEls[i].classList.toggle('hit-b', !alt);
       }
 
       const healthWidth = `${(ratio * 100).toFixed(2)}%`;
@@ -1119,6 +1134,8 @@ export class ArcadeHud {
       if (this.lastHealthDanger[i] !== isDanger) {
         this.lastHealthDanger[i] = isDanger;
         this.healthFillEls[i].classList.toggle('danger', isDanger);
+        this.healthTrackEls[i].classList.toggle('danger', isDanger);
+        this.portraitFrameEls[i].classList.toggle('danger', isDanger);
       }
 
       // Scaled instead of resized, so the draining trail never triggers layout
@@ -1169,12 +1186,14 @@ export class ArcadeHud {
       const ready = f.superMeter >= MAX_SUPER_METER;
       if (this.lastMeterReady[i] !== ready) {
         this.lastMeterReady[i] = ready;
+        this.meterWrapEls[i].classList.toggle('ready', ready);
         this.meterTrackEls[i].classList.toggle('ready', ready);
         this.meterLabelEls[i].classList.toggle('ready', ready);
       }
       const exReady = !ready && f.superMeter >= 50;
       if (this.lastMeterEx[i] !== exReady) {
         this.lastMeterEx[i] = exReady;
+        this.meterWrapEls[i].classList.toggle('ex', exReady);
         this.meterTrackEls[i].classList.toggle('ex', exReady);
       }
 
