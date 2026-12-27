@@ -136,11 +136,11 @@ export function computeWakeupTransform(
   const inv = 1 - progress;
   const easeInv = inv * inv;
   // The pop starts from zero at 0.35, so the rise has no visible jump when it kicks in
-  const pop = progress > 0.35 ? Math.sin(((progress - 0.35) / 0.65) * Math.PI) * 0.045 : 0;
+  const pop = progress > 0.35 ? Math.sin(((progress - 0.35) / 0.65) * Math.PI) * 0.02 : 0;
   return {
     offsetY: Math.round((8 * easeInv - pop * 36) * 10) / 10,
-    scaleX: 1 + 0.14 * easeInv - pop * 0.65,
-    scaleY: 1 - 0.22 * easeInv + pop,
+    scaleX: 1 + 0.03 * easeInv - pop * 0.65,
+    scaleY: 1 - 0.03 * easeInv + pop,
     skewX: -0.06 * easeInv,
   };
 }
@@ -161,8 +161,8 @@ export function computeKnockdownSettleTransform(
     const u = 1 - progress / 0.35;
     return {
       offsetY: 3 * u,
-      scaleX: 1 + 0.16 * u,
-      scaleY: 1 - 0.18 * u,
+      scaleX: 1 + 0.03 * u,
+      scaleY: 1 - 0.03 * u,
     };
   }
   // Subtle damped ground micro-bounce then settle flat
@@ -170,8 +170,8 @@ export function computeKnockdownSettleTransform(
   const bounce = Math.sin(u * Math.PI) * (1 - u * 0.45);
   return {
     offsetY: -5.5 * bounce,
-    scaleX: 1 - 0.04 * bounce,
-    scaleY: 1 + 0.05 * bounce,
+    scaleX: 1 - 0.02 * bounce,
+    scaleY: 1 + 0.025 * bounce,
   };
 }
 
@@ -187,8 +187,8 @@ export function computeCrouchExitTransform(
   }
   const t = clamp(framesRemaining / maxFrames, 0, 1);
   return {
-    scaleX: 1 - 0.05 * t,
-    scaleY: 1 + 0.065 * t,
+    scaleX: 1 - 0.025 * t,
+    scaleY: 1 + 0.03 * t,
   };
 }
 
@@ -214,8 +214,8 @@ export function computeDashTransform(
       return {
         offsetX: (8 + 4 * launch) * burstMul,
         offsetY: 0,
-        scaleX: 1 + (0.09 + 0.045 * launch) * burstMul,
-        scaleY: 1 - (0.07 + 0.03 * launch) * burstMul,
+        scaleX: 1 + (0.018 + 0.008 * launch) * burstMul,
+        scaleY: 1 - (0.018 + 0.006 * launch) * burstMul,
         skewX: -(0.19 + 0.05 * launch) * burstMul,
         rotate: 0,
       };
@@ -228,8 +228,8 @@ export function computeDashTransform(
       return {
         offsetX: 6 * carry,
         offsetY: 1 * brake,
-        scaleX: 1 + 0.04 * carry + 0.03 * brake,
-        scaleY: 1 - 0.05 * carry - 0.035 * brake,
+        scaleX: 1 + 0.016 * carry + 0.012 * brake,
+        scaleY: 1 - 0.016 * carry - 0.012 * brake,
         skewX: -0.17 * carry + 0.06 * brake,
         rotate: 0,
       };
@@ -237,8 +237,8 @@ export function computeDashTransform(
     return {
       offsetX: 6 * burstMul,
       offsetY: 0,
-      scaleX: 1 + 0.07 * burstMul,
-      scaleY: 1 - 0.06 * burstMul,
+      scaleX: 1 + 0.018 * burstMul,
+      scaleY: 1 - 0.018 * burstMul,
       skewX: -0.17 * burstMul,
       rotate: 0,
     };
@@ -252,8 +252,8 @@ export function computeDashTransform(
   return {
     offsetX: -6 - 3 * launch,
     offsetY: -7.5 * hopArc,
-    scaleX: 1 + 0.05 * hopArc + 0.03 * launch,
-    scaleY: 1 - 0.05 * hopArc - 0.02 * launch,
+    scaleX: 1 + 0.018 * hopArc + 0.01 * launch,
+    scaleY: 1 - 0.018 * hopArc - 0.01 * launch,
     skewX: 0.16 * (0.45 + 0.55 * hopArc),
     rotate: 0.03 * hopArc,
   };
@@ -294,8 +294,8 @@ export function computeSpecialStatePose(
       return {
         offsetX: 6 * ease,
         offsetY: 0,
-        scaleX: 1 + 0.075 * ease,
-        scaleY: 1 - 0.05 * ease,
+        scaleX: 1 + 0.03 * ease,
+        scaleY: 1 - 0.025 * ease,
         skewX: -0.11 * ease,
         rotate: -0.03 * ease,
       };
@@ -305,8 +305,8 @@ export function computeSpecialStatePose(
       return {
         offsetX: 10 * reach,
         offsetY: 1 * reach,
-        scaleX: 1 + 0.06 * reach,
-        scaleY: 1 - 0.04 * reach,
+        scaleX: 1 + 0.025 * reach,
+        scaleY: 1 - 0.02 * reach,
         skewX: -0.12 * reach,
         rotate: 0,
       };
@@ -316,8 +316,8 @@ export function computeSpecialStatePose(
       return {
         offsetX: tremble * 2.5,
         offsetY: -2,
-        scaleX: 0.96,
-        scaleY: 1.04,
+        scaleX: 0.98,
+        scaleY: 1.02,
         skewX: 0.07,
         rotate: 0.08 + tremble * 0.025,
       };
@@ -328,8 +328,8 @@ export function computeSpecialStatePose(
       return {
         offsetX: -10 * ease,
         offsetY: 0,
-        scaleX: 1 - 0.06 * ease,
-        scaleY: 1 + 0.05 * ease,
+        scaleX: 1 - 0.025 * ease,
+        scaleY: 1 + 0.025 * ease,
         skewX: 0.14 * ease,
         rotate: 0.05 * ease,
       };
@@ -348,16 +348,17 @@ export function computeAttackRecoveryPose(
 ): PoseTransform {
   const p = clamp(recProg, 0, 1);
   const ease = (1 - p) * (1 - p);
+  const scaleMult = Math.min(mult, 1.15);
   // Subtle follow-through settle near the middle of recovery
-  const settle = Math.sin(p * Math.PI) * 0.02 * mult;
+  const settle = Math.sin(p * Math.PI) * 0.008 * scaleMult;
 
   switch (kind) {
     case 'launcher':
       return {
         offsetX: (4 + 2 * mult) * ease,
         offsetY: -6 * ease,
-        scaleX: 1 - 0.03 * ease + settle,
-        scaleY: 1 + 0.075 * ease - settle,
+        scaleX: 1 - 0.02 * ease + settle,
+        scaleY: 1 + 0.025 * ease - settle,
         skewX: -(0.05 + 0.02 * mult) * ease,
         rotate: 0,
       };
@@ -365,8 +366,8 @@ export function computeAttackRecoveryPose(
       return {
         offsetX: 8 * ease,
         offsetY: 2 * ease,
-        scaleX: 1 + 0.055 * ease - settle * 0.5,
-        scaleY: 1 - 0.045 * ease + settle * 0.5,
+        scaleX: 1 + 0.02 * ease - settle * 0.5,
+        scaleY: 1 - 0.02 * ease + settle * 0.5,
         skewX: -0.1 * ease,
         rotate: 0,
       };
@@ -374,8 +375,8 @@ export function computeAttackRecoveryPose(
       return {
         offsetX: 9 * ease,
         offsetY: 2.5 * ease,
-        scaleX: 1 + 0.07 * ease,
-        scaleY: 1 - 0.05 * ease,
+        scaleX: 1 + 0.025 * ease,
+        scaleY: 1 - 0.02 * ease,
         skewX: -0.095 * ease,
         rotate: 0,
       };
@@ -383,8 +384,8 @@ export function computeAttackRecoveryPose(
       return {
         offsetX: 4.5 * mult * ease,
         offsetY: 0,
-        scaleX: 1 + 0.03 * mult * ease - settle * 0.4,
-        scaleY: 1 - 0.02 * mult * ease + settle * 0.4,
+        scaleX: 1 + 0.018 * scaleMult * ease - settle * 0.4,
+        scaleY: 1 - 0.016 * scaleMult * ease + settle * 0.4,
         skewX: -0.045 * mult * ease,
         rotate: 0,
       };

@@ -32,63 +32,66 @@ type FighterSpriteScales = Partial<Record<SpriteSheetKey, readonly number[]>>;
 //              KAGE and NYX: guard, hit, launched, knockdown
 const SPRITE_BODY_SCALES: Readonly<Record<FighterId, FighterSpriteScales>> = {
   kael: {
-    attacks: [1.08, 1.12, 1.14, 1.08],
-    specials: [1.2, 1.12, 1.16, 1.16],
-    reactions: [1, 1.07, 1, 1.04],
+    attacks: [1.07, 1.09, 1.2, 1.1],
+    specials: [1.18, 1.21, 1.19, 1.16],
+    reactions: [1, 1.09, 1.06, 1.05],
   },
   yumi: {
     // The two high-point strides are drawn on longer legs, which made the head jump every step
     walk: [1, 1, 1, 0.93, 1, 1, 1, 0.93],
-    attacks: [1.16, 1.2, 1.22, 1.2],
-    specials: [1.22, 1.22, 1.2, 1.2],
-    reactions: [1.05, 1.08, 1, 1],
+    attacks: [1.17, 1.22, 1.3, 1.25],
+    specials: [1.26, 1.26, 1.25, 1.23],
+    reactions: [1.04, 1.06, 1.08, 1.02],
   },
   gaius: {
-    attacks: [1.13, 1.14, 1.18, 1.1],
-    specials: [1.12, 1.1, 1.1, 1.12],
-    reactions: [1.06, 1.07, 1.05, 1],
+    walk: [0.96, 0.96, 0.96, 0.95, 0.95, 0.96, 0.96, 0.97],
+    attacks: [1.1, 1.12, 1.15, 1.1],
+    specials: [1.1, 1.08, 1.08, 1.1],
+    reactions: [1.06, 1.08, 1.06, 1.02],
   },
   nyx: {
-    walk: [0.97, 0.97, 0.97, 0.97, 0.97, 0.97, 0.97, 0.97],
-    attacks: [1.06, 1.09, 1.1, 1.1],
-    specials: [1.1, 1.1, 1.11, 1.14],
-    reactions: [1.05, 1.05, 1.02, 1],
+    walk: [0.95, 0.95, 0.95, 0.94, 0.93, 0.94, 0.95, 0.94],
+    attacks: [1.05, 1.09, 1.1, 1.09],
+    specials: [1.1, 1.08, 1.08, 1.11],
+    reactions: [1.04, 1.03, 1.03, 1.04],
   },
   kage: {
-    // Idle is a low prowl, so the upright walk stays a little taller by design
-    walk: [0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95],
-    attacks: [1, 1, 1.06, 1],
-    specials: [1.06, 1.05, 1, 1],
-    reactions: [0.95, 0.92, 0.95, 1],
+    // Idle is a low prowl, so the upright walk stays taller by design while keeping head/torso scale matched
+    walk: [1.03, 1.03, 1.03, 1.03, 1.03, 1.03, 1.03, 1.03],
+    attacks: [1, 1.04, 1.14, 1.03],
+    specials: [1.07, 1.07, 1.07, 1.04],
+    reactions: [0.98, 0.98, 0.98, 1.02],
   },
   raja: {
-    attacks: [1.2, 1.22, 1.24, 1.22],
-    specials: [1.12, 1.1, 1.12, 1.08],
-    reactions: [1.1, 1.16, 1.12, 1.08],
+    walk: [1.02, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02],
+    attacks: [1.2, 1.2, 1.25, 1.24],
+    specials: [1.13, 1.1, 1.12, 1.08],
+    reactions: [1.06, 1.16, 1.12, 1.08],
   },
   kurogane: {
     // Same high-point stride correction as YUMI, only milder
-    walk: [1, 1, 1, 0.97, 1, 1, 1, 0.96],
-    attacks: [1.2, 1.22, 1.24, 1.2],
-    specials: [1.17, 1.17, 1.15, 1.16],
-    reactions: [1, 1, 1.08, 1],
+    walk: [1, 1, 1, 0.98, 1, 1, 1, 0.97],
+    attacks: [1.24, 1.3, 1.28, 1.3],
+    specials: [1.18, 1.16, 1.28, 1.16],
+    reactions: [1.01, 1.04, 1.14, 1.01],
   },
   volt: {
-    // Walk heads are oversized but the torso is close to idle: matched on body, not head
-    walk: [0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92],
-    attacks: [1.08, 1.1, 1.06, 1],
-    specials: [1.12, 1.02, 1.05, 1.08],
+    // Walk and reaction heads are oversized on an idle-sized torso: matched on body, not head
+    walk: [0.93, 0.93, 0.93, 0.93, 0.93, 0.93, 0.93, 0.93],
+    attacks: [1.06, 1.08, 1.08, 1.03],
+    specials: [1.06, 1.1, 1.02, 1.04],
+    reactions: [0.97, 0.97, 1, 0.96],
   },
   hana: {
-    attacks: [1.24, 1.24, 1.2, 1.25],
-    specials: [1.24, 1.22, 1.24, 1.2],
-    reactions: [1.08, 1.12, 1, 1],
+    attacks: [1.26, 1.25, 1.28, 1.3],
+    specials: [1.29, 1.27, 1.29, 1.2],
+    reactions: [1.06, 1.1, 1.12, 1.02],
   },
   rexx: {
-    walk: [0.91, 0.91, 0.91, 0.91, 0.91, 0.91, 0.91, 0.91],
-    attacks: [1.14, 1.09, 1.18, 1.22],
-    specials: [1.24, 1.2, 1.2, 1.2],
-    reactions: [1.06, 1.08, 1, 1],
+    walk: [0.89, 0.89, 0.89, 0.89, 0.89, 0.89, 0.89, 0.89],
+    attacks: [1.08, 1.1, 1.15, 1.23],
+    specials: [1.22, 1.26, 1.26, 1.24],
+    reactions: [1.04, 1.1, 1.06, 1.02],
   },
 };
 

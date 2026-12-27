@@ -298,85 +298,85 @@ const STYLES: Readonly<Record<ChainStyle, StyleSpec>> = {
 
   // Links
   cross: {
-    windup: pose(-8, 0, 0.95, 0.97, 0.1, -0.06),
-    strike: pose(20, 0, 1.1, 0.95, -0.16, 0.06),
+    windup: pose(-8, 0, 1.02, 0.98, 0.1, -0.06),
+    strike: pose(20, 0, 1.03, 0.975, -0.16, 0.06),
     arc: { cx: 24, cy: -106, rx: 88, ry: 62, tilt: 0.35, from: -1.95, to: 0.95, width: 0.26 },
   },
   highKick: {
-    windup: pose(-8, 2, 1.03, 0.93, 0.08, -0.04),
-    strike: pose(19, -5, 1.05, 1.06, -0.08, -0.1),
+    windup: pose(-8, 2, 1.02, 0.98, 0.08, -0.04),
+    strike: pose(19, -5, 0.985, 1.025, -0.08, -0.1),
     arc: { cx: 22, cy: -112, rx: 92, ry: 90, tilt: 0, from: 1.15, to: -1.35, width: 0.26 },
   },
   spinKick: {
-    windup: pose(-2, -8, 1, 1.03, 0.04, -0.05),
-    strike: pose(23, -10, 1.1, 1.02, -0.09, -0.13),
+    windup: pose(-2, -8, 0.99, 1.015, 0.04, -0.05),
+    strike: pose(23, -10, 1.025, 0.99, -0.09, -0.13),
     turns: 1,
     arc: {
       cx: 8, cy: -134, rx: 116, ry: 36, tilt: -0.14, from: PI * 0.95, to: PI * 2.6, width: 0.3, orbit: true,
     },
   },
   lowJab: {
-    windup: pose(-7, 2, 1.04, 0.94, 0.08, 0),
-    strike: pose(19, 2, 1.13, 0.92, -0.14, 0.03),
+    windup: pose(-7, 2, 1.02, 0.98, 0.08, 0),
+    strike: pose(19, 2, 1.03, 0.975, -0.14, 0.03),
     arc: { cx: 20, cy: -32, rx: 100, ry: 30, tilt: 0, from: -1.5, to: 1, width: 0.32 },
   },
   knee: {
-    windup: pose(-8, 2, 0.96, 0.95, 0.1, -0.05),
-    strike: pose(25, -11, 1.04, 1.07, -0.14, 0.05),
+    windup: pose(-8, 2, 1.02, 0.98, 0.1, -0.05),
+    strike: pose(25, -11, 0.985, 1.025, -0.14, 0.05),
     arc: { cx: 28, cy: -96, rx: 84, ry: 70, tilt: 0, from: 1.3, to: -0.95, width: 0.28 },
   },
 
   // Finishers
   hook: {
-    windup: pose(-12, 3, 0.96, 0.93, 0.14, -0.11),
-    strike: pose(27, -12, 1.12, 1.05, -0.12, -0.17),
+    windup: pose(-12, 3, 1.025, 0.975, 0.14, -0.11),
+    strike: pose(27, -12, 1.025, 1.015, -0.12, -0.17),
     arc: { cx: 20, cy: -114, rx: 110, ry: 104, tilt: -0.2, from: 1.3, to: -2.1, width: 0.3 },
   },
   cleave: {
-    windup: pose(-15, 0, 0.92, 0.96, 0.17, -0.15),
-    strike: pose(33, -2, 1.18, 0.92, -0.2, 0.09),
+    windup: pose(-15, 0, 1.02, 0.98, 0.17, -0.15),
+    strike: pose(33, -2, 1.03, 0.975, -0.2, 0.09),
     arc: { cx: 12, cy: -100, rx: 152, ry: 60, tilt: 0.16, from: -2.5, to: 1.25, width: 0.32 },
   },
   rising: {
-    windup: pose(-10, 6, 1.13, 0.83, 0.08, -0.07),
-    strike: pose(22, -36, 0.93, 1.16, -0.08, -0.13),
+    windup: pose(-10, 6, 1.03, 0.97, 0.08, -0.07),
+    strike: pose(22, -36, 0.975, 1.03, -0.08, -0.13),
     arc: { cx: 18, cy: -116, rx: 118, ry: 134, tilt: 0, from: 1.4, to: -2.15, width: 0.32 },
   },
   overhead: {
-    windup: pose(-12, -30, 0.94, 1.12, 0.06, -0.28),
-    strike: pose(30, -3, 1.16, 0.9, -0.13, 0.18),
+    windup: pose(-12, -30, 0.975, 1.03, 0.06, -0.28),
+    strike: pose(30, -3, 1.03, 0.975, -0.13, 0.18),
     arc: { cx: 14, cy: -112, rx: 130, ry: 126, tilt: 0, from: -2.75, to: 1.2, width: 0.32 },
   },
   whirl: {
-    windup: pose(-4, -20, 0.98, 1.06, 0, -0.1),
-    strike: pose(28, -24, 1.16, 1.04, -0.1, -0.2),
+    windup: pose(-4, -20, 0.985, 1.02, 0, -0.1),
+    strike: pose(28, -24, 1.03, 1.01, -0.1, -0.2),
     turns: 1,
     arc: {
       cx: 6, cy: -132, rx: 146, ry: 50, tilt: -0.2, from: PI * 0.62, to: PI * 2.62, width: 0.36, orbit: true,
     },
   },
   flip: {
-    windup: pose(2, -30, 0.98, 1.02, 0, 0),
-    strike: pose(24, -12, 1.12, 1.02, -0.08, 0.12),
+    windup: pose(2, -30, 0.985, 1.015, 0, 0),
+    strike: pose(24, -12, 1.025, 1.01, -0.08, 0.12),
     somersault: true,
     arc: { cx: 14, cy: -104, rx: 124, ry: 122, tilt: 0, from: -3, to: 1.2, width: 0.3 },
   },
   smash: {
-    windup: pose(-16, 1, 0.9, 0.96, 0.18, -0.12),
-    strike: pose(36, -2, 1.22, 0.88, -0.2, 0.06),
+    windup: pose(-16, 1, 1.02, 0.98, 0.18, -0.12),
+    strike: pose(36, -2, 1.03, 0.975, -0.2, 0.06),
     arc: { cx: 16, cy: -90, rx: 154, ry: 72, tilt: 0, from: -1.75, to: 1.45, width: 0.38 },
   },
   reap: {
-    windup: pose(-4, 3, 1.08, 0.88, 0.04, 0),
-    strike: pose(24, 3, 1.2, 0.88, -0.12, 0.02),
+    windup: pose(-4, 3, 1.025, 0.975, 0.04, 0),
+    strike: pose(24, 3, 1.03, 0.975, -0.12, 0.02),
     turns: 1,
     arc: {
       cx: 4, cy: -24, rx: 150, ry: 28, tilt: 0, from: PI * 0.75, to: PI * 2.6, width: 0.42, orbit: true,
     },
   },
   spike: {
-    windup: pose(-8, -10, 0.95, 1.1, 0.04, -0.38),
-    strike: pose(20, 4, 1.1, 1.05, -0.08, 0.3),
+    windup: pose(-8, -10, 0.98, 1.025, 0.04, -0.38),
+    strike: pose(20, 4, 1.025, 1.01, -0.08, 0.3),
     arc: { cx: 16, cy: -88, rx: 114, ry: 116, tilt: 0, from: -2.5, to: 1.45, width: 0.32 },
   },
 };

@@ -18,6 +18,7 @@ import { koFrame, koTimeScale } from './engine/koCinematic';
 import { resolveMatchPalettes, type PaletteId } from './engine/palettes';
 import { formatClearTime, ProgressStore, type ArcadeClearResult } from './engine/progress';
 import { ArcadeRenderer } from './engine/renderer';
+import { getSpriteBodyScale, SPRITE_SOLE_EDGE } from './engine/spriteScale';
 import { getTitlePair, getTitleStageForPair, TITLE_ROTATION_INTERVAL_MS } from './engine/titleRotation';
 import { TitleBackdrop } from './ui/titleBackdrop';
 import { prefersReducedMotion } from './engine/renderUtil';
@@ -672,11 +673,19 @@ class NeonBreakerApp {
     const drawSize = Math.round(Math.min(w, h) * 0.96);
     const dx = Math.round((w - drawSize) * 0.5);
     const dy = Math.round(h - drawSize * 0.94);
+    const bodyScale = getSpriteBodyScale(fighterId, sheetKey, frameIdx);
+    const pivotX = w * 0.5;
+    const pivotY = dy + (SPRITE_SOLE_EDGE / frameSize) * drawSize;
 
     ctx.save();
     if (facing === -1) {
       ctx.translate(w, 0);
       ctx.scale(-1, 1);
+    }
+    if (bodyScale !== 1) {
+      ctx.translate(pivotX, pivotY);
+      ctx.scale(bodyScale, bodyScale);
+      ctx.translate(-pivotX, -pivotY);
     }
     ctx.drawImage(sheet, sx, 0, frameSize, frameSize, dx, dy, drawSize, drawSize);
     ctx.restore();

@@ -31,8 +31,8 @@ export const THROW_BODY_LIMITS = {
   victimRelYMax: 10,
   victimRotate: Math.PI * 3.5,
   skewX: 0.45,
-  scaleMin: 0.72,
-  scaleMax: 1.32,
+  scaleMin: 0.97,
+  scaleMax: 1.03,
   camZoomMax: 1.22,
   maxGhosts: 6,
   maxShake: 14,
@@ -377,15 +377,15 @@ function beat(
 
 // 1. KAEL — BLAZE THROW (34f)
 // Collar grab -> flaming knee strike -> overhead hoist -> neon shoulder slam
-const KAEL_CLINCH_A = aKey(6, 0, 0.06, -0.05, 1.03, 0.98);
-const KAEL_KNEE_A = aKey(16, -6, -0.06, -0.10, 1.04, 1.03);
-const KAEL_HOIST_A = aKey(4, 0, -0.08, 0.06, 0.96, 1.08);
-const KAEL_SLAM_A = aKey(22, 0, 0.16, -0.14, 1.08, 0.93);
+const KAEL_CLINCH_A = aKey(6, 0, 0.06, -0.05, 1.016, 0.99);
+const KAEL_KNEE_A = aKey(16, -6, -0.06, -0.10, 1.017, 1.013);
+const KAEL_HOIST_A = aKey(4, 0, -0.08, 0.06, 0.989, 1.022);
+const KAEL_SLAM_A = aKey(22, 0, 0.16, -0.14, 1.022, 0.981);
 
-const KAEL_CLINCH_V = vKey(46, -2, 0.05, 0.04, 0.97, 1.02, 2.2);
-const KAEL_KNEE_V = vKey(52, -56, -0.38, 0.12, 0.94, 1.06, 2.0);
-const KAEL_HOIST_V = vKey(16, -128, -Math.PI, 0.06, 0.96, 1.04, 1.2);
-const KAEL_SLAM_V = vKey(72, -6, -Math.PI * 1.04, -0.10, 1.10, 0.90, 0);
+const KAEL_CLINCH_V = vKey(46, -2, 0.05, 0.04, 0.984, 1.01, 2.2);
+const KAEL_KNEE_V = vKey(52, -56, -0.38, 0.12, 0.981, 1.019, 2.0);
+const KAEL_HOIST_V = vKey(16, -128, -Math.PI, 0.06, 0.983, 1.017, 1.2);
+const KAEL_SLAM_V = vKey(72, -6, -Math.PI * 1.04, -0.10, 1.024, 0.976, 0);
 
 const KAEL_THROW: ThrowChoreography = {
   fighterId: 'kael',
@@ -494,15 +494,15 @@ const KAEL_THROW: ThrowChoreography = {
 // 2. YUMI — NEON FLIP (32f)
 // Wrist lock -> flash-step vault onto shoulders -> aerial 360 hurricanrana -> scissor whip slam
 const YUMI_CLINCH_A = aKey(8, 0, 0.08, -0.08, 1.02, 0.98);
-const YUMI_VAULT_A = aKey(44, -76, -0.32, -0.14, 0.96, 1.06);
-const YUMI_SPIN_A = aKey(18, -48, -Math.PI * 2, -0.12, 0.98, 1.04);
-const YUMI_SLAM_FROM_A = aKey(18, -48, 0, -0.12, 0.98, 1.04);
-const YUMI_SLAM_A = aKey(10, 0, 0.10, -0.12, 1.06, 0.94);
+const YUMI_VAULT_A = aKey(44, -76, -0.32, -0.14, 0.987, 1.019);
+const YUMI_SPIN_A = aKey(18, -48, -Math.PI * 2, -0.12, 0.992, 1.017);
+const YUMI_SLAM_FROM_A = aKey(18, -48, 0, -0.12, 0.992, 1.017);
+const YUMI_SLAM_A = aKey(10, 0, 0.10, -0.12, 1.019, 0.981);
 
 const YUMI_CLINCH_V = vKey(44, 0, 0.04, 0.04, 0.98, 1.01, 2.0);
 const YUMI_VAULT_V = vKey(48, -18, -0.18, 0.08, 0.98, 1.02, 1.8);
-const YUMI_SPIN_V = vKey(34, -116, -Math.PI * 1.35, 0.10, 0.95, 1.05, 1.2);
-const YUMI_SLAM_V = vKey(76, -6, -Math.PI * 2.0, -0.08, 1.08, 0.92, 0);
+const YUMI_SPIN_V = vKey(34, -116, -Math.PI * 1.35, 0.10, 0.982, 1.018, 1.2);
+const YUMI_SLAM_V = vKey(76, -6, -Math.PI * 2.0, -0.08, 1.022, 0.978, 0);
 
 const YUMI_THROW: ThrowChoreography = {
   fighterId: 'yumi',
@@ -637,17 +637,17 @@ const YUMI_THROW: ThrowChoreography = {
 
 // 3. GAIUS — ONI SLAM (38f)
 // Bear-hug crush -> towering two-hand hoist -> leaping powerbomb hang -> seismic powerbomb
-const GAIUS_CLINCH_A = aKey(10, 0, 0.05, -0.04, 1.06, 0.96);
-const GAIUS_CRUSH_A = aKey(4, 0, 0.03, 0.04, 1.09, 0.92);
-const GAIUS_HOIST_A = aKey(4, 0, -0.07, 0.05, 0.98, 1.08);
-const GAIUS_HANG_A = aKey(6, -24, -0.05, 0.02, 1.00, 1.05);
-const GAIUS_SLAM_A = aKey(18, 0, 0.16, -0.14, 1.12, 0.88);
+const GAIUS_CLINCH_A = aKey(10, 0, 0.05, -0.04, 1.019, 0.987);
+const GAIUS_CRUSH_A = aKey(4, 0, 0.03, 0.04, 1.023, 0.98);
+const GAIUS_HOIST_A = aKey(4, 0, -0.07, 0.05, 0.995, 1.022);
+const GAIUS_HANG_A = aKey(6, -24, -0.05, 0.02, 1, 1.018);
+const GAIUS_SLAM_A = aKey(18, 0, 0.16, -0.14, 1.026, 0.974);
 
-const GAIUS_CLINCH_V = vKey(38, -10, 0.05, 0.05, 0.94, 1.04, 3.0);
-const GAIUS_CRUSH_V = vKey(36, -44, -0.25, 0.08, 0.86, 1.10, 3.4);
-const GAIUS_HOIST_V = vKey(22, -168, -Math.PI, 0.04, 0.96, 1.04, 1.5);
-const GAIUS_HANG_V = vKey(34, -154, -Math.PI * 0.95, 0.02, 0.96, 1.04, 1.0);
-const GAIUS_SLAM_V = vKey(68, -4, -Math.PI, -0.10, 1.14, 0.86, 0);
+const GAIUS_CLINCH_V = vKey(38, -10, 0.05, 0.05, 0.981, 1.013, 3.0);
+const GAIUS_CRUSH_V = vKey(36, -44, -0.25, 0.08, 0.971, 1.021, 3.4);
+const GAIUS_HOIST_V = vKey(22, -168, -Math.PI, 0.04, 0.983, 1.017, 1.5);
+const GAIUS_HANG_V = vKey(34, -154, -Math.PI * 0.95, 0.02, 0.983, 1.017, 1.0);
+const GAIUS_SLAM_V = vKey(68, -4, -Math.PI, -0.10, 1.029, 0.971, 0);
 
 const GAIUS_THROW: ThrowChoreography = {
   fighterId: 'gaius',
@@ -783,14 +783,14 @@ const GAIUS_THROW: ThrowChoreography = {
 // 4. NYX — GRAV PULSE (34f)
 // Astral tether lock -> telekinetic levitation -> gravity crush squeeze -> astral ground slam
 const NYX_CLINCH_A = aKey(-4, 0, -0.04, 0.04, 0.99, 1.01);
-const NYX_LEV_A = aKey(-8, -14, -0.08, 0.06, 0.97, 1.04);
-const NYX_CRUSH_A = aKey(-6, -16, -0.05, 0.04, 1.02, 1.03);
-const NYX_SLAM_A = aKey(10, 0, 0.12, -0.12, 1.06, 0.96);
+const NYX_LEV_A = aKey(-8, -14, -0.08, 0.06, 0.987, 1.017);
+const NYX_CRUSH_A = aKey(-6, -16, -0.05, 0.04, 1.01, 1.016);
+const NYX_SLAM_A = aKey(10, 0, 0.12, -0.12, 1.019, 0.987);
 
 const NYX_CLINCH_V = vKey(56, -16, 0.04, -0.04, 0.98, 1.02, 2.2);
-const NYX_LEV_V = vKey(64, -128, 0.28, -0.08, 0.96, 1.04, 2.8);
-const NYX_CRUSH_V = vKey(68, -122, -0.36, 0.14, 0.78, 0.82, 3.6);
-const NYX_SLAM_V = vKey(82, -6, -Math.PI * 0.52, -0.10, 1.12, 0.88, 0);
+const NYX_LEV_V = vKey(64, -128, 0.28, -0.08, 0.983, 1.017, 2.8);
+const NYX_CRUSH_V = vKey(68, -122, -0.36, 0.14, 1.02, 0.98, 3.6);
+const NYX_SLAM_V = vKey(82, -6, -Math.PI * 0.52, -0.10, 1.026, 0.974, 0);
 
 const NYX_THROW: ThrowChoreography = {
   fighterId: 'nyx',
@@ -900,16 +900,16 @@ const NYX_THROW: ThrowChoreography = {
 
 // 5. KAGE — SHADOW IZUNA (34f)
 // Shadow-clone pin -> skyward vanish leap -> 540 corkscrew Izuna drop -> smoke-burst crater slam
-const KAGE_CLINCH_A = aKey(10, 0, 0.07, -0.07, 1.02, 0.97);
-const KAGE_LEAP_A = aKey(30, -82, -0.25, -0.10, 0.96, 1.06);
-const KAGE_DROP_A = aKey(24, -18, -Math.PI * 2.0, -0.12, 0.98, 1.05);
-const KAGE_SLAM_FROM_A = aKey(24, -18, 0, -0.12, 0.98, 1.05);
-const KAGE_SLAM_A = aKey(8, 0, 0.10, -0.10, 1.08, 0.92);
+const KAGE_CLINCH_A = aKey(10, 0, 0.07, -0.07, 1.01, 0.984);
+const KAGE_LEAP_A = aKey(30, -82, -0.25, -0.10, 0.987, 1.019);
+const KAGE_DROP_A = aKey(24, -18, -Math.PI * 2.0, -0.12, 0.993, 1.018);
+const KAGE_SLAM_FROM_A = aKey(24, -18, 0, -0.12, 0.993, 1.018);
+const KAGE_SLAM_A = aKey(8, 0, 0.10, -0.10, 1.022, 0.978);
 
 const KAGE_CLINCH_V = vKey(48, 0, 0.04, 0.04, 0.98, 1.02, 2.4);
-const KAGE_LEAP_V = vKey(36, -136, -Math.PI * 0.75, 0.08, 0.96, 1.04, 1.6);
-const KAGE_DROP_V = vKey(58, -34, -Math.PI * 3.0, 0.06, 0.95, 1.06, 1.0);
-const KAGE_SLAM_V = vKey(66, -4, -Math.PI * 3.0, -0.08, 1.12, 0.88, 0);
+const KAGE_LEAP_V = vKey(36, -136, -Math.PI * 0.75, 0.08, 0.983, 1.017, 1.6);
+const KAGE_DROP_V = vKey(58, -34, -Math.PI * 3.0, 0.06, 0.984, 1.019, 1.0);
+const KAGE_SLAM_V = vKey(66, -4, -Math.PI * 3.0, -0.08, 1.026, 0.974, 0);
 
 const KAGE_THROW: ThrowChoreography = {
   fighterId: 'kage',
@@ -1044,17 +1044,17 @@ const KAGE_THROW: ThrowChoreography = {
 
 // 6. RAJA — CLINCH KNEE (34f)
 // Thai plum clinch -> double knee strikes -> stepping elbow pivot -> elbow sweep throw
-const RAJA_CLINCH_A = aKey(6, 0, 0.07, -0.06, 1.03, 0.98);
-const RAJA_KNEE1_A = aKey(14, -6, -0.08, -0.10, 1.05, 1.02);
-const RAJA_KNEE2_A = aKey(18, -14, -0.14, -0.12, 1.04, 1.06);
-const RAJA_ELBOW_A = aKey(26, 0, 0.12, -0.10, 1.06, 0.96);
-const RAJA_SLAM_A = aKey(16, 0, 0.18, -0.16, 1.08, 0.94);
+const RAJA_CLINCH_A = aKey(6, 0, 0.07, -0.06, 1.016, 0.99);
+const RAJA_KNEE1_A = aKey(14, -6, -0.08, -0.10, 1.018, 1.007);
+const RAJA_KNEE2_A = aKey(18, -14, -0.14, -0.12, 1.013, 1.019);
+const RAJA_ELBOW_A = aKey(26, 0, 0.12, -0.10, 1.019, 0.987);
+const RAJA_SLAM_A = aKey(16, 0, 0.18, -0.16, 1.022, 0.984);
 
-const RAJA_CLINCH_V = vKey(42, 0, 0.06, 0.05, 0.96, 1.02, 2.5);
-const RAJA_KNEE1_V = vKey(44, -28, -0.22, 0.10, 0.94, 1.06, 2.4);
-const RAJA_KNEE2_V = vKey(48, -64, -0.46, 0.12, 0.94, 1.06, 2.0);
-const RAJA_ELBOW_V = vKey(56, -72, -0.65, 0.10, 0.95, 1.05, 1.4);
-const RAJA_SLAM_V = vKey(76, -6, -Math.PI * 0.55, -0.10, 1.10, 0.90, 0);
+const RAJA_CLINCH_V = vKey(42, 0, 0.06, 0.05, 0.983, 1.008, 2.5);
+const RAJA_KNEE1_V = vKey(44, -28, -0.22, 0.10, 0.981, 1.019, 2.4);
+const RAJA_KNEE2_V = vKey(48, -64, -0.46, 0.12, 0.981, 1.019, 2.0);
+const RAJA_ELBOW_V = vKey(56, -72, -0.65, 0.10, 0.982, 1.018, 1.4);
+const RAJA_SLAM_V = vKey(76, -6, -Math.PI * 0.55, -0.10, 1.024, 0.976, 0);
 
 const RAJA_THROW: ThrowChoreography = {
   fighterId: 'raja',
@@ -1187,15 +1187,15 @@ const RAJA_THROW: ThrowChoreography = {
 
 // 7. VOLT — VOLTAIC SLAM (36f)
 // Electromagnet lock -> high-voltage lift -> spinning 270 lightning suplex -> high-voltage slam
-const VOLT_CLINCH_A = aKey(8, 0, 0.05, -0.04, 1.05, 0.97);
-const VOLT_LIFT_A = aKey(4, 0, -0.05, 0.04, 1.08, 0.96);
-const VOLT_SUPLEX_A = aKey(16, -34, -Math.PI * 1.2, -0.08, 1.00, 1.05);
-const VOLT_SLAM_A = aKey(14, 0, -Math.PI * 2.0, -0.12, 1.10, 0.90);
+const VOLT_CLINCH_A = aKey(8, 0, 0.05, -0.04, 1.018, 0.989);
+const VOLT_LIFT_A = aKey(4, 0, -0.05, 0.04, 1.022, 0.989);
+const VOLT_SUPLEX_A = aKey(16, -34, -Math.PI * 1.2, -0.08, 1, 1.018);
+const VOLT_SLAM_A = aKey(14, 0, -Math.PI * 2.0, -0.12, 1.024, 0.976);
 
-const VOLT_CLINCH_V = vKey(44, -6, 0.04, 0.04, 0.96, 1.03, 3.0);
-const VOLT_LIFT_V = vKey(28, -94, -0.45, 0.08, 0.94, 1.06, 4.0);
-const VOLT_SUPLEX_V = vKey(38, -148, -Math.PI * 1.5, 0.06, 0.95, 1.05, 2.2);
-const VOLT_SLAM_V = vKey(74, -5, -Math.PI * 2.0, -0.10, 1.12, 0.88, 0);
+const VOLT_CLINCH_V = vKey(44, -6, 0.04, 0.04, 0.983, 1.013, 3.0);
+const VOLT_LIFT_V = vKey(28, -94, -0.45, 0.08, 0.981, 1.019, 4.0);
+const VOLT_SUPLEX_V = vKey(38, -148, -Math.PI * 1.5, 0.06, 0.982, 1.018, 2.2);
+const VOLT_SLAM_V = vKey(74, -5, -Math.PI * 2.0, -0.10, 1.026, 0.974, 0);
 
 const VOLT_THROW: ThrowChoreography = {
   fighterId: 'volt',
@@ -1307,14 +1307,14 @@ const VOLT_THROW: ThrowChoreography = {
 // Respects HANA attackFrameMap: { jab: 0, kick: 1, low: 2, heavy: 3 }
 // Naginata hook (attacks[3]) -> frost-bind freeze -> polearm vault arc -> ice-shatter throw
 const HANA_CLINCH_A = aKey(8, 0, 0.06, -0.06, 1.02, 0.98);
-const HANA_FREEZE_A = aKey(2, 0, -0.06, 0.05, 0.98, 1.03);
-const HANA_VAULT_A = aKey(12, -18, -0.16, -0.08, 0.97, 1.06);
-const HANA_SLAM_A = aKey(20, 0, 0.14, -0.12, 1.07, 0.94);
+const HANA_FREEZE_A = aKey(2, 0, -0.06, 0.05, 0.99, 1.016);
+const HANA_VAULT_A = aKey(12, -18, -0.16, -0.08, 0.99, 1.019);
+const HANA_SLAM_A = aKey(20, 0, 0.14, -0.12, 1.02, 0.983);
 
 const HANA_CLINCH_V = vKey(48, 0, 0.04, 0.04, 0.98, 1.01, 2.0);
-const HANA_FREEZE_V = vKey(52, -44, -0.14, 0.04, 0.95, 1.02, 0.6);
-const HANA_VAULT_V = vKey(32, -132, -Math.PI * 0.95, 0.06, 0.96, 1.04, 0.8);
-const HANA_SLAM_V = vKey(78, -6, -Math.PI * 1.12, -0.08, 1.10, 0.90, 0);
+const HANA_FREEZE_V = vKey(52, -44, -0.14, 0.04, 0.982, 1.007, 0.6);
+const HANA_VAULT_V = vKey(32, -132, -Math.PI * 0.95, 0.06, 0.983, 1.017, 0.8);
+const HANA_SLAM_V = vKey(78, -6, -Math.PI * 1.12, -0.08, 1.024, 0.976, 0);
 
 const HANA_THROW: ThrowChoreography = {
   fighterId: 'hana',
@@ -1426,15 +1426,15 @@ const HANA_THROW: ThrowChoreography = {
 // Respects REXX attackFrameMap: { jab: 0, kick: 1, low: 2, heavy: 3 }
 // Hilt-strike clinch (attacks[0]) -> solar pop-up & iaido crouch (attacks[2]) ->
 // blazing iaido slash-through (specials[0] -> attacks[3]) -> blazing flip crash (specials[3])
-const REXX_CLINCH_A = aKey(10, 0, 0.07, -0.06, 1.03, 0.97);
-const REXX_CROUCH_A = aKey(-6, 0, 0.14, 0.08, 1.04, 0.92);
-const REXX_SLASH_A = aKey(58, -10, -0.12, -0.22, 1.06, 0.96);
-const REXX_SLAM_A = aKey(14, 0, 0.06, -0.06, 1.03, 0.98);
+const REXX_CLINCH_A = aKey(10, 0, 0.07, -0.06, 1.016, 0.984);
+const REXX_CROUCH_A = aKey(-6, 0, 0.14, 0.08, 1.011, 0.978);
+const REXX_SLASH_A = aKey(58, -10, -0.12, -0.22, 1.019, 0.987);
+const REXX_SLAM_A = aKey(14, 0, 0.06, -0.06, 1.016, 0.99);
 
 const REXX_CLINCH_V = vKey(44, 0, 0.05, 0.05, 0.98, 1.02, 2.2);
-const REXX_POP_V = vKey(54, -96, -0.52, 0.12, 0.95, 1.05, 1.6);
-const REXX_SLASH_V = vKey(66, -104, -Math.PI * 1.15, 0.14, 0.92, 1.06, 2.2);
-const REXX_SLAM_V = vKey(80, -6, -Math.PI * 1.95, -0.08, 1.10, 0.90, 0);
+const REXX_POP_V = vKey(54, -96, -0.52, 0.12, 0.982, 1.018, 1.6);
+const REXX_SLASH_V = vKey(66, -104, -Math.PI * 1.15, 0.14, 0.978, 1.016, 2.2);
+const REXX_SLAM_V = vKey(80, -6, -Math.PI * 1.95, -0.08, 1.024, 0.976, 0);
 
 const REXX_THROW: ThrowChoreography = {
   fighterId: 'rexx',
@@ -1544,15 +1544,15 @@ const REXX_THROW: ThrowChoreography = {
 
 // 10. KUROGANE — HILT SLAM (38f)
 // One-handed throat grab -> imperious throat lift -> crimson energy crush -> ruthless ground smash
-const KURO_CLINCH_A = aKey(6, 0, 0.04, -0.04, 1.03, 0.99);
-const KURO_LIFT_A = aKey(2, 0, -0.05, 0.04, 1.01, 1.06);
-const KURO_CRUSH_A = aKey(8, 0, -0.09, 0.06, 1.04, 1.06);
-const KURO_SLAM_A = aKey(20, 0, 0.18, -0.15, 1.08, 0.92);
+const KURO_CLINCH_A = aKey(6, 0, 0.04, -0.04, 1.016, 0.995);
+const KURO_LIFT_A = aKey(2, 0, -0.05, 0.04, 1.003, 1.019);
+const KURO_CRUSH_A = aKey(8, 0, -0.09, 0.06, 1.013, 1.019);
+const KURO_SLAM_A = aKey(20, 0, 0.18, -0.15, 1.022, 0.978);
 
-const KURO_CLINCH_V = vKey(48, -14, 0.04, 0.04, 0.96, 1.02, 2.6);
-const KURO_LIFT_V = vKey(52, -112, 0.16, -0.06, 0.95, 1.04, 3.2);
-const KURO_CRUSH_V = vKey(54, -118, -0.38, 0.14, 0.84, 0.88, 4.5);
-const KURO_SLAM_V = vKey(70, -4, -Math.PI * 0.62, -0.10, 1.14, 0.86, 0);
+const KURO_CLINCH_V = vKey(48, -14, 0.04, 0.04, 0.983, 1.008, 2.6);
+const KURO_LIFT_V = vKey(52, -112, 0.16, -0.06, 0.982, 1.014, 3.2);
+const KURO_CRUSH_V = vKey(54, -118, -0.38, 0.14, 1.02, 0.98, 4.5);
+const KURO_SLAM_V = vKey(70, -4, -Math.PI * 0.62, -0.10, 1.029, 0.971, 0);
 
 const KUROGANE_THROW: ThrowChoreography = {
   fighterId: 'kurogane',

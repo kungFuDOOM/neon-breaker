@@ -1910,13 +1910,13 @@ export class ArcadeRenderer {
       skewX = -localKnockDir * 0.11 * intensity;
       offsetX = localKnockDir * 9 * intensity;
       if (fighter.flashTimer > 3) {
-        scaleX = 0.94;
-        scaleY = 1.05;
+        scaleX = 0.975;
+        scaleY = 1.025;
       }
       return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
     }
 
-    // 2. Guard brace recoil on block (with clean crouch-guard squash so feet stay on GROUND_Y)
+    // 2. Guard brace recoil on block (minimal volume-preserving squash so body scale stays consistent)
     if (fighter.state === 'blockStand' || fighter.state === 'blockCrouch') {
       const brace = fighter.blockstunFrames > 0 ? clamp(fighter.blockstunFrames / 12, 0.25, 1) : 0;
       const hitDir =
@@ -1924,11 +1924,12 @@ export class ArcadeRenderer {
       const localKnockDir = hitDir * fighter.facing;
       skewX = -localKnockDir * 0.065 * brace;
       offsetX = localKnockDir * 4.5 * brace;
-      scaleX = 1 + 0.045 * brace;
-      scaleY = 1 - 0.045 * brace;
+      scaleX = 1 + 0.02 * brace;
+      scaleY = 1 - 0.02 * brace;
       if (fighter.state === 'blockCrouch') {
-        scaleX *= 1.11;
-        scaleY *= 0.85;
+        skewX -= 0.05;
+        scaleX *= 1.015;
+        scaleY *= 0.985;
       }
       return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
     }
@@ -2059,49 +2060,52 @@ export class ArcadeRenderer {
                 ? 1.0
                 : 0.68;
 
+      const scaleMult = Math.min(mult, 1.15);
+
       if (mf < startup) {
-        // 1-2f peak windup/anticipation pullback (slight backward lean & compress)
+        // Peak windup/anticipation pullback (volume-preserving coil, never uniform shrink)
         const u = clamp(mf / startup, 0, 1);
         const pull = Math.sin(u * Math.PI * 0.85);
         offsetX = -(5 + 4 * mult) * pull;
         skewX = (0.06 + 0.04 * mult) * pull;
-        scaleX = 1 - 0.045 * mult * pull;
-        scaleY = 1 - 0.055 * mult * pull;
+        scaleX = 1 + 0.02 * scaleMult * pull;
+        scaleY = 1 - 0.02 * scaleMult * pull;
         if (isLauncher) {
-          offsetY = 4 * pull;
-          scaleY = 1 - 0.09 * pull;
-          scaleX = 1 + 0.06 * pull;
+          offsetY = 3 * pull;
+          scaleY = 1 - 0.025 * pull;
+          scaleX = 1 + 0.025 * pull;
         } else if (isOverhead) {
-          offsetY = -8 * pull;
-          scaleY = 1 + 0.08 * pull;
+          offsetY = -6 * pull;
+          scaleX = 1 - 0.02 * pull;
+          scaleY = 1 + 0.025 * pull;
         }
       } else if (mf < startup + active) {
-        // Explosive forward lunge snap on active frames
+        // Explosive forward lunge snap on active frames (volume-preserving, +/-3% max)
         const actProg = clamp((mf - startup) / active, 0, 1);
         const snap = Math.pow(1 - actProg, 0.52);
         if (isLauncher) {
           offsetX = (6 + 5 * mult) * snap;
           offsetY = -8 * snap;
           skewX = -(0.08 + 0.04 * mult) * snap;
-          scaleX = 1 - 0.05 * snap;
-          scaleY = 1 + 0.11 * snap;
+          scaleX = 1 - 0.025 * snap;
+          scaleY = 1 + 0.03 * snap;
         } else if (isOverhead) {
           offsetX = 11 * snap;
           offsetY = 2 * snap;
           skewX = -0.15 * snap;
-          scaleX = 1 + 0.08 * snap;
-          scaleY = 1 - 0.06 * snap;
+          scaleX = 1 + 0.025 * snap;
+          scaleY = 1 - 0.025 * snap;
         } else if (isSweep) {
           offsetX = 12 * snap;
           offsetY = 3 * snap;
           skewX = -0.14 * snap;
-          scaleX = 1 + 0.1 * snap;
-          scaleY = 1 - 0.07 * snap;
+          scaleX = 1 + 0.025 * snap;
+          scaleY = 1 - 0.02 * snap;
         } else {
           offsetX = (7 + 9 * mult) * snap;
           skewX = -(0.08 + 0.06 * mult) * snap;
-          scaleX = 1 + 0.075 * mult * snap;
-          scaleY = 1 - 0.04 * mult * snap;
+          scaleX = 1 + 0.025 * scaleMult * snap;
+          scaleY = 1 - 0.02 * scaleMult * snap;
         }
         if (openerHit) rotate = chainOpenerLean(fighter.currentMove) * snap;
       } else {
@@ -2123,17 +2127,17 @@ export class ArcadeRenderer {
     if (!fighter.grounded) {
       if (this.takeoffStretchFrames[idx] > 0) {
         const t = this.takeoffStretchFrames[idx] / 7;
-        scaleY = 1 + 0.11 * t;
-        scaleX = 1 - 0.08 * t;
+        scaleY = 1 + 0.03 * t;
+        scaleX = 1 - 0.025 * t;
       } else if (fighter.vy < -6) {
-        scaleY = 1.07;
-        scaleX = 0.94;
+        scaleY = 1.025;
+        scaleX = 0.975;
       } else if (Math.abs(fighter.vy) <= 3.5) {
-        scaleY = 0.96;
-        scaleX = 1.04;
+        scaleY = 0.98;
+        scaleX = 1.02;
       } else if (fighter.vy > 6) {
-        scaleY = 1.05;
-        scaleX = 0.96;
+        scaleY = 1.025;
+        scaleX = 0.975;
       }
       skewX = clamp(-fighter.vx * fighter.facing * 0.012, -0.1, 0.1);
       return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
@@ -2153,7 +2157,7 @@ export class ArcadeRenderer {
     // 7. Grounded neutral states: idle breathing, rhythmic walk stride bob, crouch settle
     if (fighter.state === 'idle') {
       const breath = Math.sin(this.animTick * 0.105 + idx * 1.7);
-      scaleY = 1 + breath * 0.02;
+      scaleY = 1 + breath * 0.018;
       scaleX = 1 - breath * 0.014;
     } else if (fighter.state === 'walkForward' || fighter.state === 'walkBackward') {
       const def = this.getLook(fighter);
@@ -2166,15 +2170,15 @@ export class ArcadeRenderer {
       scaleY *= bob.scaleY;
     } else if (fighter.state === 'crouch' && fighter.stateFrame < 5) {
       const c = 1 - fighter.stateFrame / 5;
-      scaleY = 1 - 0.075 * c;
-      scaleX = 1 + 0.065 * c;
+      scaleY = 1 - 0.025 * c;
+      scaleX = 1 + 0.025 * c;
     }
 
     // 8. Grounded procedural transition overlays (landing squash, wakeup rise, crouch exit, turnaround snap)
     if (this.landingSquashFrames[idx] > 0) {
       const lt = this.landingSquashFrames[idx] / 8;
-      scaleY *= 1 - 0.13 * lt;
-      scaleX *= 1 + 0.12 * lt;
+      scaleY *= 1 - 0.03 * lt;
+      scaleX *= 1 + 0.03 * lt;
     }
     if (this.wakeupFrames[idx] > 0) {
       const wu = computeWakeupTransform(this.wakeupFrames[idx], 8);
@@ -3074,14 +3078,14 @@ export class ArcadeRenderer {
       const fm = def.attackFrameMap;
       const cycle = f % 34;
       if (cycle < 5) {
-        // Windup pullback
+        // Windup pullback (volume-preserving anticipation coil)
         const u = cycle / 5;
         sheetKey = 'attacks';
         frameIndex = fm?.jab ?? 0;
         procOffsetX = -6 * u;
         procSkewX = 0.08 * u;
-        procScaleX = 1 - 0.05 * u;
-        procScaleY = 1 - 0.06 * u;
+        procScaleX = 1 + 0.025 * u;
+        procScaleY = 1 - 0.025 * u;
       } else if (cycle < 17) {
         // Signature attack explosive lunge!
         const actProg = (cycle - 5) / 12;
@@ -3090,8 +3094,8 @@ export class ArcadeRenderer {
         frameIndex = fighterId === 'yumi' || fighterId === 'kurogane' ? 3 : 1;
         procOffsetX = 10 * snap;
         procSkewX = -0.11 * snap;
-        procScaleX = 1 + 0.08 * snap;
-        procScaleY = 1 - 0.04 * snap;
+        procScaleX = 1 + 0.03 * snap;
+        procScaleY = 1 - 0.025 * snap;
         showPreviewSmear = cycle >= 5 && cycle <= 14;
         smearProgress = clamp((cycle - 5) / 9, 0, 1);
       } else if (cycle < 25) {
@@ -4088,7 +4092,7 @@ export class ArcadeRenderer {
       case 'blockStand':
         return { sheet: 'reactions', frameIndex: 0, offsetY: 0 };
       case 'blockCrouch':
-        return { sheet: 'reactions', frameIndex: 0, offsetY: 2 };
+        return { sheet: 'attacks', frameIndex: def.attackFrameMap?.low ?? 3, offsetY: 2 };
       case 'hitstun':
         return { sheet: 'reactions', frameIndex: 1, offsetY: 0 };
       case 'knockdown':

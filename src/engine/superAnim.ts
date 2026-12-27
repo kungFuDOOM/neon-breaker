@@ -320,8 +320,8 @@ export const SUPER_BODY_LIMITS = {
   offsetY: 48,
   rotate: 0.45,
   skewX: 0.45,
-  scaleMin: 0.68,
-  scaleMax: 1.32,
+  scaleMin: 0.97,
+  scaleMax: 1.03,
 } as const;
 
 export const SUPER_MAX_GHOSTS = 6;
@@ -431,16 +431,16 @@ const sine = (x: number, y: number, rot: number, period: number): SuperJitter =>
 // 1. KAEL — INFERNO METEOR
 // hitWindows 6-11 / 12-17 / 18-24, infernoWave projectile at 23, total 52.
 // ---------------------------------------------------------------------------
-const KAEL_COIL = key(-6, 4, -0.04, 0.05, 1.05, 0.93);
-const KAEL_IGNITE = key(-9, 6, -0.05, 0.07, 1.07, 0.91);
-const KAEL_RELEASE = key(-12, 8, -0.06, 0.1, 1.08, 0.9);
-const KAEL_DASH = key(12, 3, 0.06, -0.18, 1.1, 0.92);
-const KAEL_RUSH_END = key(18, 2, 0.08, -0.18, 1.1, 0.93);
-const KAEL_HELIX_END = key(14, -8, 0.0, -0.08, 1.03, 1.02);
-const KAEL_METEOR_TOP = key(6, -36, -0.12, 0.04, 0.92, 1.16);
-const KAEL_DETONATE_END = key(4, -10, -0.04, 0, 1.0, 1.04);
+const KAEL_COIL = key(-6, 4, -0.04, 0.05, 1.015, 0.98);
+const KAEL_IGNITE = key(-9, 6, -0.05, 0.07, 1.018, 0.977);
+const KAEL_RELEASE = key(-12, 8, -0.06, 0.1, 1.019, 0.976);
+const KAEL_DASH = key(12, 3, 0.06, -0.18, 1.024, 0.981);
+const KAEL_RUSH_END = key(18, 2, 0.08, -0.18, 1.024, 0.983);
+const KAEL_HELIX_END = key(14, -8, 0.0, -0.08, 1.016, 1.01);
+const KAEL_METEOR_TOP = key(6, -36, -0.12, 0.04, 0.985, 1.03);
+const KAEL_DETONATE_END = key(4, -10, -0.04, 0, 1, 1.017);
 
-const KAEL_OVERLOAD = key(-14, 9, -0.07, 0.12, 1.1, 0.88);
+const KAEL_OVERLOAD = key(-14, 9, -0.07, 0.12, 1.022, 0.974);
 
 const KAEL: SuperChoreography = {
   fighterId: 'kael',
@@ -560,7 +560,7 @@ const KAEL: SuperChoreography = {
       end: 30,
       stage: 'finisher',
       poses: [pose('specials', 1)],
-      from: key(12, -4, -0.02, 0, 0.94, 1.1),
+      from: key(12, -4, -0.02, 0, 0.986, 1.024),
       to: KAEL_METEOR_TOP,
       ease: 'snap',
       ghosts: 5,
@@ -624,15 +624,15 @@ const KAEL: SuperChoreography = {
 // 2. YUMI — CYBER TEMPEST
 // hitWindows 5-10 / 11-16 / 17-22 / 23-28 / 29-35, total 55.
 // ---------------------------------------------------------------------------
-const YUMI_CROUCH = key(-4, 8, 0, 0.04, 1.04, 0.9);
-const YUMI_LOCK = key(-8, 10, 0.04, 0.07, 1.06, 0.88);
-const YUMI_STEP = key(22, 0, 0.06, -0.26, 1.14, 0.9);
-const YUMI_CROSS_END = key(20, -4, 0.04, -0.2, 1.1, 0.94);
-const YUMI_BLOSSOM_START = key(28, -6, 0.1, -0.3, 1.18, 0.9);
-const YUMI_BLOSSOM_END = key(14, 0, 0.04, -0.1, 1.04, 0.98);
-const YUMI_SHEATHE = key(4, 2, -0.03, 0.04, 1.02, 0.97);
+const YUMI_CROUCH = key(-4, 8, 0, 0.04, 1.01, 0.976);
+const YUMI_LOCK = key(-8, 10, 0.04, 0.07, 1.013, 0.974);
+const YUMI_STEP = key(22, 0, 0.06, -0.26, 1.029, 0.979);
+const YUMI_CROSS_END = key(20, -4, 0.04, -0.2, 1.024, 0.986);
+const YUMI_BLOSSOM_START = key(28, -6, 0.1, -0.3, 1.03, 0.983);
+const YUMI_BLOSSOM_END = key(14, 0, 0.04, -0.1, 1.017, 0.992);
+const YUMI_SHEATHE = key(4, 2, -0.03, 0.04, 1.01, 0.984);
 
-const YUMI_DRAW = key(-10, 11, 0.05, 0.09, 1.08, 0.86);
+const YUMI_DRAW = key(-10, 11, 0.05, 0.09, 1.016, 0.971);
 
 const YUMI: SuperChoreography = {
   fighterId: 'yumi',
@@ -777,16 +777,16 @@ const YUMI: SuperChoreography = {
 // 3. GAIUS — EARTHSHAKER
 // hitWindows 7-13 / 14-20 / 21-29, exSeismicWave projectile at 22, total 56.
 // ---------------------------------------------------------------------------
-const GAIUS_ROAR = key(0, -2, -0.05, 0.04, 1.08, 1.06);
-const GAIUS_HEAT = key(-4, 0, -0.06, 0.06, 1.1, 1.04);
-const GAIUS_RAISE = key(4, -14, -0.08, 0.04, 0.96, 1.14);
-const GAIUS_SLAM = key(14, 10, 0.14, -0.12, 1.16, 0.84);
-const GAIUS_SLAM_END = key(12, 8, 0.1, -0.08, 1.12, 0.88);
-const GAIUS_FISSURE_END = key(14, 4, 0.06, -0.12, 1.1, 0.92);
-const GAIUS_UPPER_TOP = key(8, -22, -0.14, 0.06, 0.94, 1.16);
+const GAIUS_ROAR = key(0, -2, -0.05, 0.04, 1.022, 1.016);
+const GAIUS_HEAT = key(-4, 0, -0.06, 0.06, 1.024, 1.01);
+const GAIUS_RAISE = key(4, -14, -0.08, 0.04, 0.992, 1.029);
+const GAIUS_SLAM = key(14, 10, 0.14, -0.12, 1.03, 0.97);
+const GAIUS_SLAM_END = key(12, 8, 0.1, -0.08, 1.026, 0.974);
+const GAIUS_FISSURE_END = key(14, 4, 0.06, -0.12, 1.024, 0.981);
+const GAIUS_UPPER_TOP = key(8, -22, -0.14, 0.06, 0.989, 1.03);
 const GAIUS_SHATTER_END = key(4, -4, -0.04, 0.02, 1.02, 1.02);
 
-const GAIUS_COIL = key(-6, 4, -0.08, 0.08, 1.12, 0.94);
+const GAIUS_COIL = key(-6, 4, -0.08, 0.08, 1.026, 0.987);
 
 const GAIUS: SuperChoreography = {
   fighterId: 'gaius',
@@ -895,7 +895,7 @@ const GAIUS: SuperChoreography = {
       end: 30,
       stage: 'finisher',
       poses: [pose('specials', 1)],
-      from: key(10, 6, -0.02, 0, 1.0, 0.96),
+      from: key(10, 6, -0.02, 0, 1, 0.983),
       to: GAIUS_UPPER_TOP,
       ease: 'snap',
       ghosts: 4,
@@ -954,16 +954,16 @@ const GAIUS: SuperChoreography = {
 // 4. NYX: STARFALL REQUIEM
 // hitWindows 9-12 / 15-18 / 21-24 / 27-30 / 36-42, total 68. All melee, no projectile.
 // ---------------------------------------------------------------------------
-const NYX_LOTUS = key(0, -14, 0, 0, 1.0, 1.02);
+const NYX_LOTUS = key(0, -14, 0, 0, 1, 1.02);
 const NYX_CONSTELLATION = key(0, -24, 0, 0, 1.02, 1.02);
-const NYX_GLIDE = key(10, -16, 0.06, -0.16, 1.1, 0.94);
-const NYX_WALTZ = key(8, -14, 0.02, -0.1, 1.05, 0.97);
-const NYX_WALTZ_END = key(12, -14, 0.04, -0.12, 1.06, 0.96);
-const NYX_ZENITH = key(-10, -26, -0.1, 0.1, 0.98, 1.06);
-const NYX_STARFALL = key(26, -12, 0.12, -0.24, 1.18, 0.9);
-const NYX_STARFALL_END = key(12, -4, 0.04, -0.08, 1.05, 0.97);
+const NYX_GLIDE = key(10, -16, 0.06, -0.16, 1.024, 0.986);
+const NYX_WALTZ = key(8, -14, 0.02, -0.1, 1.018, 0.989);
+const NYX_WALTZ_END = key(12, -14, 0.04, -0.12, 1.019, 0.987);
+const NYX_ZENITH = key(-10, -26, -0.1, 0.1, 0.994, 1.019);
+const NYX_STARFALL = key(26, -12, 0.12, -0.24, 1.03, 0.983);
+const NYX_STARFALL_END = key(12, -4, 0.04, -0.08, 1.018, 0.989);
 
-const NYX_ASCEND = key(0, -30, -0.02, 0.02, 1.04, 1.04);
+const NYX_ASCEND = key(0, -30, -0.02, 0.02, 1.017, 1.017);
 
 const NYX: SuperChoreography = {
   fighterId: 'nyx',
@@ -1111,17 +1111,17 @@ const NYX: SuperChoreography = {
 // 5. KAGE — PHANTOM MIRAGE
 // hitWindows 6-10 / 11-15 / 17-21 / 22-26 / 28-35, teleports 4 / 16 / 27, total 54.
 // ---------------------------------------------------------------------------
-const KAGE_SEAL = key(0, 4, 0, 0.02, 1.02, 0.96);
-const KAGE_SMOKE = key(-4, 8, -0.02, 0.06, 1.06, 0.9);
-const KAGE_VANISH = key(0, 14, 0, 0, 1.2, 0.72);
-const KAGE_BLITZ = key(10, 0, 0.06, -0.22, 1.12, 0.92);
-const KAGE_BLITZ_END = key(16, 0, 0.08, -0.24, 1.14, 0.9);
-const KAGE_VORTEX = key(12, -6, 0.04, -0.14, 1.06, 0.96);
-const KAGE_VORTEX_END = key(8, -2, 0.02, -0.1, 1.04, 0.98);
-const KAGE_ECLIPSE = key(26, -10, 0.12, -0.3, 1.2, 0.88);
-const KAGE_ECLIPSE_END = key(14, 0, 0.04, -0.12, 1.06, 0.96);
+const KAGE_SEAL = key(0, 4, 0, 0.02, 1.008, 0.983);
+const KAGE_SMOKE = key(-4, 8, -0.02, 0.06, 1.014, 0.976);
+const KAGE_VANISH = key(0, 14, 0, 0, 1.021, 0.97);
+const KAGE_BLITZ = key(10, 0, 0.06, -0.22, 1.026, 0.982);
+const KAGE_BLITZ_END = key(16, 0, 0.08, -0.24, 1.029, 0.979);
+const KAGE_VORTEX = key(12, -6, 0.04, -0.14, 1.019, 0.987);
+const KAGE_VORTEX_END = key(8, -2, 0.02, -0.1, 1.017, 0.992);
+const KAGE_ECLIPSE = key(26, -10, 0.12, -0.3, 1.03, 0.982);
+const KAGE_ECLIPSE_END = key(14, 0, 0.04, -0.12, 1.019, 0.987);
 
-const KAGE_DOMAIN = key(-2, 6, -0.01, 0.04, 1.04, 0.94);
+const KAGE_DOMAIN = key(-2, 6, -0.01, 0.04, 1.013, 0.981);
 
 const KAGE: SuperChoreography = {
   fighterId: 'kage',
@@ -1272,18 +1272,18 @@ const KAGE: SuperChoreography = {
 // 6. RAJA — EMPEROR'S NINE-LIMB FURY
 // hitWindows 6-10 / 11-15 / 16-20 / 21-26 / 28-38, airborne launch at 28, total 58.
 // ---------------------------------------------------------------------------
-const RAJA_WAI = key(0, 2, -0.03, 0.02, 1.04, 0.98);
-const RAJA_TIGER = key(-6, 8, 0.04, 0.06, 1.08, 0.9);
-const RAJA_STALK = key(12, 2, 0.06, -0.18, 1.1, 0.94);
-const RAJA_ELBOW_END = key(18, 0, 0.08, -0.18, 1.1, 0.93);
-const RAJA_SPIN = key(14, -4, -0.1, 0, 1.04, 1.0);
-const RAJA_SPIN_END = key(16, -8, 0.1, -0.06, 1.08, 0.98);
-const RAJA_KNEE = key(20, -8, 0.08, -0.22, 1.14, 0.92);
-const RAJA_KNEE_END = key(24, -14, 0.1, -0.24, 1.16, 0.9);
-const RAJA_METEOR = key(10, -6, -0.12, 0.04, 0.92, 1.14);
-const RAJA_METEOR_END = key(14, -4, 0.1, -0.1, 1.06, 0.96);
+const RAJA_WAI = key(0, 2, -0.03, 0.02, 1.017, 0.992);
+const RAJA_TIGER = key(-6, 8, 0.04, 0.06, 1.019, 0.976);
+const RAJA_STALK = key(12, 2, 0.06, -0.18, 1.024, 0.986);
+const RAJA_ELBOW_END = key(18, 0, 0.08, -0.18, 1.024, 0.983);
+const RAJA_SPIN = key(14, -4, -0.1, 0, 1.017, 1);
+const RAJA_SPIN_END = key(16, -8, 0.1, -0.06, 1.022, 0.995);
+const RAJA_KNEE = key(20, -8, 0.08, -0.22, 1.029, 0.984);
+const RAJA_KNEE_END = key(24, -14, 0.1, -0.24, 1.03, 0.981);
+const RAJA_METEOR = key(10, -6, -0.12, 0.04, 0.984, 1.029);
+const RAJA_METEOR_END = key(14, -4, 0.1, -0.1, 1.019, 0.987);
 
-const RAJA_SPIRIT = key(-2, 4, 0, 0.04, 1.06, 0.96);
+const RAJA_SPIRIT = key(-2, 4, 0, 0.04, 1.019, 0.987);
 
 const RAJA: SuperChoreography = {
   fighterId: 'raja',
@@ -1450,18 +1450,18 @@ const RAJA: SuperChoreography = {
 // 7. KUROGANE — ECLIPSE JUDGMENT
 // hitWindows 7-12 / 13-18 / 19-24 / 26-35, total 61.
 // ---------------------------------------------------------------------------
-const KURO_DOMAIN = key(0, 0, -0.02, 0.02, 1.04, 1.02);
-const KURO_UNSHEATHE = key(-6, 6, 0.04, 0.06, 1.08, 0.92);
-const KURO_DRAW = key(-10, 8, 0.06, 0.1, 1.1, 0.9);
-const KURO_CRESCENT = key(22, 2, 0.1, -0.26, 1.16, 0.9);
-const KURO_CRESCENT_END = key(14, 0, 0.06, -0.14, 1.08, 0.95);
-const KURO_JET = key(6, -10, -0.08, 0.06, 0.96, 1.08);
-const KURO_JET_TOP = key(16, -38, 0.12, -0.1, 1.04, 1.04);
-const KURO_JUDGMENT = key(18, -30, 0.2, -0.16, 1.06, 1.06);
-const KURO_JUDGMENT_END = key(14, 6, 0.16, -0.12, 1.12, 0.88);
-const KURO_FADE_END = key(6, 2, 0.04, -0.04, 1.03, 0.98);
+const KURO_DOMAIN = key(0, 0, -0.02, 0.02, 1.017, 1.008);
+const KURO_UNSHEATHE = key(-6, 6, 0.04, 0.06, 1.022, 0.978);
+const KURO_DRAW = key(-10, 8, 0.06, 0.1, 1.024, 0.976);
+const KURO_CRESCENT = key(22, 2, 0.1, -0.26, 1.03, 0.981);
+const KURO_CRESCENT_END = key(14, 0, 0.06, -0.14, 1.022, 0.987);
+const KURO_JET = key(6, -10, -0.08, 0.06, 0.989, 1.022);
+const KURO_JET_TOP = key(16, -38, 0.12, -0.1, 1.017, 1.017);
+const KURO_JUDGMENT = key(18, -30, 0.2, -0.16, 1.019, 1.019);
+const KURO_JUDGMENT_END = key(14, 6, 0.16, -0.12, 1.026, 0.974);
+const KURO_FADE_END = key(6, 2, 0.04, -0.04, 1.016, 0.99);
 
-const KURO_COIL = key(-8, 7, 0.05, 0.08, 1.09, 0.91);
+const KURO_COIL = key(-8, 7, 0.05, 0.08, 1.023, 0.977);
 
 const KUROGANE: SuperChoreography = {
   fighterId: 'kurogane',
@@ -1622,13 +1622,13 @@ const KUROGANE: SuperChoreography = {
 // 8. VOLT - MEGAVOLT OVERLOAD
 // hitWindows 6-11 / 12-17 / 18-23 / 26-34, total 58.
 // ---------------------------------------------------------------------------
-const VOLT_COIL = key(-6, 5, 0.03, 0.05, 1.07, 0.92);
-const VOLT_SURGE = key(-10, 7, 0.04, 0.07, 1.09, 0.9);
-const VOLT_LOAD = key(-12, 8, 0.05, 0.09, 1.11, 0.89);
-const VOLT_RUSH = key(18, 2, 0.1, -0.2, 1.14, 0.92);
-const VOLT_BARRAGE_END = key(14, -4, 0.04, -0.1, 1.08, 0.98);
-const VOLT_LEAP = key(10, -32, -0.06, 0.04, 0.95, 1.12);
-const VOLT_DROP_END = key(18, 6, 0.14, -0.14, 1.14, 0.88);
+const VOLT_COIL = key(-6, 5, 0.03, 0.05, 1.019, 0.978);
+const VOLT_SURGE = key(-10, 7, 0.04, 0.07, 1.022, 0.976);
+const VOLT_LOAD = key(-12, 8, 0.05, 0.09, 1.025, 0.975);
+const VOLT_RUSH = key(18, 2, 0.1, -0.2, 1.029, 0.984);
+const VOLT_BARRAGE_END = key(14, -4, 0.04, -0.1, 1.022, 0.995);
+const VOLT_LEAP = key(10, -32, -0.06, 0.04, 0.989, 1.026);
+const VOLT_DROP_END = key(18, 6, 0.14, -0.14, 1.029, 0.975);
 
 const VOLT: SuperChoreography = {
   fighterId: 'volt',
@@ -1763,13 +1763,13 @@ const VOLT: SuperChoreography = {
 // 9. HANA - ABSOLUTE ZERO BLOSSOM
 // hitWindows 6-11 / 12-17 / 18-23 / 25-33, total 56.
 // ---------------------------------------------------------------------------
-const HANA_STANCE = key(-4, 3, -0.02, 0.03, 1.03, 0.96);
-const HANA_VEIL = key(-7, 5, -0.03, 0.05, 1.05, 0.94);
-const HANA_COIL = key(-10, 6, -0.04, 0.07, 1.06, 0.93);
-const HANA_SKATE = key(20, 2, 0.08, -0.22, 1.12, 0.93);
-const HANA_FLURRY_END = key(16, -4, 0.04, -0.12, 1.06, 0.98);
-const HANA_SPIRE = key(10, -30, -0.08, 0.04, 0.95, 1.12);
-const HANA_SHATTER_END = key(14, 4, 0.1, -0.1, 1.08, 0.92);
+const HANA_STANCE = key(-4, 3, -0.02, 0.03, 1.013, 0.983);
+const HANA_VEIL = key(-7, 5, -0.03, 0.05, 1.016, 0.981);
+const HANA_COIL = key(-10, 6, -0.04, 0.07, 1.017, 0.98);
+const HANA_SKATE = key(20, 2, 0.08, -0.22, 1.026, 0.985);
+const HANA_FLURRY_END = key(16, -4, 0.04, -0.12, 1.019, 0.994);
+const HANA_SPIRE = key(10, -30, -0.08, 0.04, 0.989, 1.026);
+const HANA_SHATTER_END = key(14, 4, 0.1, -0.1, 1.022, 0.978);
 
 const HANA: SuperChoreography = {
   fighterId: 'hana',
@@ -1904,13 +1904,13 @@ const HANA: SuperChoreography = {
 // 10. REXX - AMATERASU OVERDRIVE
 // hitWindows 6-11 / 12-17 / 18-23 / 26-34, total 58.
 // ---------------------------------------------------------------------------
-const REXX_SHEATHE = key(-6, 4, 0.03, 0.05, 1.05, 0.94);
-const REXX_FLARE = key(-9, 6, 0.04, 0.07, 1.07, 0.92);
-const REXX_IGNITE = key(-12, 7, 0.05, 0.09, 1.09, 0.91);
-const REXX_DASH = key(22, 2, 0.1, -0.24, 1.14, 0.92);
-const REXX_CUTS_END = key(16, -4, 0.05, -0.14, 1.08, 0.97);
-const REXX_RISE = key(12, -30, -0.08, 0.05, 0.96, 1.12);
-const REXX_CLEAVE_END = key(18, 5, 0.14, -0.14, 1.12, 0.9);
+const REXX_SHEATHE = key(-6, 4, 0.03, 0.05, 1.016, 0.981);
+const REXX_FLARE = key(-9, 6, 0.04, 0.07, 1.019, 0.978);
+const REXX_IGNITE = key(-12, 7, 0.05, 0.09, 1.023, 0.977);
+const REXX_DASH = key(22, 2, 0.1, -0.24, 1.029, 0.984);
+const REXX_CUTS_END = key(16, -4, 0.05, -0.14, 1.022, 0.992);
+const REXX_RISE = key(12, -30, -0.08, 0.05, 0.991, 1.026);
+const REXX_CLEAVE_END = key(18, 5, 0.14, -0.14, 1.026, 0.978);
 
 const REXX: SuperChoreography = {
   fighterId: 'rexx',
