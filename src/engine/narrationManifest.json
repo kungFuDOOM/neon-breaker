@@ -3,132 +3,132 @@
     "file": "audio/narration/kael-1.mp3",
     "fighter": "kael",
     "text": "Belts. Sponsors. A tower with his name on it. The offers pour in all night.",
-    "duration": 5.094
+    "duration": 9.64
   },
   "yumi-1": {
     "file": "audio/narration/yumi-1.mp3",
     "fighter": "yumi",
     "text": "In a Shibuya back alley, the warlord's blade is sold off for parts.",
-    "duration": 3.631
+    "duration": 4.99
   },
   "yumi-2": {
     "file": "audio/narration/yumi-2.mp3",
     "fighter": "yumi",
     "text": "Now the Skyrail runs free all night. If the lights flicker twice, wave.",
-    "duration": 4.127
+    "duration": 7.106
   },
   "gaius-1": {
     "file": "audio/narration/gaius-1.mp3",
     "fighter": "gaius",
     "text": "He drags the broken armor all the way home, one shoulder at a time.",
-    "duration": 3.683
+    "duration": 4.128
   },
   "gaius-2": {
     "file": "audio/narration/gaius-2.mp3",
     "fighter": "gaius",
     "text": "All winter the hammer rings. For once, nothing it makes has an edge.",
-    "duration": 4.127
+    "duration": 6.165
   },
   "gaius-3": {
     "file": "audio/narration/gaius-3.mp3",
     "fighter": "gaius",
     "text": "By spring the whole city crosses it. It has never once creaked.",
-    "duration": 3.318
+    "duration": 5.512
   },
   "nyx-1": {
     "file": "audio/narration/nyx-1.mp3",
     "fighter": "nyx",
     "text": "She locks the observatory. Eleven days of equations. Nine without a meal.",
-    "duration": 4.467
+    "duration": 6.949
   },
   "nyx-2": {
     "file": "audio/narration/nyx-2.mp3",
     "fighter": "nyx",
     "text": "On the twelfth night, the star answers.",
-    "duration": 1.907
+    "duration": 2.508
   },
   "kage-1": {
     "file": "audio/narration/kage-1.mp3",
     "fighter": "kage",
     "text": "They all agree that Kurogane fell. Not one can say who was there.",
-    "duration": 3.161
+    "duration": 6.818
   },
   "kage-2": {
     "file": "audio/narration/kage-2.mp3",
     "fighter": "kage",
     "text": "Travelers cross the shrine road safely now. Some of them leave rice.",
-    "duration": 3.918
+    "duration": 5.565
   },
   "kage-3": {
     "file": "audio/narration/kage-3.mp3",
     "fighter": "kage",
     "text": "It is always gone by morning.",
-    "duration": 1.567
+    "duration": 2.404
   },
   "raja-1": {
     "file": "audio/narration/raja-1.mp3",
     "fighter": "raja",
     "text": "He wins the title no one in Bangkok believed was real.",
-    "duration": 2.717
+    "duration": 3.37
   },
   "raja-2": {
     "file": "audio/narration/raja-2.mp3",
     "fighter": "raja",
     "text": "Then, in silence, he unwraps his hands.",
-    "duration": 1.776
+    "duration": 2.665
   },
   "raja-3": {
     "file": "audio/narration/raja-3.mp3",
     "fighter": "raja",
     "text": "The door stays open. Forty small tigers train there before sunrise.",
-    "duration": 3.709
+    "duration": 6.27
   },
   "kurogane-1": {
     "file": "audio/narration/kurogane-1.mp3",
     "fighter": "kurogane",
     "text": "The last voice commanding him goes quiet.",
-    "duration": 2.09
+    "duration": 2.247
   },
   "kurogane-2": {
     "file": "audio/narration/kurogane-2.mp3",
     "fighter": "kurogane",
     "text": "No order comes. The ronin goes on walking.",
-    "duration": 2.194
+    "duration": 4.023
   },
   "volt-1": {
     "file": "audio/narration/volt-1.mp3",
     "fighter": "volt",
     "text": "The Citadel overloads. Every siren in it plays the same happy note.",
-    "duration": 3.553
+    "duration": 5.669
   },
   "volt-2": {
     "file": "audio/narration/volt-2.mp3",
     "fighter": "volt",
     "text": "The poorest districts light up first. Some of them for the first time.",
-    "duration": 3.631
+    "duration": 5.225
   },
   "volt-3": {
     "file": "audio/narration/volt-3.mp3",
     "fighter": "volt",
     "text": "Nobody downtown minds.",
-    "duration": 1.411
+    "duration": 1.803
   },
   "hana-1": {
     "file": "audio/narration/hana-1.mp3",
     "fighter": "hana",
     "text": "From the throne room she takes one thing: a single living ember.",
-    "duration": 4.049
+    "duration": 5.46
   },
   "hana-2": {
     "file": "audio/narration/hana-2.mp3",
     "fighter": "hana",
     "text": "In the heart of the glacier, a lotus opens. The first warm thing in a thousand winters.",
-    "duration": 5.172
+    "duration": 10.789
   },
   "rexx-1": {
     "file": "audio/narration/rexx-1.mp3",
     "fighter": "rexx",
     "text": "He rides back to the night market and pays every tab he ever skipped.",
-    "duration": 3.553
+    "duration": 4.389
   }
 }
