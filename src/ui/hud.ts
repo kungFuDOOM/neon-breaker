@@ -70,6 +70,8 @@ export interface HudCallbacks {
   onRestartTutorial: () => void;
   /** Opens the (lazily loaded) Online multiplayer hub. */
   onOpenOnline: () => void;
+  /** Opens the Endings Replay menu. */
+  onOpenEndings: () => void;
   onBackToTitle: () => void;
   onSelectMode: (mode: GameMode) => void;
   onSelectDifficulty: (diff: AiDifficulty) => void;
@@ -186,6 +188,8 @@ export interface UiConfigSnapshot {
   /** Winner's line for the match-end screen; null on a draw. */
   winQuote: { fighterId: FighterId; palette: PaletteId; text: string } | null;
   survivalBest: number;
+  /** Arcade endings available in the Endings Replay menu. */
+  unlockedEndings: number;
   /** Set only while a Survival run is active. */
   survival: SurvivalUiState | null;
   /** Set only during an online match: HUD name tags for [P1, P2]. */
@@ -1748,6 +1752,7 @@ export class ArcadeHud {
       bestClearTimes: config.bestClearTimes,
       winQuote: config.winQuote,
       survivalBest: config.survivalBest,
+      unlockedEndings: config.unlockedEndings,
       survival: config.survival,
     });
 
@@ -1842,6 +1847,20 @@ export class ArcadeHud {
         </button>
       `;
 
+    const endingsButtonHtml = `
+        <button
+          type="button"
+          class="splash-mode-btn splash-endings-btn"
+          data-splash-action="endings"
+          data-nav-key="mode:endings"
+        >
+          <span class="splash-mode-inner">
+            <span class="splash-mode-title">ENDINGS</span>
+            <span class="splash-mode-sub">${config.unlockedEndings} / ${ROSTER_ORDER.length} UNLOCKED</span>
+          </span>
+        </button>
+      `;
+
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop splash-backdrop">
         <div id="splash-screen" class="splash-screen ${config.preloadReady ? 'is-ready' : ''}">
@@ -1917,6 +1936,7 @@ export class ArcadeHud {
                 ${modeButtonsHtml}
                 ${tutorialButtonHtml}
                 ${onlineButtonHtml}
+                ${endingsButtonHtml}
               </div>
               <div class="splash-press-hint">
                 ${getTitleStartHint(config)}
@@ -1949,6 +1969,9 @@ export class ArcadeHud {
     this.overlayLayer
       .querySelector('[data-splash-action="online"]')
       ?.addEventListener('click', () => this.cb.onOpenOnline());
+    this.overlayLayer
+      .querySelector('[data-splash-action="endings"]')
+      ?.addEventListener('click', () => this.cb.onOpenEndings());
     this.overlayLayer
       .querySelector('[data-splash-action="moves"]')
       ?.addEventListener('click', () => this.cb.onOpenMoveList(0));

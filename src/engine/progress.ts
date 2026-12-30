@@ -1,4 +1,4 @@
-// Saved player progress: Arcade clears, mastery milestones, best clear times, and Survival streak.
+// Saved player progress: Arcade clears, mastery milestones, best clear times, Survival streak, and endings seen.
 
 import { ROSTER_ORDER } from './fighters';
 import {
@@ -77,6 +77,8 @@ export interface ProgressData {
   version: 1;
   arcade: Partial<Record<FighterId, FighterClearRecord>>;
   survivalBest: number;
+  /** Endings the player has watched or skipped through at least once. */
+  watchedEndings: Partial<Record<FighterId, boolean>>;
 }
 
 export interface ArcadeClearResult {
@@ -99,7 +101,7 @@ export interface SurvivalRecordResult {
 export type ProgressStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 function emptyProgress(): ProgressData {
-  return { version: 1, arcade: {}, survivalBest: 0 };
+  return { version: 1, arcade: {}, survivalBest: 0, watchedEndings: {} };
 }
 
 function toCount(value: unknown): number {
@@ -146,6 +148,26 @@ export function getNewlyUnlockedTiers(previousClears: number, currentClears: num
   ).map((milestone) => milestone.paletteId);
 }
 
+/** Adds an ending to the watched list. Returns the same progress when it is already there. */
+export function markEndingWatched(progress: ProgressData, id: FighterId): ProgressData {
+  if (progress.watchedEndings[id]) return progress;
+  return { ...progress, watchedEndings: { ...progress.watchedEndings, [id]: true } };
+}
+
+/** An ending can be replayed once it was watched. Clears from before endings were tracked count too. */
+export function isEndingUnlocked(
+  progress: Pick<ProgressData, 'arcade' | 'watchedEndings'>,
+  id: FighterId,
+): boolean {
+  return progress.watchedEndings[id] === true || toCount(progress.arcade[id]?.clears) > 0;
+}
+
+export function getUnlockedEndingCount(
+  progress: Pick<ProgressData, 'arcade' | 'watchedEndings'>,
+): number {
+  return ROSTER_ORDER.filter((id) => isEndingUnlocked(progress, id)).length;
+}
+
 /** Keeps every usable part of a save and drops the rest, so a damaged entry never costs the others. */
 function parseProgress(raw: string | null): ProgressData {
   const data = emptyProgress();
@@ -157,7 +179,11 @@ function parseProgress(raw: string | null): ProgressData {
     return data;
   }
   if (typeof saved !== 'object' || saved === null) return data;
-  const { arcade, survivalBest } = saved as { arcade?: unknown; survivalBest?: unknown };
+  const { arcade, survivalBest, watchedEndings } = saved as {
+    arcade?: unknown;
+    survivalBest?: unknown;
+    watchedEndings?: unknown;
+  };
   data.survivalBest = toCount(survivalBest);
   if (typeof arcade === 'object' && arcade !== null) {
     for (const id of ROSTER_ORDER) {
@@ -167,6 +193,11 @@ function parseProgress(raw: string | null): ProgressData {
       if (toCount(clears) > 0) {
         data.arcade[id] = { clears: toCount(clears), bestTimeMs: toCount(bestTimeMs) };
       }
+    }
+  }
+  if (typeof watchedEndings === 'object' && watchedEndings !== null) {
+    for (const id of ROSTER_ORDER) {
+      if ((watchedEndings as Record<string, unknown>)[id] === true) data.watchedEndings[id] = true;
     }
   }
   return data;
@@ -277,6 +308,22 @@ export class ProgressStore {
     return { best: this.data.survivalBest, isNewRecord };
   }
 
+  markEndingWatched(id: FighterId): void {
+    this.mergeSaved();
+    const next = markEndingWatched(this.data, id);
+    if (next === this.data) return;
+    this.data = next;
+    this.save();
+  }
+
+  isEndingUnlocked(id: FighterId): boolean {
+    return isEndingUnlocked(this.data, id);
+  }
+
+  getUnlockedEndingCount(): number {
+    return getUnlockedEndingCount(this.data);
+  }
+
   private load(): ProgressData {
     try {
       return parseProgress(this.storage?.getItem(PROGRESS_STORAGE_KEY) ?? null);
@@ -293,6 +340,7 @@ export class ProgressStore {
       const theirs = saved.arcade[id];
       const ours = this.data.arcade[id];
       if (theirs && (!ours || theirs.clears > ours.clears)) this.data.arcade[id] = theirs;
+      if (saved.watchedEndings[id]) this.data.watchedEndings[id] = true;
     }
   }
 

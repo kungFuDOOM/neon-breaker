@@ -1493,6 +1493,20 @@ export class ArcadeRenderer {
     return this.getPortraitDataUrl(fighterId, 'ex');
   }
 
+  /** Loaded fighter art in the given palette, or null while it is still loading. */
+  public getFighterSheet(
+    fighterId: FighterId,
+    key: SpriteSheetKey,
+    palette: PaletteId = 'default',
+  ): SpriteImage | null {
+    return this.getSheetFor(fighterId, key, palette);
+  }
+
+  /** Loaded stage art, or null while it is still loading. */
+  public getStageImage(stageId: StageId): HTMLImageElement | null {
+    return this.stageImages[stageId];
+  }
+
   private getSheet(fighter: FighterState, key: SpriteSheetKey): SpriteImage | null {
     return this.getSheetFor(fighter.fighterId, key, this.palettes[fighter.playerIndex]);
   }

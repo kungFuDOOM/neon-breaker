@@ -5,8 +5,11 @@ import {
   getMasteryRankForClears,
   getNewlyUnlockedTiers,
   getNextMilestoneForClears,
+  getUnlockedEndingCount,
   getUnlockedTiersForClears,
+  isEndingUnlocked,
   isTierUnlockedForClears,
+  markEndingWatched,
   MASTERY_MILESTONES,
   PROGRESS_STORAGE_KEY,
   ProgressStore,
@@ -260,5 +263,76 @@ describe('ProgressStore persistence and mastery tracking', () => {
     expect(reloaded.getNextMilestone('kael')).toBeNull();
     expect(reloaded.getClearedFighters()).toEqual(['kael']);
     expect(formatClearTime(83456)).toBe('1:23.45');
+  });
+});
+
+describe('watched endings', () => {
+  it('saves a watched ending and restores it', () => {
+    const storage = createMemoryStorage();
+    const store = new ProgressStore(storage);
+    expect(store.isEndingUnlocked('nyx')).toBe(false);
+    expect(store.getUnlockedEndingCount()).toBe(0);
+
+    store.markEndingWatched('nyx');
+    store.markEndingWatched('nyx');
+    expect(store.isEndingUnlocked('nyx')).toBe(true);
+    expect(store.getUnlockedEndingCount()).toBe(1);
+
+    const reloaded = new ProgressStore(storage);
+    expect(reloaded.getData().watchedEndings).toEqual({ nyx: true });
+    expect(reloaded.isEndingUnlocked('nyx')).toBe(true);
+    expect(reloaded.isEndingUnlocked('kael')).toBe(false);
+  });
+
+  it('unlocks endings for clears saved before endings were tracked', () => {
+    const legacySave = JSON.stringify({
+      version: 1,
+      arcade: { kael: { clears: 2, bestTimeMs: 90000 }, raja: { clears: 0, bestTimeMs: 0 } },
+      survivalBest: 4,
+    });
+    const store = new ProgressStore(createMemoryStorage({ [PROGRESS_STORAGE_KEY]: legacySave }));
+    expect(store.getData().watchedEndings).toEqual({});
+    expect(store.isEndingUnlocked('kael')).toBe(true);
+    expect(store.isEndingUnlocked('raja')).toBe(false);
+    store.markEndingWatched('hana');
+    store.markEndingWatched('kael');
+    expect(store.getUnlockedEndingCount()).toBe(2);
+    expect(store.getClearCount('kael')).toBe(2);
+    expect(store.getSurvivalBest()).toBe(4);
+  });
+
+  it('keeps only valid watched entries from a damaged save', () => {
+    const damaged = JSON.stringify({
+      version: 1,
+      arcade: {},
+      survivalBest: 0,
+      watchedEndings: { yumi: true, volt: 'yes', gaius: false, nobody: true },
+    });
+    const store = new ProgressStore(createMemoryStorage({ [PROGRESS_STORAGE_KEY]: damaged }));
+    expect(store.getData().watchedEndings).toEqual({ yumi: true });
+    for (const value of ['null', '7', '"kael"']) {
+      const raw = `{"version":1,"arcade":{},"survivalBest":0,"watchedEndings":${value}}`;
+      const other = new ProgressStore(createMemoryStorage({ [PROGRESS_STORAGE_KEY]: raw }));
+      expect(other.getUnlockedEndingCount()).toBe(0);
+    }
+  });
+
+  it('merges endings watched in another tab', () => {
+    const storage = createMemoryStorage();
+    const first = new ProgressStore(storage);
+    const second = new ProgressStore(storage);
+    first.markEndingWatched('kage');
+    second.recordArcadeClear('rexx', 60000);
+    expect(new ProgressStore(storage).getUnlockedEndingCount()).toBe(2);
+  });
+
+  it('pure helpers leave their input alone', () => {
+    const before = new ProgressStore(null).getData();
+    const after = markEndingWatched(before, 'volt');
+    expect(before.watchedEndings).toEqual({});
+    expect(isEndingUnlocked(after, 'volt')).toBe(true);
+    expect(markEndingWatched(after, 'volt')).toBe(after);
+    const full = { ...after, arcade: { kael: { clears: 1, bestTimeMs: 1 }, volt: { clears: 3, bestTimeMs: 1 } } };
+    expect(getUnlockedEndingCount(full)).toBe(2);
   });
 });

@@ -12,7 +12,8 @@ import {
   getFighterDef,
   ROSTER_ORDER,
 } from './engine/fighters';
-import { ARCADE_ENDINGS, pickWinQuote } from './engine/fighterStory';
+import { ARCADE_CUTSCENES } from './engine/cutsceneScripts';
+import { pickWinQuote } from './engine/fighterStory';
 import { syncVolumeSliderVisual } from './engine/hudPolish';
 import { GameMode, GamepadMenuAction, InputManager } from './engine/input';
 import { koFrame, koTimeScale } from './engine/koCinematic';
@@ -60,6 +61,8 @@ import {
 } from './engine/trainingData';
 import { ArcadeEndingScene } from './ui/arcadeEnding';
 import { ArcadeMapScene } from './ui/arcadeMapScene';
+import { CutscenePlayer, playCutsceneSfx } from './ui/cutscenePlayer';
+import { EndingsGallery } from './ui/endingsGallery';
 import {
   ArcadeHud,
   isSoloMode,
@@ -218,6 +221,9 @@ class NeonBreakerApp {
   private travel: ArcadeMapScene | null = null;
   private splash: VsSplash | null = null;
   private ending: ArcadeEndingScene | null = null;
+  /** Ending cutscene: after the final boss, or as a replay over the endings menu. */
+  private cutscene: CutscenePlayer | null = null;
+  private endingsGallery: EndingsGallery | null = null;
 
   /** Online multiplayer UI (lazy-loaded; null while offline play is the only thing running). */
   private onlineHub: {
@@ -297,6 +303,7 @@ class NeonBreakerApp {
       },
       onRestartTutorial: () => this.restartTutorial(),
       onOpenOnline: () => this.openOnline(),
+      onOpenEndings: () => this.openEndings(),
       onBackToTitle: () => this.returnToTitle(),
       onQuitToTitle: () => this.returnToTitle(),
       onSelectMode: (m) => {
@@ -499,6 +506,13 @@ class NeonBreakerApp {
     );
 
     window.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (this.cutscene || this.endingsGallery) {
+        const nav = mapKeyboardEventToMenuAction(e.code);
+        if (!nav) return;
+        e.preventDefault();
+        if (!e.repeat || (nav !== 'confirm' && nav !== 'back')) this.handleMenuAction(nav, 'keyboard');
+        return;
+      }
       if (this.ending) {
         if (e.repeat) return;
         const nav = mapKeyboardEventToMenuAction(e.code);
@@ -574,6 +588,7 @@ class NeonBreakerApp {
     }
 
     this.installArcadeMapDebug();
+    this.installArcadeEndingDebug();
     this.syncUi();
     this.updateViewportAspect();
     this.scheduleViewportAspectSync();
@@ -613,6 +628,25 @@ class NeonBreakerApp {
       this.mountTravel(fight, mount, freeze);
     };
     mount();
+  }
+
+  /**
+   * Test hook: `?debug=arcade-ending[&fighter=<id>][&t=<seconds>]` shows the real ending cutscene
+   * of `fighter`. With `t` it stays on that second; without it the cutscene loops. Inert when the
+   * parameter is absent.
+   */
+  private installArcadeEndingDebug(): void {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get('debug') !== 'arcade-ending') return;
+    const fighterParam = q.get('fighter') as FighterId | null;
+    const fighter =
+      fighterParam && (ROSTER_ORDER as readonly string[]).includes(fighterParam)
+        ? fighterParam
+        : 'kael';
+    const t = Number.parseFloat(q.get('t') ?? '');
+    const freezeAt = Number.isFinite(t) ? t : undefined;
+    const mount = (): void => this.playEnding(fighter, 'default', mount, freezeAt);
+    void this.renderer.preloadAll().then(mount);
   }
 
   private getV3Renderer(): V3RendererMethods {
@@ -1118,7 +1152,16 @@ class NeonBreakerApp {
     }
   }
 
+  /** After the final boss: the winner's cutscene first, then the clear summary. */
   private showArcadeEnding(): void {
+    if (!this.arcadeClear) return;
+    this.playEnding(this.p1Fighter, this.getMatchPalettes()[0], () => {
+      this.progress.markEndingWatched(this.p1Fighter);
+      this.showArcadeSummary();
+    });
+  }
+
+  private showArcadeSummary(): void {
     const result = this.arcadeClear;
     if (!result) return;
     const id = this.p1Fighter;
@@ -1133,7 +1176,6 @@ class NeonBreakerApp {
       portraitSrc: this.getPortraitSrc(id, palette),
       unlockPortraitSrc: unlockedTier ? this.getPortraitSrc(id, unlockedTier) : undefined,
       exPortraitSrc: this.getPortraitSrc(id, 'ex'),
-      ending: ARCADE_ENDINGS[id],
       winQuote: this.winQuote?.text ?? '',
       clearTimeMs: result.timeMs,
       bestTimeMs: result.bestTimeMs,
@@ -1144,11 +1186,85 @@ class NeonBreakerApp {
       clears: result.clears,
       highestNewlyUnlocked: unlockedTier,
       exNewlyUnlocked: result.exNewlyUnlocked,
-      onAdvance: () => this.audio.playUiSelect(),
+      onMove: () => this.audio.playUiSelect(),
+      onRewatch: () => {
+        this.ending?.dispose();
+        this.ending = null;
+        this.audio.playUiConfirm();
+        this.showArcadeEnding();
+      },
       onPlayAgain: () => this.startMatch(),
       onCharacterSelect: () => this.returnToSelect(),
       onMainMenu: () => this.returnToTitle(),
     });
+    this.syncUi();
+  }
+
+  /** Plays a fighter's ending full screen. `freezeAt` holds one exact second for screenshots. */
+  private playEnding(
+    id: FighterId,
+    palette: PaletteId,
+    onComplete: () => void,
+    freezeAt?: number,
+  ): void {
+    this.cutscene?.dispose();
+    this.input.clearAllInputs();
+    this.cutscene = new CutscenePlayer({
+      mount: this.shellEl,
+      script: ARCADE_CUTSCENES[id],
+      palette,
+      assets: this.renderer,
+      portraitSrc: this.getPortraitSrc,
+      freezeAt,
+      onSfx: (sfx) => playCutsceneSfx(this.audio, sfx),
+      onMusic: (track, next) => {
+        this.audio.cueMusicScene(track);
+        if (next) void this.audio.preloadMusic(next);
+      },
+      onComplete: () => {
+        this.cutscene = null;
+        this.input.clearAllInputs();
+        onComplete();
+      },
+    });
+    this.syncUi();
+  }
+
+  // ---------- Endings Replay ----------
+  private openEndings(): void {
+    if (!this.preloadReady || this.endingsGallery) return;
+    this.audio.unlock();
+    this.audio.playUiConfirm();
+    pulseHaptic('select');
+    this.input.clearAllInputs();
+    this.endingsGallery = new EndingsGallery({
+      mount: this.shellEl,
+      entries: ROSTER_ORDER.map((id) => ({
+        fighterId: id,
+        title: ARCADE_CUTSCENES[id].title,
+        unlocked: this.progress.isEndingUnlocked(id),
+        portraitSrc: this.getPortraitSrc(id, 'default'),
+      })),
+      onWatch: (id) => {
+        this.audio.unlock();
+        this.audio.playUiConfirm();
+        this.playEnding(id, this.getSlotPaletteChoice(0, id), () => {
+          this.endingsGallery?.refocus();
+          this.syncUi();
+        });
+      },
+      onMove: () => this.audio.playUiSelect(),
+      onClose: () => this.closeEndings(),
+    });
+  }
+
+  private closeEndings(): void {
+    if (!this.endingsGallery) return;
+    this.audio.playUiSelect();
+    this.endingsGallery.dispose();
+    this.endingsGallery = null;
+    this.input.clearAllInputs();
+    this.menuFocusKey = 'mode:endings';
     this.syncUi();
   }
 
@@ -1288,6 +1404,7 @@ class NeonBreakerApp {
       portraitSrc: this.getPortraitSrc,
       winQuote: this.winQuote,
       survivalBest: this.progress.getSurvivalBest(),
+      unlockedEndings: this.progress.getUnlockedEndingCount(),
       survival: this.getSurvivalUiState(),
       onlineTags: this.onlineFight?.tags,
       onlinePingMs: this.onlineFight ? (this.onlineFight.getPingMs?.() ?? null) : undefined,
@@ -1339,14 +1456,18 @@ class NeonBreakerApp {
   private syncUi(): void {
     if (!this.input || !this.hud) return;
     const inMatch = this.screen === 'playing' || this.screen === 'paused';
-    this.audio.setMusicScene(
-      inMatch && !this.ending ? getStageMusicTrack(this.state.stageId) : 'menu',
-    );
+    // A cutscene picks its own music
+    if (!this.cutscene) {
+      this.audio.setMusicScene(
+        inMatch && !this.ending ? getStageMusicTrack(this.state.stageId) : 'menu',
+      );
+    }
     const snap = this.buildUiSnapshot();
     this.input.setGameplayTouchVisible(
       this.screen === 'playing' &&
         !this.splash &&
         !this.ending &&
+        !this.cutscene &&
         !this.showMoveList &&
         !snap.showMatchEndModal &&
         !this.isTutorialComplete(),
@@ -1530,9 +1651,13 @@ class NeonBreakerApp {
     this.travel?.dispose();
     this.splash?.dispose();
     this.ending?.dispose();
+    this.cutscene?.dispose();
+    this.endingsGallery?.dispose();
     this.travel = null;
     this.splash = null;
     this.ending = null;
+    this.cutscene = null;
+    this.endingsGallery = null;
   }
 
   private launchNextArcadeFight(): void {
@@ -1697,6 +1822,15 @@ class NeonBreakerApp {
   ): boolean {
     if (this.onlineHub) {
       return this.onlineHub.handleGamepadAction(action);
+    }
+    if (this.cutscene) {
+      if (action === 'confirm') this.cutscene.advance();
+      else if (action === 'start' || action === 'back') this.cutscene.skip();
+      return true;
+    }
+    if (this.endingsGallery) {
+      this.endingsGallery.handleAction(action);
+      return true;
     }
     if (this.ending) {
       if (action === 'confirm' || action === 'start') this.ending.advance();
@@ -2056,7 +2190,7 @@ class NeonBreakerApp {
       return;
     }
     if (this.onlineHub) return;
-    if (this.travel || this.splash || this.ending) return;
+    if (this.travel || this.splash || this.ending || this.cutscene || this.endingsGallery) return;
     if (this.showMoveList) {
       this.closeMoveList();
       return;
@@ -2111,7 +2245,7 @@ class NeonBreakerApp {
   }
 
   private stepSimulation(): void {
-    if (this.travel || this.splash || this.ending) return;
+    if (this.travel || this.splash || this.ending || this.cutscene) return;
     if (this.screen === 'title' || this.screen === 'select') {
       this.previewFrame += 1;
       if (this.previewAttackFrames[0] > 0) this.previewAttackFrames[0] -= 1;
@@ -2230,6 +2364,12 @@ class NeonBreakerApp {
     }
     if (steps === MAX_STEPS_PER_FRAME && this.accumulatorMs > STEP_MS) {
       this.accumulatorMs = 0;
+    }
+
+    // A cutscene covers the whole screen and draws itself, so the arena behind it can rest
+    if (this.cutscene) {
+      requestAnimationFrame(this.loop);
+      return;
     }
 
     // Render crisp Canvas + update live HUD bars or live preview canvases

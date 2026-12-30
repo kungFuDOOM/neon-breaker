@@ -324,6 +324,8 @@ export class ArcadeAudio {
   private musicSource: AudioBufferSourceNode | null = null;
   private musicPlayingTrack: MusicTrackId | null = null;
   private musicScene: MusicTrackId = 'menu';
+  /** Track waiting to load before it takes over. */
+  private cuedMusic: MusicTrackId | null = null;
   private ducked = false;
   private suspendedByLifecycle = false;
 
@@ -522,10 +524,33 @@ export class ArcadeAudio {
    * or the current stage track during a match. Safe to call every UI sync.
    */
   public setMusicScene(scene: MusicTrackId): void {
+    this.cuedMusic = null;
     if (scene !== this.musicScene) this.releaseMusicExcept(scene, this.musicScene);
     this.musicScene = scene;
     this.bgmPlaying = true;
     this.refreshMusicPlayback();
+  }
+
+  /**
+   * Switches music as soon as the track has loaded. Until then the current track plays on, so a
+   * story scene never drops into the synth stand-in.
+   */
+  public cueMusicScene(scene: MusicTrackId): void {
+    this.cuedMusic = scene;
+    const load = this.preloadMusic(scene);
+    if (!load) {
+      this.setMusicScene(scene);
+      return;
+    }
+    void load.then(() => {
+      if (this.cuedMusic === scene) this.setMusicScene(scene);
+    });
+  }
+
+  /** Starts loading a track that will be needed soon. */
+  public preloadMusic(track: MusicTrackId): Promise<void> | undefined {
+    this.ensureMusicLoaded(track);
+    return this.musicLoads.get(track);
   }
 
   public resetClutch(): void {

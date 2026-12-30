@@ -60,4 +60,20 @@ describe('menuNav', () => {
     // Down from MOVES -> TRAINING
     expect(findNextIndexByRects(rects, 0, 'down')).toBe(4);
   });
+
+  it('reaches ENDINGS from the title rows around it', () => {
+    const box = (left: number, top: number, width: number): RectLike => ({
+      left, top, width, height: 50, right: left + width, bottom: top + 50,
+    });
+    const rects = [
+      ...[0, 1, 2, 3, 4].map((i) => box(40 + i * 170, 300, 160)), // ARCADE to TRAINING
+      box(40, 360, 330), // 5: TUTORIAL
+      box(380, 360, 330), // 6: ONLINE
+      box(720, 360, 160), // 7: ENDINGS
+    ];
+    expect(findNextIndexByRects(rects, 4, 'down')).toBe(7);
+    expect(findNextIndexByRects(rects, 6, 'right')).toBe(7);
+    expect(findNextIndexByRects(rects, 7, 'left')).toBe(6);
+    expect(findNextIndexByRects(rects, 7, 'up')).toBe(4);
+  });
 });
