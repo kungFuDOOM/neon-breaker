@@ -1,5 +1,6 @@
 // Win quotes and Arcade endings for every fighter.
 
+import { MATCHUP_WIN_QUOTES } from '../content/winQuotes';
 import type { FighterId } from './types';
 
 export interface ArcadeEnding {
@@ -70,51 +71,6 @@ export const WIN_QUOTES: Record<FighterId, readonly string[]> = {
     'I drew once. You should have run twice.',
     'Loser buys the noodles. Those are the rules.',
   ],
-};
-
-/** Lines saved for one particular opponent. */
-const RIVAL_QUOTES: Partial<Record<FighterId, Partial<Record<FighterId, string>>>> = {
-  kael: {
-    yumi: 'All that speed, and you still ran right into my fist.',
-    rexx: 'Two flames, one winner. Yours needs more fuel.',
-    kurogane: 'Your armor remembers a thousand duels. Now it remembers me.',
-  },
-  yumi: {
-    kael: 'Cute campfire, Kael. Try lighting up something that holds still.',
-    kage: 'Hide in any shadow you like. Neon reaches all of them.',
-  },
-  gaius: {
-    volt: 'Good grip, Volt. Mine is older.',
-    raja: 'Your knees are iron, tiger. I am the forge.',
-  },
-  nyx: {
-    volt: 'Raw current, no equation. What a waste of a storm.',
-    hana: 'Absolute zero is only a number, Hana. I have smaller ones.',
-  },
-  kage: {
-    yumi: 'You shine too brightly to survive the night.',
-    kurogane: 'Even a steel ghost casts a shadow. I live in it.',
-  },
-  raja: {
-    gaius: 'The mountain fell. The tiger is still dancing.',
-    kael: 'Strong hands, Kael. Now go find your elbows.',
-  },
-  kurogane: {
-    rexx: 'You carry a ronin\'s name. I carry a ronin\'s grave.',
-    kael: 'A spark, before the eclipse.',
-  },
-  volt: {
-    gaius: "Iron Oni, meet lightning rod. Oh wait, that's you.",
-    nyx: 'You did the math. I did the smashing.',
-  },
-  hana: {
-    kael: 'Every fire burns down to quiet ash. Breathe, Kael.',
-    rexx: 'The sun sets early in the glacier, ronin.',
-  },
-  rexx: {
-    hana: 'Told you, lotus. Everything thaws eventually.',
-    kurogane: 'You forgot what the sword was for, old ghost. I did not.',
-  },
 };
 
 export const ARCADE_ENDINGS: Record<FighterId, ArcadeEnding> = {
@@ -200,12 +156,27 @@ export const ARCADE_ENDINGS: Record<FighterId, ArcadeEnding> = {
   },
 };
 
-/** Chooses the winner's line. The same arguments always give the same line. */
-export function pickWinQuote(winner: FighterId, loser: FighterId, seed: number): string {
+export type MatchupQuoteLookup = Partial<
+  Record<FighterId, Partial<Record<FighterId, string>>>
+>;
+
+/** Chooses the winner's line. Non-mirror matchups use the dedicated line; mirrors and missing entries fall back to generic quotes. */
+export function pickWinQuote(
+  winner: FighterId,
+  loser: FighterId,
+  seed: number,
+  matchupQuotes: MatchupQuoteLookup = MATCHUP_WIN_QUOTES,
+): string {
+  if (winner !== loser && Object.prototype.hasOwnProperty.call(matchupQuotes, winner)) {
+    const byLoser = matchupQuotes[winner];
+    if (byLoser && Object.prototype.hasOwnProperty.call(byLoser, loser)) {
+      const matchup = byLoser[loser];
+      if (typeof matchup === 'string' && matchup.trim().length > 0) {
+        return matchup;
+      }
+    }
+  }
   const whole = Number.isFinite(seed) ? Math.abs(Math.trunc(seed)) : 0;
-  // A line written for this rival comes up every other time.
-  const rival = RIVAL_QUOTES[winner]?.[loser];
-  if (rival && whole % 2 === 0) return rival;
   const pool = WIN_QUOTES[winner];
-  return pool[Math.floor(whole / 2) % pool.length];
+  return pool[whole % pool.length];
 }
