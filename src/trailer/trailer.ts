@@ -13,22 +13,33 @@
 import '../style.css';
 import '@fontsource/anton/400.css';
 import '@fontsource/press-start-2p/400.css';
+import antonUrl from '@fontsource/anton/files/anton-latin-400-normal.woff2?url';
 import { AiDifficulty, AiState, computeAiInput, createAiState } from '../engine/ai';
 import { ArcadeAudio, SFX_CLIP_KEYS } from '../engine/audio';
 import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
 import { createGameState, stepGame } from '../engine/combat';
 import { getFighterDef, ROSTER_ORDER } from '../engine/fighters';
+import { ARCADE_ENDINGS } from '../engine/fighterStory';
+import { koFrame, koTimeScale } from '../engine/koCinematic';
+import { getFighterPalette, PaletteId } from '../engine/palettes';
+import { MASTERY_MILESTONES } from '../engine/progress';
 import { ArcadeRenderer } from '../engine/renderer';
+import { createTrainingTracker, stepTrainingTracker, TrainingTracker } from '../engine/trainingData';
 import { getStageDef } from '../engine/stages';
 import {
   createEmptyInput,
   FighterId,
+  GameMode,
   GameState,
+  InputState,
   MAX_SUPER_METER,
   PlayerIndex,
   StageId,
 } from '../engine/types';
-import { ArcadeHud, HudCallbacks, UiConfigSnapshot } from '../ui/hud';
+import { ArcadeEndingScene } from '../ui/arcadeEnding';
+import { ArcadeHud, HudCallbacks, SurvivalUiState, UiConfigSnapshot } from '../ui/hud';
+import { VsSplash } from '../ui/vsSplash';
+import { COMPARE_SCENES } from './compareScenes';
 
 // ---------------------------------------------------------------------------
 // Timeline constants
@@ -53,9 +64,9 @@ const T_END = bt(52);
  * Which edit to build: 'launch' (the 27s hype cut on neo-tokyo.mp3) or 'gameplay'
  * (the ~51s follow-up on shibuya.mp3 built from longer fight takes and split screens).
  */
-type CutId = 'launch' | 'gameplay' | 'challengers' | 'online';
+type CutId = 'launch' | 'gameplay' | 'challengers' | 'online' | 'update';
 const CUT_PARAM = new URLSearchParams(location.search).get('cut');
-const CUT: CutId = CUT_PARAM === 'gameplay' || CUT_PARAM === 'challengers' || CUT_PARAM === 'online' ? CUT_PARAM : 'launch';
+const CUT: CutId = CUT_PARAM === 'gameplay' || CUT_PARAM === 'challengers' || CUT_PARAM === 'online' || CUT_PARAM === 'update' ? CUT_PARAM : 'launch';
 
 /** Where the end card sends people. */
 const SITE_URL = 'NEONBREAKER.XYZ';
@@ -94,10 +105,26 @@ const O_T_KO = ob(80);
 const O_T_LOGO = ob(84);
 const O_T_END = O_T_LOGO + 6.4;
 
+// Update cut: two of the game's new stage themes, both on an exact grid from 0s. foundry-turbine.mp3
+// (155 BPM) comes in on its two-bar break and drops at bar 24; crimson-citadel.mp3 (150 BPM) takes
+// over for Survival.
+const U_BEAT = 60 / 155;
+const U_DROP = 24 * 4 * U_BEAT;
+const U_T_DROP = 8 * U_BEAT;
+const ub = (n: number): number => U_T_DROP + n * U_BEAT;
+const V_BEAT = 60 / 150;
+const V_FROM = 32 * 4 * V_BEAT;
+const V_LOGO_FROM = 40 * 4 * V_BEAT;
+const U_T_SPLICE = ub(68);
+const vb = (n: number): number => U_T_SPLICE + n * V_BEAT;
+const U_T_KO = vb(22);
+const U_T_LOGO = vb(29);
+const U_T_END = U_T_LOGO + 6.6;
+
 /** The three fighters the challengers cut reveals, in reveal order. */
 const NEW_FIGHTERS: FighterId[] = ['volt', 'hana', 'rexx'];
 
-const DURATION = CUT === 'gameplay' ? G_T_END : CUT === 'challengers' ? C_T_END : CUT === 'online' ? O_T_END : T_END;
+const DURATION = CUT === 'gameplay' ? G_T_END : CUT === 'challengers' ? C_T_END : CUT === 'online' ? O_T_END : CUT === 'update' ? U_T_END : T_END;
 const TOTAL_FRAMES = Math.round(DURATION * OUT_FPS);
 const AUDIO_RATE = 48000;
 
@@ -157,10 +184,14 @@ const hud = new ArcadeHud(
   hudCallbacks,
 );
 
-function hudSnapshot(state: GameState, boss: boolean): UiConfigSnapshot {
+const portraitSrc = (id: FighterId, palette: PaletteId): string =>
+  renderer.getPortraitDataUrl(id, palette) ?? `${BASE}sprites/${id}/portrait.png?v=${SPRITE_ASSET_VERSION}`;
+
+function hudSnapshot(state: GameState, boss: boolean, cfg?: MatchCfg, tracker?: TrainingTracker): UiConfigSnapshot {
+  const training = cfg?.mode === 'training';
   return {
     screen: 'playing',
-    mode: 'vsCpu',
+    mode: cfg?.mode ?? 'vsCpu',
     difficulty: 'hard',
     p1Fighter: state.fighters[0].fighterId,
     p2Fighter: state.fighters[1].fighterId,
@@ -184,7 +215,24 @@ function hudSnapshot(state: GameState, boss: boolean): UiConfigSnapshot {
     controlsCollapsed: true,
     gamepadConnectedCount: 0,
     debugHitboxes: false,
-    dummyGuardEnabled: false,
+    dummyGuardMode: 'off',
+    showFrameData: training,
+    showInputHistory: training,
+    showComboTrials: training,
+    trainingTracker: tracker,
+    activeInputDevice: 'keyboard',
+    sfxVolume: 1,
+    musicVolume: 1,
+    showSettings: false,
+    tutorial: null,
+    palettes: cfg?.palettes ?? ['default', 'default'],
+    clearedFighters: [],
+    clearCounts: {},
+    bestClearTimes: {},
+    portraitSrc,
+    winQuote: null,
+    survivalBest: cfg?.survival?.best ?? 0,
+    survival: cfg?.survival ?? null,
     showMoveList: false,
     moveListTab: 0,
     moveListFighter: state.fighters[0].fighterId,
@@ -249,6 +297,7 @@ let allowedAnnouncer: ReadonlySet<AnnouncerKey> = new Set();
 let gameSfxOn = false;
 const announcerBuffers = new Map<AnnouncerKey, AudioBuffer>();
 let musicBuffer: AudioBuffer | null = null;
+let musicBufferB: AudioBuffer | null = null;
 
 async function initAudio(): Promise<void> {
   gameAudio.setBgmEnabled(false);
@@ -275,6 +324,10 @@ async function initAudio(): Promise<void> {
     keys.map(async (k) => announcerBuffers.set(k, await decode(`${BASE}audio/announcer/${k}.mp3`))),
   );
   musicBuffer = await decode(`${BASE}audio/music/${CUT === 'gameplay' || CUT === 'online' ? 'shibuya' : 'neo-tokyo'}.mp3`);
+  if (CUT === 'update') {
+    musicBuffer = await decode(`${BASE}audio/music/foundry-turbine.mp3`);
+    musicBufferB = await decode(`${BASE}audio/music/crimson-citadel.mp3`);
+  }
   if (CUT === 'challengers') await document.fonts.ready;
 
   const t0 = performance.now();
@@ -284,6 +337,7 @@ async function initAudio(): Promise<void> {
   if (CUT === 'gameplay') scheduleGameplayMusic();
   else if (CUT === 'challengers') scheduleChallengerMusic();
   else if (CUT === 'online') scheduleOnlineMusic();
+  else if (CUT === 'update') scheduleUpdateMusic();
   else scheduleMusic();
 }
 
@@ -557,6 +611,60 @@ function scheduleOnlineMusic(): void {
   subBoom(O_T_LOGO, 1.0, 120, 26, 2.2);
 }
 
+function scheduleUpdateMusic(): void {
+  if (!musicBuffer || !musicBufferB) return;
+  musicFilter.frequency.value = 20000;
+  const play = (buf: AudioBuffer, at: number, offset: number, stopAt: number) => {
+    const src = actx.createBufferSource();
+    src.buffer = buf;
+    src.connect(musicGain);
+    src.start(at, offset);
+    src.stop(stopAt);
+  };
+  play(musicBuffer, 0, U_DROP - U_T_DROP, U_T_SPLICE + 0.02);
+  play(musicBufferB, U_T_SPLICE, V_FROM, U_T_KO + 0.06);
+  play(musicBufferB, U_T_LOGO, V_LOGO_FROM, U_T_END + 1);
+  const B_LEVEL = MUSIC_LEVEL * 1.15;
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL, 0);
+  musicGain.gain.setValueAtTime(MUSIC_LEVEL, U_T_SPLICE - 0.01);
+  musicGain.gain.linearRampToValueAtTime(B_LEVEL, U_T_SPLICE);
+  musicGain.gain.setValueAtTime(B_LEVEL, U_T_KO - 0.01);
+  musicGain.gain.linearRampToValueAtTime(0, U_T_KO + 0.05);
+  musicGain.gain.setValueAtTime(0, U_T_LOGO - 0.01);
+  musicGain.gain.linearRampToValueAtTime(B_LEVEL, U_T_LOGO + 0.02);
+  musicGain.gain.setValueAtTime(B_LEVEL, U_T_END - 2.2);
+  musicGain.gain.linearRampToValueAtTime(0, U_T_END);
+
+  const slam = (at: number, gain = 0.6) => {
+    stinger('hit_heavy', at, { gain, rate: 0.9 });
+    subBoom(at, gain * 0.8, 95, 32, 0.7);
+  };
+  const big = (at: number) => {
+    stinger('ko_impact', at, { gain: 0.9 });
+    subBoom(at, 0.95, 115, 28, 1.3);
+  };
+  // THE / BIGGEST / UPDATE / YET
+  for (const n of [-8, -6, -4, -2]) slam(ub(n), 0.8);
+  riser(ub(-4), U_T_DROP, 0.16);
+  // Chapter slams: throws, Nyx, outfits
+  for (const n of [0, 22, 34]) big(ub(n));
+  // Outfit tiers climb in pitch up to gold, then the gold line-up
+  for (let k = 0; k < 5; k++) stinger('ex_flash', ub(36 + k * 2), { gain: 0.55 + k * 0.1, rate: 0.85 + k * 0.12 });
+  slam(ub(44), 0.8);
+  big(ub(46));
+  for (const n of [54, 58, 62]) slam(ub(n), 0.6);
+  // Survival
+  big(vb(0));
+  for (const n of [2, 4, 6]) slam(vb(n), 0.6);
+  stinger('super_flash', vb(8), { gain: 0.9 });
+  slam(vb(8) + 0.2, 0.9);
+  stinger('ko_impact', U_T_KO, { gain: 1.0, rate: 0.8 });
+  subBoom(U_T_KO, 1.0, 80, 24, 2.6);
+  riser(U_T_LOGO - 0.9, U_T_LOGO, 0.16);
+  stinger('ex_flash', U_T_LOGO, { gain: 0.9 });
+  big(U_T_LOGO);
+}
+
 /** Beats (from the drop) that get a full-screen word slam. */
 const WORD_BEATS = [6, 11, 14, 17];
 
@@ -568,7 +676,7 @@ type Want =
   | { kind: 'combo'; min: number; owner?: PlayerIndex }
   | { kind: 'callout'; text: string }
   | { kind: 'superHit'; owner: PlayerIndex; minDamage: number }
-  | { kind: 'superKo'; owner: PlayerIndex };
+  | { kind: 'superKo'; owner: PlayerIndex; /** Most frames from super start to the K.O. */ within?: number };
 
 interface MatchCfg {
   p1: FighterId;
@@ -581,28 +689,40 @@ interface MatchCfg {
   idle?: boolean;
   /** Start on the real "ROUND 1 -> FIGHT!" intro instead of mid-fight. */
   intro?: boolean;
+  mode?: GameMode;
+  /** Mastery outfits worn by [P1, P2]. */
+  palettes?: [PaletteId, PaletteId];
+  survival?: SurvivalUiState;
+  /** Scripted take: starting positions and player 1's buttons by frame. Player 2 stands still. */
+  x?: [number, number];
+  script?: Array<[number, keyof InputState]>;
 }
 
 class Match {
   state: GameState;
   private ai: [AiState, AiState];
+  tracker?: TrainingTracker;
   constructor(
     private cfg: MatchCfg,
     seed: number,
   ) {
-    this.state = createGameState(cfg.p1, cfg.p2, { skipIntro: !cfg.intro, mode: 'vsCpu', stageId: cfg.stage });
+    this.state = createGameState(cfg.p1, cfg.p2, { skipIntro: !cfg.intro, mode: cfg.mode ?? 'vsCpu', stageId: cfg.stage });
+    if (cfg.mode === 'training') this.tracker = createTrainingTracker(cfg.p1);
     const [d0, d1] = cfg.diff ?? ['hard', 'hard'];
     this.ai = [createAiState(d0, (seed * 2654435761) >>> 0), createAiState(d1, (seed * 40503 + 977) >>> 0)];
     for (const i of [0, 1] as const) {
       const f = this.state.fighters[i];
       if (cfg.hp) f.health = Math.min(f.maxHealth, cfg.hp[i]);
       if (cfg.meter) f.superMeter = cfg.meter[i];
+      if (cfg.x) f.x = cfg.x[i];
     }
   }
   step(): void {
     const s = this.state;
     const inputs = [createEmptyInput(), createEmptyInput()] as [ReturnType<typeof createEmptyInput>, ReturnType<typeof createEmptyInput>];
-    if (!this.cfg.idle && s.phase === 'fighting') {
+    if (this.cfg.script) {
+      for (const [at, button] of this.cfg.script) if (s.frame === at || s.frame === at + 1) inputs[0][button] = true;
+    } else if (!this.cfg.idle && s.phase === 'fighting') {
       inputs[0] = computeAiInput(s, 0, this.ai[0]);
       inputs[1] = computeAiInput(s, 1, this.ai[1]);
       const o = this.cfg.forceSuper;
@@ -620,6 +740,7 @@ class Match {
       }
     }
     stepGame(s, inputs);
+    if (this.tracker) stepTrainingTracker(this.tracker, s, inputs[0]);
   }
 }
 
@@ -653,10 +774,10 @@ function searchMoment(cfg: MatchCfg, want: Want, seedBase: number, minFrame = 40
         const victim = s.fighters[1 - pendingSuper.owner];
         const age = f - pendingSuper.frame;
         if (want.kind === 'superKo' && pendingSuper.owner === want.owner && f >= minFrame) {
-          if (victim.health <= 0 && age < 260) return { seed, frame: f };
+          if (victim.health <= 0 && age < (want.within ?? 260)) return { seed, frame: f };
         }
         if (pendingSuper.owner === want.owner && pendingSuper.frame >= minFrame) {
-          if (want.kind === 'superKo' && victim.health <= 0 && age < 260) {
+          if (want.kind === 'superKo' && victim.health <= 0 && age < (want.within ?? 260)) {
             return { seed, frame: f };
           }
           if (want.kind === 'superHit' && age === 150) {
@@ -858,6 +979,8 @@ interface GameShot extends ShotBase {
   tint?: string;
   /** Hide the in-game round banner (K.O. / WINS) so the trailer's own slam owns the moment. */
   hideBanner?: boolean;
+  /** Play the K.O. at the game's own slow-motion pace. */
+  koCinema?: boolean;
 }
 
 interface CardShot extends ShotBase {
@@ -886,7 +1009,23 @@ interface SplitShot extends ShotBase {
   overlay?: (tl: number, dur: number) => void;
 }
 
-type Shot = GameShot | CardShot | SplitShot;
+/** The same scripted scene in the old build (captured frames) and the current one (live), side by side. */
+interface CompareShot extends ShotBase {
+  kind: 'compare';
+  scene: number;
+  zoom?: number;
+  overlay?: (tl: number, dur: number) => void;
+}
+
+/** One of the game's real DOM screens, with its CSS animations driven by the trailer clock. */
+interface DomShot extends ShotBase {
+  kind: 'dom';
+  mount: (host: HTMLElement) => (tl: number) => void;
+  scale?: number;
+  overlay?: (tl: number, dur: number) => void;
+}
+
+type Shot = GameShot | CardShot | SplitShot | CompareShot | DomShot;
 
 interface LiveGame {
   match: Match;
@@ -918,8 +1057,8 @@ function drawCover(img: HTMLImageElement, zoom: number, panX: number, alpha: num
   fx.restore();
 }
 
-function drawFighterBig(id: FighterId, facing: 1 | -1, frame: number, anim: 'idle' | 'attack', cx: number, footY: number, scale: number, alpha = 1): void {
-  renderer.renderFighterPreview(previewCanvas, id, facing, frame, anim);
+function drawFighterBig(id: FighterId, facing: 1 | -1, frame: number, anim: 'idle' | 'attack', cx: number, footY: number, scale: number, alpha = 1, palette: PaletteId = 'default'): void {
+  renderer.renderFighterPreview(previewCanvas, id, facing, frame, anim, palette);
   const dw = previewCanvas.width * scale;
   const dh = previewCanvas.height * scale;
   fx.save();
@@ -2354,6 +2493,487 @@ function buildOnlineShots(): Shot[] {
   return shots;
 }
 
+// ---- Update cut ----------------------------------------------------------------
+
+const beforeFrames: HTMLImageElement[][] = [];
+async function loadBeforeFrames(): Promise<void> {
+  try {
+    for (let k = 0; k < COMPARE_SCENES.length; k++) {
+      beforeFrames.push(
+        await Promise.all(
+          Array.from({ length: COMPARE_SCENES[k].frames }, (_, i) =>
+            loadImage(`${BASE}trailer-out/before/${k}/${String(i).padStart(3, '0')}.webp`),
+          ),
+        ),
+      );
+    }
+  } catch (e) {
+    throw new Error(`Old-build frames missing: run "node scripts/capture-before.mjs" first (${String(e)})`);
+  }
+}
+
+function drawCompare(shot: CompareShot, tl: number, dur: number): void {
+  const scene = COMPARE_SCENES[shot.scene];
+  const lp = livePanels[0];
+  lp.r.render(lp.match.state);
+  const frames = beforeFrames[shot.scene];
+  const old = frames[Math.min(frames.length - 1, Math.floor(tl * OUT_FPS + 0.01))];
+  const sc = 2 * (shot.zoom ?? 1.3);
+  const accent = getFighterDef(scene.p1).accentColor;
+  const sides: Array<{ img: CanvasImageSource; g: { poly: Pt[]; center: Pt }; label: string; color: string }> = [
+    { img: old, g: panelPolys('diag2')[0], label: 'BEFORE', color: '#9aa7c7' },
+    { img: lp.canvas, g: panelPolys('diag2')[1], label: 'NOW', color: accent },
+  ];
+  sides.forEach(({ img, g, label, color }, k) => {
+    fx.save();
+    tracePoly(g.poly);
+    fx.clip();
+    fx.imageSmoothingEnabled = false;
+    fx.drawImage(img, g.center[0] - 480 * sc, Math.max(H - 540 * sc, H * 0.6 - 370 * sc), 960 * sc, 540 * sc);
+    const shade = fx.createLinearGradient(0, H - 300, 0, H);
+    shade.addColorStop(0, 'rgba(0,0,0,0)');
+    shade.addColorStop(1, 'rgba(0,0,0,0.8)');
+    fx.fillStyle = shade;
+    fx.fillRect(0, H - 300, W, 300);
+    const inT = easeOutExpo(clamp01((tl - k * 0.12) / 0.16));
+    headline(label, k === 0 ? 70 : W - 70, H - 105, k === 0 ? 130 : 170, {
+      align: k === 0 ? 'left' : 'right',
+      fill: k === 0 ? '#c3cce0' : '#ffffff',
+      glow: k === 0 ? undefined : color,
+      stroke: 'rgba(0,0,0,0.6)',
+      alpha: inT,
+      split: lerp(24, 3, inT),
+    });
+    fx.restore();
+  });
+  fx.save();
+  fx.strokeStyle = '#ffffff';
+  fx.lineWidth = 10;
+  fx.shadowColor = accent;
+  fx.shadowBlur = 26;
+  fx.beginPath();
+  fx.moveTo(W * 0.6, -20);
+  fx.lineTo(W * 0.4, H + 20);
+  fx.stroke();
+  fx.restore();
+  vignette(0.35);
+  scanlines(0.05);
+  shot.overlay?.(tl, dur);
+  flash('#ffffff', 0.85 - clamp01(tl / 0.09) * 0.85);
+}
+
+/** Big name and small caption across the bottom of a gameplay shot. */
+function lowerThird(name: string, caption: string, color: string, tl: number, left: boolean, size = 170): void {
+  const g = fx.createLinearGradient(0, H - 340, 0, H);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.85)');
+  fx.fillStyle = g;
+  fx.fillRect(0, H - 340, W, 340);
+  const inT = easeOutExpo(clamp01(tl / 0.14));
+  const x = left ? 80 : W - 80;
+  const off = (left ? -1 : 1) * (1 - inT) * 600;
+  headline(name, x + off, H - 150, size, { align: left ? 'left' : 'right', fill: '#ffffff', glow: color, stroke: 'rgba(0,0,0,0.7)', split: lerp(28, 4, inT) });
+  fx.save();
+  setFont(38, 400, MONO);
+  spaced(6);
+  fx.textAlign = left ? 'left' : 'right';
+  fx.fillStyle = color;
+  fx.shadowColor = '#000';
+  fx.shadowBlur = 12;
+  fx.fillText(caption, x + off * 0.5, H - 36);
+  fx.restore();
+}
+
+/** One fighter climbs through all five mastery outfits, two beats each. */
+function outfitCard(id: FighterId, step: number) {
+  return (tl: number): void => {
+    const k = Math.min(MASTERY_MILESTONES.length - 1, Math.floor(tl / step + 1e-6));
+    const kk = tl - k * step;
+    const tier = MASTERY_MILESTONES[k];
+    const look = getFighterPalette(id, tier.paletteId);
+    const def = getFighterDef(id);
+    fx.fillStyle = '#04060e';
+    fx.fillRect(0, 0, W, H);
+    const img = stageImages.get(def.homeStageId);
+    if (img) drawCover(img, 1.1 + tl * 0.02, tl * -20, 0.35);
+    const wash = fx.createLinearGradient(0, 0, W, 0);
+    wash.addColorStop(0, hexA(look.accentColor, 0.55));
+    wash.addColorStop(0.6, 'rgba(4,6,14,0.5)');
+    wash.addColorStop(1, 'rgba(4,6,14,0.9)');
+    fx.fillStyle = wash;
+    fx.fillRect(0, 0, W, H);
+    fx.save();
+    fx.translate(540, 0);
+    fx.transform(1, 0, -0.35, 1, 0, 0);
+    fx.fillStyle = hexA(look.accentColor, 0.3);
+    fx.fillRect(-270, 0, 540, H);
+    fx.fillStyle = look.accentColor;
+    fx.fillRect(-290, 0, 8, H);
+    fx.fillRect(282, 0, 5, H);
+    fx.restore();
+    speedLines(k + 90, tl, look.accentColor, 0.5, 1, 26);
+    const pop = 1 + (1 - easeOutExpo(clamp01(kk / 0.15))) * 0.12;
+    drawFighterBig(id, 1, Math.floor(tl * 60) + 20, 'idle', 540, H - 40, 3.2 * pop, 1, tier.paletteId);
+
+    // Ladder on the right: reached tiers light up
+    const inT = easeOutExpo(clamp01(kk / 0.16));
+    setFont(128);
+    spaced(0);
+    const nameSize = 128 * Math.min(1, 820 / fx.measureText(look.name).width);
+    headline(look.name, 960 + (1 - inT) * 260, 250, nameSize, { align: 'left', fill: '#ffffff', glow: look.accentColor, stroke: 'rgba(0,0,0,0.6)', alpha: inT * 1.3, split: lerp(26, 3, inT) });
+    MASTERY_MILESTONES.forEach((m, i) => {
+      const on = i <= k;
+      const c = getFighterPalette(id, m.paletteId).accentColor;
+      const y = 420 + i * 116;
+      fx.save();
+      fx.translate(960, y);
+      fx.transform(1, 0, -0.3, 1, 0, 0);
+      fx.fillStyle = on ? hexA(c, i === k ? 0.42 : 0.18) : 'rgba(10,14,30,0.7)';
+      fx.fillRect(0, -46, 860, 92);
+      fx.fillStyle = on ? c : 'rgba(255,255,255,0.15)';
+      fx.fillRect(0, -46, 12, 92);
+      fx.restore();
+      headline(m.requiredClears === 0 ? 'DEFAULT' : m.title, 1000, y, 60, { align: 'left', fill: on ? '#ffffff' : 'rgba(255,255,255,0.3)', skew: -0.12, glow: i === k ? c : undefined });
+      fx.save();
+      setFont(28, 400, MONO);
+      spaced(3);
+      fx.textAlign = 'right';
+      fx.textBaseline = 'middle';
+      fx.fillStyle = on ? c : 'rgba(255,255,255,0.3)';
+      const n = m.requiredClears;
+      fx.fillText(n === 0 ? 'START' : `${n} CLEAR${n === 1 ? '' : 'S'}`, 1790, y + 2);
+      fx.restore();
+    });
+    scanlines(0.06);
+    vignette(0.45);
+    flash(k === 4 ? '#ffe9a0' : '#ffffff', 0.85 - clamp01(kk / 0.12) * 0.85);
+  };
+}
+
+/** All ten fighters in gold, popping in one after another. */
+function goldLineup(tl: number): void {
+  const bg = fx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#120b02');
+  bg.addColorStop(0.65, '#4a3206');
+  bg.addColorStop(1, '#0a0601');
+  fx.fillStyle = bg;
+  fx.fillRect(0, 0, W, H);
+  speedLines(131, tl, '#ffd84d', 0.5, 1, 30);
+  const back = ROSTER_ORDER.slice(5);
+  const front = ROSTER_ORDER.slice(0, 5);
+  const row = (ids: FighterId[], first: number, footY: number, scale: number, x0: number, dx: number) =>
+    ids.forEach((id, i) => {
+      const at = (first + i) * 0.055;
+      if (tl < at) return;
+      const pop = easeOutExpo(clamp01((tl - at) / 0.16));
+      drawFighterBig(id, i < 3 ? 1 : -1, Math.floor(tl * 60) + i * 13, 'idle', x0 + i * dx, footY + (1 - pop) * 160, scale, pop, 'gold');
+    });
+  row(back, 5, 640, 1.5, 230, 365);
+  row(front, 0, 925, 1.75, 200, 380);
+  const shade = fx.createLinearGradient(0, H - 260, 0, H);
+  shade.addColorStop(0, 'rgba(0,0,0,0)');
+  shade.addColorStop(1, 'rgba(0,0,0,0.9)');
+  fx.fillStyle = shade;
+  fx.fillRect(0, H - 260, W, 260);
+  headline('ALL 10. SOLID GOLD.', W / 2, H - 90, 130, { fill: '#ffffff', glow: '#ffb700', stroke: 'rgba(60,30,0,0.8)', spacing: 4, alpha: clamp01(tl / 0.15), scale: lerp(1.4, 1, easeOutExpo(clamp01(tl / 0.2))) });
+  scanlines(0.05);
+  vignette(0.4);
+  flash('#ffe9a0', 0.9 - clamp01(tl / 0.12) * 0.9);
+}
+
+const domHost = document.createElement('div');
+domHost.id = 'dom-host';
+document.body.appendChild(domHost);
+
+function endingShot(n0: number, n1: number, id: FighterId): DomShot {
+  return {
+    kind: 'dom',
+    start: ub(n0),
+    end: ub(n1),
+    scale: 1.75,
+    mount: (host) => {
+      const scene = new ArcadeEndingScene({
+        mount: host,
+        fighterId: id,
+        palette: 'default',
+        portraitSrc: portraitSrc(id, 'default'),
+        ending: ARCADE_ENDINGS[id],
+        winQuote: '',
+        clearTimeMs: 0,
+        bestTimeMs: 0,
+        isNewBestTime: false,
+        roundsWon: 0,
+        roundsLost: 0,
+        stagesCleared: 0,
+        clears: 0,
+        onPlayAgain: noop,
+        onCharacterSelect: noop,
+        onMainMenu: noop,
+      });
+      let turned = false;
+      return (tl) => {
+        if (!turned && tl >= (ub(n1) - ub(n0)) / 2) {
+          turned = true;
+          scene.advance();
+        }
+      };
+    },
+    overlay: (tl) => {
+      vignette(0.35);
+      scanlines(0.05);
+      topSlab('10 STORY ENDINGS', getFighterDef(id).accentColor, tl + (n0 > 54 ? 1 : 0));
+      flash('#ffffff', 0.8 - clamp01(tl / 0.1) * 0.8);
+    },
+  };
+}
+
+function buildUpdateShots(): Shot[] {
+  const shots: Shot[] = [];
+  const grit = () => {
+    vignette(0.4);
+    scanlines(0.05);
+  };
+  const word = (start: number, end: number, text: string, color: string, sub: string) =>
+    shots.push({ kind: 'card', start, end, draw: wordCard(text, color, sub) });
+
+  // ---- THE / BIGGEST / UPDATE / YET over fights in the new outfits ----
+  const open: Array<[string, FighterId, FighterId, StageId, [PaletteId, PaletteId]]> = [
+    ['THE', 'kurogane', 'kael', 'crimson_citadel', ['gold', 'apex']],
+    ['BIGGEST', 'yumi', 'raja', 'shibuya_skyrail', ['ex', 'overdrive']],
+    ['UPDATE', 'hana', 'volt', 'glacier_sanctum', ['apex', 'gold']],
+    ['YET', 'rexx', 'kage', 'kyoto_night_market', ['gold', 'ex']],
+  ];
+  open.forEach(([text, p1, p2, stage, palettes], k) =>
+    shots.push({
+      kind: 'game',
+      start: ub(-8 + k * 2),
+      end: ub(-6 + k * 2),
+      match: { p1, p2, stage, palettes, meter: [80, 60], diff: ['hard', 'easy'] },
+      seed: 5001 + k * 50,
+      want: { kind: 'combo', min: 3, owner: 0 },
+      eventAt: ub(-8 + k * 2) + 0.12,
+      hud: false,
+      sfx: true,
+      cutFlash: k > 0,
+      cam: { zoom: (tl) => 1.25 + tl * 0.12, focus: 'mid' },
+      overlay: (tl) => {
+        grit();
+        const inT = easeOutExpo(clamp01(tl / 0.12));
+        headline(text, W / 2, H / 2, 380, { fill: '#ffffff', scale: lerp(1.7, 1, inT) + tl * 0.08, split: lerp(34, 6, inT), stroke: 'rgba(0,0,0,0.65)', glow: getFighterPalette(p1, palettes[0]).accentColor });
+      },
+    }),
+  );
+
+  // ---- Throws: old vs new, then six more ----
+  word(ub(0), ub(2), 'NEW THROWS', '#ff264d', 'REBUILT FOR ALL 10 FIGHTERS');
+  shots.push({ kind: 'compare', start: ub(2), end: ub(6), scene: 0 });
+  shots.push({ kind: 'compare', start: ub(6), end: ub(10), scene: 1 });
+  const throwers: Array<[FighterId, FighterId]> = [
+    ['volt', 'gaius'],
+    ['yumi', 'rexx'],
+    ['raja', 'kael'],
+    ['hana', 'kage'],
+    ['rexx', 'volt'],
+    ['kurogane', 'yumi'],
+  ];
+  throwers.forEach(([id, rival], k) => {
+    const def = getFighterDef(id);
+    shots.push({
+      kind: 'game',
+      start: ub(10 + k * 2),
+      end: ub(12 + k * 2),
+      match: { p1: id, p2: rival, stage: def.homeStageId, x: [440, 520], script: [[40, 'throwBtn']] },
+      seed: 1,
+      warmup: 46,
+      hud: false,
+      sfx: true,
+      cutFlash: true,
+      cam: { zoom: (tl) => 1.35 + tl * 0.08, focus: 'mid', anchorY: 0.5 },
+      overlay: (tl) => {
+        grit();
+        lowerThird(def.moves.throw?.name?.toUpperCase() ?? '', def.name, def.accentColor, tl, k % 2 === 0, 150);
+      },
+    });
+  });
+
+  // ---- NYX ----
+  word(ub(22), ub(24), 'NYX REBORN', '#c04dff', 'STARBLADE DUELIST');
+  shots.push({
+    kind: 'game',
+    start: ub(24),
+    end: ub(28),
+    match: { p1: 'nyx', p2: 'raja', stage: 'astral_observatory', meter: [80, 20], diff: ['hard', 'easy'] },
+    seed: 5301,
+    want: { kind: 'combo', min: 5, owner: 0 },
+    eventAt: ub(24) + 0.15,
+    hud: false,
+    sfx: true,
+    cutFlash: true,
+    cam: { zoom: (tl) => 1.22 + tl * 0.06, focus: 'mid', anchorY: 0.48 },
+    overlay: (tl) => {
+      grit();
+      lowerThird('NYX', 'ALL-NEW SPECIALS + SUPER', '#c04dff', tl, true);
+    },
+  });
+  shots.push({ kind: 'compare', start: ub(28), end: ub(34), scene: 2, zoom: 1.2 });
+
+  // ---- Mastery outfits ----
+  word(ub(34), ub(36), '40 OUTFITS', '#ffb52e', 'CLEAR ARCADE MODE. UNLOCK THEM ALL.');
+  shots.push({ kind: 'card', start: ub(36), end: ub(46), draw: outfitCard('kael', 2 * U_BEAT) });
+  shots.push({ kind: 'card', start: ub(46), end: ub(50), draw: goldLineup });
+  const gold = superShot(ub(50), ub(54), 'gaius', 'nyx', 'ironclad_foundry', 5401);
+  gold.match.palettes = ['gold', 'apex'];
+  gold.overlay = grit;
+  shots.push(gold);
+
+  // ---- Story endings (the real ending screen) ----
+  shots.push(endingShot(54, 58, 'rexx'));
+  shots.push(endingShot(58, 62, 'volt'));
+
+  // ---- Training lab ----
+  shots.push({
+    kind: 'game',
+    start: ub(62),
+    end: ub(68),
+    match: {
+      p1: 'kael',
+      p2: 'hana',
+      stage: 'neon_rooftop',
+      mode: 'training',
+      x: [430, 530],
+      script: [[52, 'light'], [62, 'kick'], [76, 'heavy'], [92, 'special1']],
+    },
+    seed: 1,
+    warmup: 38,
+    hud: true,
+    sfx: true,
+    cutFlash: true,
+    cam: { zoom: () => 1, focus: 'mid' },
+    overlay: (tl) => {
+      vignette(0.25);
+      lowerThird('TRAINING LAB', 'TUTORIAL + COMBO TRIALS', '#5cf2b8', tl, true, 130);
+    },
+  });
+
+  // ---- Survival ----
+  word(vb(0), vb(2), 'SURVIVAL', '#ff2a3d', 'YOUR HEALTH CARRIES OVER');
+  const sv = (streak: number, wave: number, nextOpponent: FighterId, rush = false, final = false): SurvivalUiState => ({
+    streak,
+    best: 0,
+    isNewRecord: false,
+    result: null,
+    nextOpponent,
+    healthRatio: 1,
+    healRatio: 0,
+    nextIsBossRush: rush,
+    wave,
+    isBossRush: rush,
+    isFinalBoss: final,
+    loop: 1,
+  });
+  const waves: Array<[FighterId, number, number, boolean, string]> = [
+    ['volt', 900, 0, false, 'WAVE 1'],
+    ['hana', 620, 4, false, 'WAVE 2'],
+    ['raja', 380, 7, true, 'BOSS RUSH'],
+  ];
+  waves.forEach(([rival, hp, streak, rush, label], k) =>
+    shots.push({
+      kind: 'game',
+      start: vb(2 + k * 2),
+      end: vb(4 + k * 2),
+      match: {
+        p1: 'kael',
+        p2: rival,
+        stage: getFighterDef(rival).homeStageId,
+        mode: 'survival',
+        palettes: ['gold', 'default'],
+        survival: sv(streak, k + 1, rival, rush),
+        hp: [hp, 1000],
+        meter: [60, 40],
+      },
+      seed: 5501 + k * 50,
+      want: { kind: 'combo', min: 3, owner: 0 },
+      eventAt: vb(2 + k * 2) + 0.1,
+      hud: true,
+      boss: rush,
+      sfx: true,
+      cutFlash: true,
+      cam: { zoom: () => 1, focus: 'mid' },
+      overlay: (tl) => {
+        grit();
+        lowerThird(label, `FIGHT ${streak + 1}`, rush ? '#ff2a3d' : '#ffd84d', tl, k % 2 === 0);
+      },
+    }),
+  );
+  // The real VS splash, then the fight it announces
+  shots.push({
+    kind: 'dom',
+    start: vb(8),
+    end: vb(12),
+    scale: 1.2,
+    mount: (host) => {
+      const splash = new VsSplash({
+        mount: host,
+        p1: { fighterId: 'kael', palette: 'gold', tag: 'YOU', portraitSrc: portraitSrc('kael', 'gold'), clears: 10 },
+        p2: { fighterId: 'kurogane', palette: 'default', tag: 'BOSS', portraitSrc: portraitSrc('kurogane', 'default') },
+        stageId: 'crimson_citadel',
+        matchLabel: 'SURVIVAL · BOSS RUSH · FIGHT 9',
+        durationMs: 10 * 60 * 1000,
+        onDone: noop,
+      });
+      host.querySelector<HTMLElement>('.vs-splash')?.style.setProperty('--vs-duration', '1600ms');
+      void splash;
+      return noop;
+    },
+    overlay: () => scanlines(0.05),
+  });
+  shots.push({
+    kind: 'game',
+    start: vb(12),
+    end: U_T_LOGO,
+    match: {
+      p1: 'kael',
+      p2: 'kurogane',
+      stage: 'crimson_citadel',
+      mode: 'survival',
+      palettes: ['gold', 'default'],
+      survival: sv(8, 3, 'kurogane', true, true),
+      hp: [340, 420],
+      meter: [70, 40],
+      forceSuper: 0,
+      diff: ['hard', 'normal'],
+    },
+    seed: 5701,
+    want: { kind: 'superKo', owner: 0, within: 150 },
+    eventAt: U_T_KO,
+    koCinema: true,
+    hud: true,
+    boss: true,
+    sfx: true,
+    announcer: ['super', 'ko', 'counter'],
+    cutFlash: true,
+    cam: { zoom: () => 1, focus: 'mid' },
+    overlay: grit,
+  });
+
+  // ---- Logo ----
+  shots.push({
+    kind: 'game',
+    start: U_T_LOGO,
+    end: U_T_END,
+    match: { p1: 'kael', p2: 'nyx', stage: 'crimson_citadel', idle: true, palettes: ['gold', 'default'] },
+    seed: 6,
+    warmup: 60,
+    hud: false,
+    cam: { zoom: (tl) => 1.1 + tl * 0.02, focus: 'mid', anchorY: 0.62 },
+    overlay: (tl, dur) => {
+      logoCard(tl, dur, 'UPDATE OUT NOW  ·  SURVIVAL  ·  40 OUTFITS  ·  10 STORY ENDINGS');
+      scanlines(0.05);
+    },
+  });
+  return shots;
+}
+
 // ---------------------------------------------------------------------------
 // Frame driver
 // ---------------------------------------------------------------------------
@@ -2389,7 +3009,7 @@ function resolveShot(shot: GameShot): { seed: number; startFrame: number } {
   if (shot.want) {
     const before = ticksBetween(shot, shot.start, shot.eventAt ?? shot.start + 0.4);
     // The gameplay cut insists the moment lands exactly on its beat (no clamped early start).
-    const found = searchMoment(shot.match, shot.want, shot.seed, CUT === 'gameplay' || CUT === 'online' ? Math.max(40, before + 1) : 40);
+    const found = searchMoment(shot.match, shot.want, shot.seed, CUT === 'gameplay' || CUT === 'online' || CUT === 'update' ? Math.max(40, before + 1) : 40);
     if (found) {
       out = { seed: found.seed, startFrame: Math.max(0, found.frame + 1 - before) };
     } else {
@@ -2416,6 +3036,7 @@ interface LivePanel {
 }
 const panelPool: Array<{ r: ArcadeRenderer; canvas: HTMLCanvasElement }> = [];
 let livePanels: LivePanel[] = [];
+let domTick: ((tl: number) => void) | null = null;
 const resolvedPanels = new Map<SplitPanel, { seed: number; startFrame: number }>();
 
 function panelRenderer(i: number): { r: ArcadeRenderer; canvas: HTMLCanvasElement } {
@@ -2586,6 +3207,40 @@ async function enterShot(shot: Shot): Promise<void> {
   live = null;
   gameSfxOn = false;
   livePanels = [];
+  domTick = null;
+  domHost.replaceChildren();
+  domHost.style.display = 'none';
+  if (shot.kind === 'dom') {
+    document.body.classList.add('no-hud');
+    const scale = shot.scale ?? 1;
+    domHost.style.display = 'block';
+    domHost.style.width = `${W / scale}px`;
+    domHost.style.height = `${H / scale}px`;
+    domHost.style.transform = `scale(${scale})`;
+    domTick = shot.mount(domHost);
+    await Promise.all(Array.from(domHost.querySelectorAll('img')).map((im) => im.decode().catch(() => undefined)));
+    return;
+  }
+  if (shot.kind === 'compare') {
+    document.body.classList.add('no-hud');
+    const scene = COMPARE_SCENES[shot.scene];
+    const { r, canvas } = panelRenderer(0);
+    const cfg: MatchCfg = { p1: scene.p1, p2: scene.p2, stage: scene.stage, x: scene.x, script: scene.presses };
+    if (scene.meter !== undefined) cfg.meter = [scene.meter, 0];
+    const match = new Match(cfg, 1);
+    r.setPalettes(['default', 'default'], [scene.p1, scene.p2]);
+    r.resetTransientVfx();
+    for (let i = 0; i <= scene.from; i++) {
+      match.step();
+      r.ingestSimulationTick(match.state);
+      r.render(match.state);
+    }
+    livePanels.push({ cfg: { match: cfg, seed: 1 }, match, r, canvas, camX: -1, camY: -1, punch: 0, prevHitstop: 0 });
+    allowedAnnouncer = new Set();
+    gameSfxOn = true;
+    gameAudio.setSfxEnabled(true);
+    return;
+  }
   if (shot.kind === 'split') {
     document.body.classList.add('no-hud');
     shot.panels.forEach((p, k) => {
@@ -2610,6 +3265,7 @@ async function enterShot(shot: Shot): Promise<void> {
   }
   const { seed, startFrame } = resolveShot(shot);
   const match = new Match(shot.match, seed);
+  renderer.setPalettes(shot.match.palettes ?? ['default', 'default'], [shot.match.p1, shot.match.p2]);
   renderer.resetTransientVfx();
   hud.resetDrainBars();
   for (let i = 0; i < startFrame; i++) {
@@ -2622,7 +3278,7 @@ async function enterShot(shot: Shot): Promise<void> {
   gameAudio.setSfxEnabled(gameSfxOn);
   document.body.classList.toggle('no-hud', !shot.hud);
   if (shot.hud) {
-    hud.updateFightHud(match.state, hudSnapshot(match.state, !!shot.boss));
+    hud.updateFightHud(match.state, hudSnapshot(match.state, !!shot.boss, shot.match, match.tracker));
     // Make sure HUD portraits are decoded before the first captured frame.
     const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('#hud-layer img'));
     await Promise.all(imgs.map((im) => (im.complete ? Promise.resolve() : im.decode().catch(() => undefined))));
@@ -2688,6 +3344,22 @@ async function renderFrame(i: number): Promise<void> {
     return;
   }
 
+  if (shot.kind === 'compare') {
+    gameCanvas.style.transform = 'none';
+    if (tl > 1e-6) stepPanels();
+    drawCompare(shot, tl, dur);
+    statusEl.textContent = `${i}/${TOTAL_FRAMES}  t=${t.toFixed(2)}`;
+    return;
+  }
+
+  if (shot.kind === 'dom') {
+    domTick?.(tl);
+    for (const a of domHost.getAnimations({ subtree: true })) a.currentTime = tl * 1000;
+    shot.overlay?.(tl, dur);
+    statusEl.textContent = `${i}/${TOTAL_FRAMES}  t=${t.toFixed(2)}`;
+    return;
+  }
+
   if (shot.kind === 'card') {
     gameCanvas.style.transform = 'none';
     shot.draw(tl, dur);
@@ -2697,7 +3369,7 @@ async function renderFrame(i: number): Promise<void> {
 
   const lg = live!;
   if (i > 0 || tl > 0) {
-    lg.acc += shot.speed ? shot.speed(tl, dur) : 1;
+    lg.acc += (shot.speed ? shot.speed(tl, dur) : 1) * (shot.koCinema ? koTimeScale(koFrame(lg.match.state)) : 1);
     while (lg.acc >= 1) {
       lg.acc -= 1;
       const prev = gameAudio.captureSnapshot(lg.match.state);
@@ -2711,6 +3383,10 @@ async function renderFrame(i: number): Promise<void> {
     }
   }
   const st = lg.match.state;
+  // Zoomed, HUD-less shots would crop the combo badge at the screen edge: leave it out there.
+  const badge = renderer as unknown as { drawComboCounter?: () => void };
+  if (CUT === 'update' && !shot.hud) badge.drawComboCounter = noop;
+  else delete badge.drawComboCounter;
   if (shot.hideBanner) {
     const banner = st.banner;
     st.banner = null;
@@ -2719,7 +3395,7 @@ async function renderFrame(i: number): Promise<void> {
   } else {
     renderer.render(st);
   }
-  if (shot.hud) hud.updateFightHud(lg.match.state, hudSnapshot(lg.match.state, !!shot.boss));
+  if (shot.hud) hud.updateFightHud(lg.match.state, hudSnapshot(lg.match.state, !!shot.boss, shot.match, lg.match.tracker));
   applyCamera(shot, lg, tl, dur);
 
   if (shot.tint) {
@@ -2782,7 +3458,14 @@ async function init(): Promise<void> {
   await document.fonts.load(`900 100px ${FONT}`);
   await document.fonts.load(`700 30px ${MONO}`);
   await initAudio();
-  shots = CUT === 'gameplay' ? buildGameplayShots() : CUT === 'challengers' ? buildChallengerShots() : CUT === 'online' ? buildOnlineShots() : buildShots();
+  shots = CUT === 'gameplay' ? buildGameplayShots() : CUT === 'challengers' ? buildChallengerShots() : CUT === 'online' ? buildOnlineShots() : CUT === 'update' ? buildUpdateShots() : buildShots();
+  if (CUT === 'update') {
+    // The game's display font is Impact, which the render machine lacks: Anton is its closest free match.
+    const impact = new FontFace('Impact', `url(${antonUrl})`);
+    document.fonts.add(await impact.load());
+    document.body.classList.add('cut-update');
+    await loadBeforeFrames();
+  }
   if (CUT !== 'launch') {
     for (let k = 0; k < 3; k++) await panelRenderer(k).r.preloadAll();
   }

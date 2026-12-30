@@ -6,6 +6,8 @@
  *   npm run trailer -- --cut gameplay    # the gameplay follow-up -> trailer-out/neon-breaker-gameplay-trailer.mp4
  *   npm run trailer -- --cut challengers # VOLT / HANA / REXX reveal -> trailer-out/neon-breaker-challengers-trailer.mp4
  *   npm run trailer -- --cut online      # online 1v1 + all ten fighters -> trailer-out/neon-breaker-online-trailer.mp4
+ *   npm run trailer -- --cut update      # Dec 2026 update -> trailer-out/neon-breaker-update-trailer.mp4
+ *                                        # (first: node scripts/capture-before.mjs, for its before/after shots)
  *   npm run trailer -- --from 22 --to 30 # render a time range only (seconds) for quick checks
  *   npm run trailer -- --stills 2        # dump a JPEG every 2s into trailer-out/stills (no video)
  *   npm run trailer -- --from 22 --to 30 --video-only  # silent; starts at the shot containing --from, so ranges can render in parallel
