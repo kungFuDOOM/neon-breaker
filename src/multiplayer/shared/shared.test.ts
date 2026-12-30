@@ -6,12 +6,17 @@ import {
   decodeLobbyClient, decodeMatchClient, INPUT_BITS, MAX_LOBBY_MESSAGE, packInput, unpackInput,
 } from './protocol';
 import { generateRoomCode, isValidRoomCode, parseRoomCode, ROOM_CODE_ALPHABET } from './roomCode';
-import { ONLINE_FIGHTERS, ONLINE_STAGES } from './roster';
+import { isOnlineFighter, ONLINE_FIGHTERS, ONLINE_STAGES } from './roster';
 import { resolveServer } from '../config';
 
 describe('roster ids match the engine', () => {
-  it('fighters and stages', () => {
-    expect([...ONLINE_FIGHTERS].sort()).toEqual([...ROSTER_ORDER].sort());
+  it('fighters exclude Kurogane online while keeping him in local ROSTER_ORDER', () => {
+    expect(ROSTER_ORDER).toContain('kurogane');
+    expect(ONLINE_FIGHTERS).not.toContain('kurogane');
+    expect(isOnlineFighter('kurogane')).toBe(false);
+    expect([...ONLINE_FIGHTERS].sort()).toEqual(
+      ROSTER_ORDER.filter((id) => id !== 'kurogane').sort(),
+    );
     expect([...ONLINE_STAGES].sort()).toEqual(STAGE_LIST.map((s) => s.id).sort());
   });
 });
@@ -72,6 +77,7 @@ describe('protocol validation', () => {
     expect(d({ t: 'pick', fighter: 'volt', stage: 'voltaic_turbine' }).ok).toBe(true);
     expect(d({ t: 'pick', fighter: 'hana', stage: 'glacier_sanctum' }).ok).toBe(true);
     expect(d({ t: 'pick', fighter: 'rexx', stage: 'kyoto_night_market' }).ok).toBe(true);
+    expect(d({ t: 'pick', fighter: 'kurogane', stage: 'neon_rooftop' }).ok).toBe(false);
     expect(d({ t: 'pick', fighter: 'hax', stage: 'neon_rooftop' }).ok).toBe(false);
     expect(d({ t: 'result', w: 0, r: [2, 1], fr: 3000 }).ok).toBe(true);
     expect(d({ t: 'result', w: 2, r: [2, 1], fr: 3000 }).ok).toBe(false);

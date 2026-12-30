@@ -18,6 +18,7 @@ const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD_SEC = 0.12;
 
 // Recorded music sits modestly under the fight SFX.
+const SFX_BASE_GAIN = 0.55;
 const MUSIC_TRACK_GAIN = 0.3;
 const MUSIC_DUCK_FACTOR = 0.45;
 const ANNOUNCER_VOICE_GAIN = 0.95;
@@ -273,6 +274,21 @@ export interface AudioFrameSnapshot {
   projectiles: { id: number; visualType: ProjectileVisualType }[];
 }
 
+export function resolveMatchEndAnnouncerKey(
+  mode: GameState['mode'],
+  winner: GameState['matchWinner'],
+  localSlot?: 0 | 1 | null,
+): AnnouncerKey | null {
+  if (winner !== 0 && winner !== 1) return null;
+  if (localSlot === 0 || localSlot === 1) {
+    return winner === localSlot ? 'you_win' : 'you_lose';
+  }
+  if (mode === 'local2p') {
+    return winner === 0 ? 'p1_wins' : 'p2_wins';
+  }
+  return winner === 0 ? 'you_win' : 'you_lose';
+}
+
 export class ArcadeAudio {
   private ctx: AudioContext | null = null;
   private sfxGain: GainNode | null = null;
@@ -281,6 +297,8 @@ export class ArcadeAudio {
 
   private sfxEnabled = true;
   private bgmEnabled = true;
+  private sfxVolume = 1;
+  private musicVolume = 1;
   private bgmPlaying = false;
   private bgmTimerId: number | null = null;
   private nextStepTime = 0;
@@ -360,8 +378,39 @@ export class ArcadeAudio {
     return this.bgmEnabled;
   }
 
+  public getSfxVolume(): number {
+    return this.sfxVolume;
+  }
+
+  public getMusicVolume(): number {
+    return this.musicVolume;
+  }
+
   public isClutchActive(): boolean {
     return this.clutchTarget > 0.5;
+  }
+
+  private clampAudioVolume(volume: number): number {
+    if (!Number.isFinite(volume)) return 1;
+    return Math.max(0, Math.min(1, volume));
+  }
+
+  private applySfxGain(timeConstant = 0.015): void {
+    if (!this.ctx) return;
+    if (this.sfxGain) {
+      this.sfxGain.gain.setTargetAtTime(
+        this.sfxEnabled ? SFX_BASE_GAIN * this.sfxVolume : 0,
+        this.ctx.currentTime,
+        timeConstant,
+      );
+    }
+    if (this.announcerGain) {
+      this.announcerGain.gain.setTargetAtTime(
+        this.sfxEnabled ? ANNOUNCER_VOICE_GAIN * this.sfxVolume : 0,
+        this.ctx.currentTime,
+        timeConstant,
+      );
+    }
   }
 
   public unlock(): void {
@@ -374,17 +423,17 @@ export class ArcadeAudio {
       this.ctx = new AudioCtor();
 
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = this.sfxEnabled ? 0.55 : 0;
+      this.sfxGain.gain.value = this.sfxEnabled ? SFX_BASE_GAIN * this.sfxVolume : 0;
       this.sfxGain.connect(this.ctx.destination);
 
       this.bgmGain = this.ctx.createGain();
-      this.bgmGain.gain.value = this.bgmEnabled ? BGM_NORMAL_GAIN : 0;
+      this.bgmGain.gain.value = this.bgmEnabled ? BGM_NORMAL_GAIN * this.musicVolume : 0;
       this.bgmGain.connect(this.ctx.destination);
 
       this.noiseBuffer = this.createNoiseBuffer(this.ctx);
 
       this.announcerGain = this.ctx.createGain();
-      this.announcerGain.gain.value = this.sfxEnabled ? ANNOUNCER_VOICE_GAIN : 0;
+      this.announcerGain.gain.value = this.sfxEnabled ? ANNOUNCER_VOICE_GAIN * this.sfxVolume : 0;
       this.announcerGain.connect(this.ctx.destination);
 
       this.musicGain = this.ctx.createGain();
@@ -424,17 +473,13 @@ export class ArcadeAudio {
 
   public setSfxEnabled(enabled: boolean): void {
     this.sfxEnabled = enabled;
-    if (this.sfxGain && this.ctx) {
-      this.sfxGain.gain.setTargetAtTime(enabled ? 0.55 : 0, this.ctx.currentTime, 0.015);
-    }
-    if (this.announcerGain && this.ctx) {
-      this.announcerGain.gain.setTargetAtTime(
-        enabled ? ANNOUNCER_VOICE_GAIN : 0,
-        this.ctx.currentTime,
-        0.015,
-      );
-    }
+    this.applySfxGain(0.015);
     if (!enabled) this.stopAnnouncerVoice();
+  }
+
+  public setSfxVolume(volume: number): void {
+    this.sfxVolume = this.clampAudioVolume(volume);
+    this.applySfxGain(0.015);
   }
 
   public toggleSfx(): boolean {
@@ -444,13 +489,14 @@ export class ArcadeAudio {
 
   public setBgmEnabled(enabled: boolean): void {
     this.bgmEnabled = enabled;
-    if (this.bgmGain && this.ctx) {
-      const targetGain = enabled
-        ? BGM_NORMAL_GAIN + (BGM_CLUTCH_GAIN - BGM_NORMAL_GAIN) * this.clutchIntensity
-        : 0;
-      this.bgmGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.02);
-    }
+    this.applySynthBgmGain(0.02);
     this.refreshMusicPlayback();
+  }
+
+  public setMusicVolume(volume: number): void {
+    this.musicVolume = this.clampAudioVolume(volume);
+    this.applyMusicGain(0.02);
+    this.applySynthBgmGain(0.02);
   }
 
   public toggleBgm(): boolean {
@@ -502,7 +548,10 @@ export class ArcadeAudio {
       (f) => f.health > 0 && f.health / Math.max(1, f.maxHealth) < 0.25,
     );
 
-    const activeFight = state.phase === 'fighting' || state.phase === 'roundIntro';
+    const activeFight =
+      (state.phase === 'fighting' || state.phase === 'roundIntro') &&
+      state.mode !== 'training' &&
+      state.mode !== 'tutorial';
     this.clutchTarget = activeFight && (isFinalRound || lowHealth) ? 1 : 0;
 
     if (this.bgmGain && this.ctx && this.bgmEnabled) {
@@ -1683,7 +1732,11 @@ export class ArcadeAudio {
     };
   }
 
-  public handleStepEvents(prev: AudioFrameSnapshot, state: GameState): void {
+  public handleStepEvents(
+    prev: AudioFrameSnapshot,
+    state: GameState,
+    localSlot?: 0 | 1 | null,
+  ): void {
     // Dynamic Clutch BGM update (Final Round or <25% HP)
     this.updateBgmIntensity(state);
 
@@ -1693,7 +1746,8 @@ export class ArcadeAudio {
       prev.phase === 'fighting' &&
       prev.roundTimerFrames > 0 &&
       state.roundTimerFrames <= 0 &&
-      state.mode !== 'training';
+      state.mode !== 'training' &&
+      state.mode !== 'tutorial';
     if (timedOut) {
       this.playAnnouncerVoice('time_over', null);
     }
@@ -1719,14 +1773,8 @@ export class ArcadeAudio {
     }
 
     if (prev.phase !== 'matchEnd' && state.phase === 'matchEnd') {
-      const winner = state.matchWinner;
-      if (winner === 0 || winner === 1) {
-        let key: AnnouncerKey;
-        if (state.mode === 'local2p') {
-          key = winner === 0 ? 'p1_wins' : 'p2_wins';
-        } else {
-          key = winner === 0 ? 'you_win' : 'you_lose';
-        }
+      const key = resolveMatchEndAnnouncerKey(state.mode, state.matchWinner, localSlot);
+      if (key) {
         // Let the K.O. / Time Over call finish before the winner call.
         this.playAnnouncerVoice(key, null, true);
       }
@@ -2082,7 +2130,7 @@ export class ArcadeAudio {
 
   private targetMusicGain(): number {
     if (!this.bgmEnabled || !this.bgmPlaying) return 0;
-    return MUSIC_TRACK_GAIN * (this.ducked ? MUSIC_DUCK_FACTOR : 1);
+    return MUSIC_TRACK_GAIN * this.musicVolume * (this.ducked ? MUSIC_DUCK_FACTOR : 1);
   }
 
   private applyMusicGain(timeConstant = 0.05): void {
@@ -2097,7 +2145,7 @@ export class ArcadeAudio {
         ? BGM_NORMAL_GAIN + (BGM_CLUTCH_GAIN - BGM_NORMAL_GAIN) * this.clutchIntensity
         : 0;
     this.bgmGain.gain.setTargetAtTime(
-      base * (this.ducked ? MUSIC_DUCK_FACTOR : 1),
+      base * this.musicVolume * (this.ducked ? MUSIC_DUCK_FACTOR : 1),
       this.ctx.currentTime,
       timeConstant,
     );

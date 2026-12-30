@@ -1,5 +1,12 @@
 import { AiDifficulty } from '../engine/ai';
 import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
+import {
+  formatMoveDescription,
+  formatMoveInput,
+  getMoveListDeviceSummary,
+  getSystemGuideGroups,
+  type ActiveInputDevice,
+} from '../engine/controlLabels';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import {
   getFighterPalette,
@@ -15,6 +22,7 @@ import {
 } from '../engine/progress';
 import { STAGE_LIST } from '../engine/stages';
 import { getTitleStageForPair } from '../engine/titleRotation';
+import type { TutorialHudSnapshot } from '../engine/tutorial';
 import {
   createDamageTrail,
   resetDamageTrail,
@@ -22,7 +30,15 @@ import {
   type DamageTrail,
 } from '../engine/hudPolish';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
+import { getFighterComboTrials } from '../engine/comboTrials';
 import {
+  directionToArrow,
+  getDummyGuardLabel,
+  type MoveFrameData,
+  type TrainingTracker,
+} from '../engine/trainingData';
+import {
+  DummyGuardMode,
   FighterDefinition,
   FighterId,
   GameState,
@@ -42,6 +58,10 @@ export interface PreviewCanvasRefs {
 
 export interface HudCallbacks {
   onEnterModeSelect: (mode: GameMode) => void;
+  /** Starts the 6-step Guided Basics Tutorial directly from the Title screen. */
+  onStartTutorial: () => void;
+  /** Restarts the Guided Basics Tutorial from Step 1. */
+  onRestartTutorial: () => void;
   /** Opens the (lazily loaded) Online multiplayer hub. */
   onOpenOnline: () => void;
   onBackToTitle: () => void;
@@ -68,8 +88,17 @@ export interface HudCallbacks {
   onSelectMoveListFighter: (id: FighterId) => void;
   onToggleHitboxes: () => void;
   onToggleDummyGuard: () => void;
+  onToggleFrameData: () => void;
+  onToggleInputHistory: () => void;
+  onToggleComboTrials: () => void;
+  onPrevComboTrial: () => void;
+  onNextComboTrial: () => void;
   onToggleSfx: () => void;
   onToggleBgm: () => void;
+  onSetSfxVolume: (volume: number) => void;
+  onSetMusicVolume: (volume: number) => void;
+  onOpenSettings: () => void;
+  onCloseSettings: () => void;
   onToggleLayout: () => void;
   onToggleTouchUi: () => void;
   onToggleControlsBar: () => void;
@@ -115,19 +144,29 @@ export interface UiConfigSnapshot {
   preloadLoaded: number;
   preloadTotal: number;
   layout: SinglePlayerLayout;
+  activeInputDevice: ActiveInputDevice;
   sfxEnabled: boolean;
   bgmEnabled: boolean;
+  sfxVolume: number;
+  musicVolume: number;
+  showSettings: boolean;
   touchUiEnabled: boolean;
   controlsCollapsed: boolean;
   gamepadConnectedCount: number;
   debugHitboxes: boolean;
-  dummyGuardEnabled: boolean;
+  dummyGuardMode: DummyGuardMode;
+  showFrameData: boolean;
+  showInputHistory: boolean;
+  showComboTrials: boolean;
+  trainingTracker?: TrainingTracker;
   showMoveList: boolean;
   moveListTab: 0 | 1;
   moveListFighter: FighterId;
   showMatchEndModal: boolean;
   matchEndTitle: string;
   matchEndSubtitle: string;
+  /** Active Guided Basics Tutorial snapshot when in tutorial mode, else null. */
+  tutorial: TutorialHudSnapshot | null;
   /** Looks worn by [P1, P2] after the mirror-match rule is applied. */
   palettes: [PaletteId, PaletteId];
   /** Fighters whose Arcade run has been cleared at least once. */
@@ -145,6 +184,48 @@ export interface UiConfigSnapshot {
   survival: SurvivalUiState | null;
   /** Set only during an online match: HUD name tags for [P1, P2]. */
   onlineTags?: [string, string];
+  /** Set only during an online match: latest measured ping in ms, or null while pending. */
+  onlinePingMs?: number | null;
+}
+
+export interface PingBadgeState {
+  text: string;
+  tier: 'good' | 'warn' | 'bad' | 'pending';
+}
+
+export function formatPingBadge(pingMs: number | null | undefined): PingBadgeState {
+  if (pingMs == null || !Number.isFinite(pingMs)) {
+    return { text: '--ms', tier: 'pending' };
+  }
+  const ms = Math.max(0, Math.round(pingMs));
+  const tier: PingBadgeState['tier'] = ms < 80 ? 'good' : ms <= 150 ? 'warn' : 'bad';
+  return { text: `${ms}ms`, tier };
+}
+
+export function getTitleStartHint(opts: {
+  touchUiEnabled: boolean;
+  gamepadConnectedCount: number;
+}): string {
+  if (opts.touchUiEnabled) {
+    return 'TAP TO START · CHOOSE A MODE';
+  }
+  if (opts.gamepadConnectedCount > 0) {
+    return 'CHOOSE A MODE · PRESS <strong>A</strong> OR <strong>START</strong>';
+  }
+  return 'CHOOSE A MODE TO ENTER CHARACTER SELECT · PRESS <strong>ENTER</strong> FOR ARCADE';
+}
+
+export function getPauseResumeHint(opts: {
+  touchUiEnabled: boolean;
+  gamepadConnectedCount: number;
+}): string {
+  if (opts.touchUiEnabled) {
+    return 'TAP RESUME FIGHT TO CONTINUE';
+  }
+  if (opts.gamepadConnectedCount > 0) {
+    return 'PRESS START OR ESC TO RESUME';
+  }
+  return 'PRESS ESC TO RESUME';
 }
 
 const SPLASH_MODES: Array<{
@@ -188,134 +269,6 @@ const DIFFICULTY_LABELS: Array<{ id: AiDifficulty; label: string }> = [
 ];
 
 
-
-interface MoveGuideGroup {
-  title: string;
-  items: Array<{ title: string; input: string; desc: string }>;
-}
-
-const MOVE_LIST_GUIDE_GROUPS: MoveGuideGroup[] = [
-  {
-    title: 'REGULAR COMBOS & COMMAND NORMALS',
-    items: [
-      {
-        title: 'RAPID MARTIAL STRING',
-        input: 'X > X > X',
-        desc: '3-hit rapid string from jab into cross and snap finisher; cancels into Specials.',
-      },
-      {
-        title: 'KICK COMBO',
-        input: 'A > A > Y',
-        desc: 'High kick into spinning back kick and heavy knockdown finisher.',
-      },
-      {
-        title: 'CLASSIC GATLING',
-        input: 'X > A > Y',
-        desc: 'Responsive normal chain with forward micro-step; cancels into Specials or RT Super.',
-      },
-      {
-        title: 'LOW INTO LAUNCHER',
-        input: '↓+X > ↓+X > A > ↓+Y',
-        desc: 'Fast low jab starter chaining directly into the air-pop launcher.',
-      },
-      {
-        title: 'OVERHEAD STRIKE',
-        input: '→ + X',
-        desc: 'Advancing overhead strike that breaks crouching block.',
-      },
-      {
-        title: 'LUNGING STEP KICK',
-        input: '→ + A',
-        desc: 'Forward lunging kick/knee that closes space and chains into Y or Specials.',
-      },
-      {
-        title: 'WALL-BOUNCE SMASH',
-        input: '→ + Y',
-        desc: 'Heavy smash ender that launches foes into the stage wall for a Wall Bounce.',
-      },
-      {
-        title: 'LOW SWEEP',
-        input: '↓ + A',
-        desc: 'Low sweep for a hard knockdown; must be crouch-blocked.',
-      },
-    ],
-  },
-  {
-    title: 'AIR COMBOS (JUMP-CANCEL AIR RAVE)',
-    items: [
-      {
-        title: 'JUMP-CANCEL LAUNCH',
-        input: '↓+Y (HIT) > ↑',
-        desc: 'Press Up on hit of ↓+Y to jump-cancel recovery toward the launched opponent.',
-      },
-      {
-        title: 'FULL AIR RAVE',
-        input: 'j.X > j.A > j.Y > AIR B/RB',
-        desc: 'Chain air normals with gentle juggle gravity and finish with Air B or Air RB.',
-      },
-    ],
-  },
-  {
-    title: 'SPECIAL COMBINATIONS & CANCELS',
-    items: [
-      {
-        title: 'SPECIAL-TO-SPECIAL',
-        input: 'B > B / B > RB',
-        desc: 'Cancel any Special on hit into another Special (up to 2 cancels per combo). Press B again on hit to keep the Rekka going.',
-      },
-      {
-        title: 'DIRECTIONAL SPECIALS',
-        input: '→+B / ←+B / ↓+B / ↘+B',
-        desc: 'B = SP1, →+B = advancing rush, ← or ↓ +B = SP2 (works while blocking), ↘+B = low / anti-air variant.',
-      },
-      {
-        title: 'AIR SPECIALS',
-        input: 'AIR B / AIR RB',
-        desc: 'Execute fighter-specific aerial specials to extend or end Air Raves.',
-      },
-      {
-        title: 'SPECIAL > EX FOLLOW-UP',
-        input: 'SP HIT > LT / Y+B (25%)',
-        desc: 'Press LT (or Y+B) on hit of any Special (ground or air) for an armored EX follow-up hit.',
-      },
-      {
-        title: 'SPECIAL > SUPER CANCEL',
-        input: 'SP / EX HIT > RT (100%)',
-        desc: 'Cancel directly from any Special or EX hit into your fighter Super cut-in.',
-      },
-      {
-        title: 'BURST DASH CANCEL',
-        input: 'HIT > 2x→ / →+LT (25%)',
-        desc: 'Dash-cancel Heavy or Special hit recovery with a cyan/gold spark burst to extend combos.',
-      },
-    ],
-  },
-  {
-    title: 'UNIVERSAL MECHANICS',
-    items: [
-      {
-        title: 'PERFECT PARRY',
-        input: 'TAP → ON HIT',
-        desc: 'Tap Forward right before impact for 0 damage, +15% meter, and punish advantage.',
-      },
-      {
-        title: 'DASH / BACKDASH',
-        input: '2x → / 2x ←',
-        desc: 'Double-tap Forward to rush in or Back to evade with 8f strike invulnerability.',
-      },
-      {
-        title: 'THROW & TECH',
-        input: 'LB / X + A',
-        desc: 'Breaks guarding opponents up close. X+A is lenient (~6f apart). Press LB or X+A right as you are grabbed to Tech.',
-      },
-      {
-        title: 'EX OVERDRIVE',
-        input: 'LT + B / LT + RB (50%)',
-        desc: 'Spend 50% Super Meter for armored, faster, or multi-hit powered-up Specials.',
-      },
-    ],
-  },
-];
 
 const MAX_ROSTER_HP = 1120;
 
@@ -497,6 +450,7 @@ export function renderPaletteRow(
         class="cs-tier-btn tier-${tierId} ${active ? 'active' : ''}"
         data-cs-palette="${tierId}"
         data-cs-palette-slot="${slot}"
+        data-nav-key="palette:${slot}:${tierId}"
         aria-pressed="${active}"
         title="${tip}"
         style="--tier-accent: ${meta.accentColor};"
@@ -553,6 +507,8 @@ function getModeTitle(mode: GameMode): string {
       return '2P LOCAL';
     case 'training':
       return 'TRAINING LAB';
+    case 'tutorial':
+      return 'BASICS TUTORIAL';
   }
 }
 
@@ -599,10 +555,27 @@ export class ArcadeHud {
   private utilLegendBtn!: HTMLButtonElement;
   private utilPauseBtn!: HTMLButtonElement;
   private utilPadBadge!: HTMLElement;
+  private utilPingBadge!: HTMLElement;
 
   private trainingBarEl!: HTMLElement;
   private utilHitboxesBtn!: HTMLButtonElement;
   private utilGuardBtn!: HTMLButtonElement;
+  private tutorialBannerEl!: HTMLElement;
+  private lastTutorialSignature = '';
+  private utilFramesBtn!: HTMLButtonElement;
+  private utilInputsBtn!: HTMLButtonElement;
+  private utilTrialsBtn!: HTMLButtonElement;
+
+  private trainingInputTapeEl!: HTMLElement;
+  private trainingTrialsPanelEl!: HTMLElement;
+  private trialPrevBtn!: HTMLButtonElement;
+  private trialNextBtn!: HTMLButtonElement;
+  private trialCounterEl!: HTMLElement;
+  private trialDiffEl!: HTMLElement;
+  private trialTitleEl!: HTMLElement;
+  private trialStatusEl!: HTMLElement;
+  private trialStepsEl!: HTMLElement;
+  private trainingFrameDataEl!: HTMLElement;
 
   // Live preview canvas refs & splash preload DOM refs
   private previewRefs: PreviewCanvasRefs = {
@@ -647,9 +620,16 @@ export class ArcadeHud {
   private lastTouchUiEnabled: boolean | null = null;
   private lastControlsCollapsed: boolean | null = null;
   private lastPadCount = -1;
+  private lastOnlinePingVisible: boolean | null = null;
+  private lastOnlinePingText = '';
+  private lastOnlinePingTier = '';
   private lastIsTraining: boolean | null = null;
   private lastDebugHitboxes: boolean | null = null;
-  private lastDummyGuard: boolean | null = null;
+  private lastDummyGuardMode: DummyGuardMode | null = null;
+  private lastShowFrameData: boolean | null = null;
+  private lastShowInputHistory: boolean | null = null;
+  private lastShowComboTrials: boolean | null = null;
+  private lastTrainingOverlaySig = '';
   private lastHealthFillWidth: [string, string] = ['', ''];
   private lastHealthDanger: [boolean | null, boolean | null] = [null, null];
   private lastTrailTransform: [string, string] = ['', ''];
@@ -751,10 +731,14 @@ export class ArcadeHud {
             <button type="button" id="util-legend" class="util-btn" title="Show/Hide Controls Bar">KEYS</button>
             <button type="button" id="util-pause" class="util-btn" title="Pause Match (Esc / Start)">II</button>
             <span id="util-pad-badge" class="pad-badge hidden" title="Bluetooth Gamepad Connected">PAD</span>
+            <span id="util-ping-badge" class="ping-badge hidden" title="Connection Ping">--ms</span>
           </div>
           <div id="hud-training-bar" class="hud-training-bar hidden">
             <button type="button" id="util-hitboxes" class="util-btn training-pill" title="Toggle Hitbox / Hurtbox Overlay">HITBOXES</button>
-            <button type="button" id="util-guard" class="util-btn training-pill" title="Toggle Training Dummy Auto-Guard">GUARD</button>
+            <button type="button" id="util-guard" class="util-btn training-pill" title="Cycle Training Dummy Guard (Off / After 1st Hit / Always)">GUARD: OFF</button>
+            <button type="button" id="util-frames" class="util-btn training-pill active" title="Toggle Frame Data Display">FRAMES</button>
+            <button type="button" id="util-inputs" class="util-btn training-pill active" title="Toggle Input History Tape">INPUTS</button>
+            <button type="button" id="util-trials" class="util-btn training-pill active" title="Toggle Combo Trials Overlay">TRIALS</button>
           </div>
         </div>
 
@@ -785,6 +769,29 @@ export class ArcadeHud {
         <span id="hud-boss-callout-kicker" class="boss-callout-kicker">FINAL BOSS CHALLENGE</span>
         <span id="hud-boss-callout-name" class="boss-callout-name">KUROGANE · MECHA RONIN</span>
       </div>
+
+      <div id="hud-tutorial-banner" class="hud-tutorial-banner hidden" aria-live="polite"></div>
+      <div id="training-input-tape" class="training-input-tape hidden" aria-label="Input History"></div>
+
+      <div id="training-trials-panel" class="training-trials-panel hidden" aria-label="Combo Trials">
+        <div class="trials-header">
+          <div class="trials-meta">
+            <span id="trial-counter" class="trials-counter">TRIAL 1/3</span>
+            <span id="trial-diff" class="trials-diff diff-basic">BASIC</span>
+          </div>
+          <div class="trials-nav">
+            <button type="button" id="trial-prev-btn" class="trials-nav-btn" title="Previous Trial ([)" aria-label="Previous Combo Trial">◀</button>
+            <button type="button" id="trial-next-btn" class="trials-nav-btn" title="Next Trial (])" aria-label="Next Combo Trial">▶</button>
+          </div>
+        </div>
+        <div class="trials-title-row">
+          <span id="trial-title" class="trials-title">BLAZE GATLING</span>
+          <span id="trial-status" class="trials-status hidden">CLEARED</span>
+        </div>
+        <ol id="trial-steps" class="trials-steps"></ol>
+      </div>
+
+      <div id="training-frame-data" class="training-frame-data hidden" aria-label="Frame Data"></div>
 
       <div class="hud-bottom">
         <div class="hud-meter-wrap p1">
@@ -877,10 +884,26 @@ export class ArcadeHud {
     this.utilLegendBtn = this.hudLayer.querySelector('#util-legend')!;
     this.utilPauseBtn = this.hudLayer.querySelector('#util-pause')!;
     this.utilPadBadge = this.hudLayer.querySelector('#util-pad-badge')!;
+    this.utilPingBadge = this.hudLayer.querySelector('#util-ping-badge')!;
 
     this.trainingBarEl = this.hudLayer.querySelector('#hud-training-bar')!;
     this.utilHitboxesBtn = this.hudLayer.querySelector('#util-hitboxes')!;
     this.utilGuardBtn = this.hudLayer.querySelector('#util-guard')!;
+    this.tutorialBannerEl = this.hudLayer.querySelector('#hud-tutorial-banner')!;
+    this.utilFramesBtn = this.hudLayer.querySelector('#util-frames')!;
+    this.utilInputsBtn = this.hudLayer.querySelector('#util-inputs')!;
+    this.utilTrialsBtn = this.hudLayer.querySelector('#util-trials')!;
+
+    this.trainingInputTapeEl = this.hudLayer.querySelector('#training-input-tape')!;
+    this.trainingTrialsPanelEl = this.hudLayer.querySelector('#training-trials-panel')!;
+    this.trialPrevBtn = this.hudLayer.querySelector('#trial-prev-btn')!;
+    this.trialNextBtn = this.hudLayer.querySelector('#trial-next-btn')!;
+    this.trialCounterEl = this.hudLayer.querySelector('#trial-counter')!;
+    this.trialDiffEl = this.hudLayer.querySelector('#trial-diff')!;
+    this.trialTitleEl = this.hudLayer.querySelector('#trial-title')!;
+    this.trialStatusEl = this.hudLayer.querySelector('#trial-status')!;
+    this.trialStepsEl = this.hudLayer.querySelector('#trial-steps')!;
+    this.trainingFrameDataEl = this.hudLayer.querySelector('#training-frame-data')!;
 
     this.utilSfxBtn.addEventListener('click', () => this.cb.onToggleSfx());
     this.utilBgmBtn.addEventListener('click', () => this.cb.onToggleBgm());
@@ -890,6 +913,11 @@ export class ArcadeHud {
     this.utilPauseBtn.addEventListener('click', () => this.cb.onTogglePause());
     this.utilHitboxesBtn.addEventListener('click', () => this.cb.onToggleHitboxes());
     this.utilGuardBtn.addEventListener('click', () => this.cb.onToggleDummyGuard());
+    this.utilFramesBtn.addEventListener('click', () => this.cb.onToggleFrameData());
+    this.utilInputsBtn.addEventListener('click', () => this.cb.onToggleInputHistory());
+    this.utilTrialsBtn.addEventListener('click', () => this.cb.onToggleComboTrials());
+    this.trialPrevBtn.addEventListener('click', () => this.cb.onPrevComboTrial());
+    this.trialNextBtn.addEventListener('click', () => this.cb.onNextComboTrial());
   }
 
   public resetDrainBars(): void {
@@ -910,6 +938,8 @@ export class ArcadeHud {
     if (!showHud) return;
 
     const isTraining = config.mode === 'training';
+    const isTutorial = config.mode === 'tutorial';
+    const isEndless = isTraining || isTutorial;
 
     // Update fighter metadata if fighters changed
     const f0Id = state.fighters[0].fighterId;
@@ -962,7 +992,7 @@ export class ArcadeHud {
         ? config.onlineTags[1]
         : config.mode === 'local2p'
         ? 'P2'
-        : isTraining
+        : isEndless
           ? 'DUMMY'
           : isFinalBoss
             ? 'BOSS'
@@ -995,7 +1025,7 @@ export class ArcadeHud {
     }
 
     // Update timer & round badge (dirty-checked)
-    if (isTraining) {
+    if (isEndless) {
       if (this.lastTimerText !== '∞') {
         this.lastTimerText = '∞';
         this.timerEl.textContent = '∞';
@@ -1008,9 +1038,10 @@ export class ArcadeHud {
         this.lastTimerInfinite = true;
         this.timerEl.classList.add('infinite');
       }
-      if (this.lastRoundBadgeText !== 'TRAINING MODE') {
-        this.lastRoundBadgeText = 'TRAINING MODE';
-        this.roundBadgeEl.textContent = 'TRAINING MODE';
+      const endlessLabel = isTutorial ? 'BASICS TUTORIAL' : 'TRAINING MODE';
+      if (this.lastRoundBadgeText !== endlessLabel) {
+        this.lastRoundBadgeText = endlessLabel;
+        this.roundBadgeEl.textContent = endlessLabel;
       }
     } else {
       const secs = Math.max(0, Math.min(99, state.roundTimerSeconds));
@@ -1088,10 +1119,35 @@ export class ArcadeHud {
       }
     }
 
+    // Online ping badge (shown only during online fights)
+    const showPing = Boolean(config.onlineTags);
+    if (this.lastOnlinePingVisible !== showPing) {
+      this.lastOnlinePingVisible = showPing;
+      this.utilPingBadge.classList.toggle('hidden', !showPing);
+    }
+    if (showPing) {
+      const ping = formatPingBadge(config.onlinePingMs);
+      if (this.lastOnlinePingText !== ping.text) {
+        this.lastOnlinePingText = ping.text;
+        this.utilPingBadge.textContent = ping.text;
+      }
+      if (this.lastOnlinePingTier !== ping.tier) {
+        this.lastOnlinePingTier = ping.tier;
+        this.utilPingBadge.classList.remove('ping-good', 'ping-warn', 'ping-bad', 'ping-pending');
+        this.utilPingBadge.classList.add(`ping-${ping.tier}`);
+      }
+    }
+
     // Training Mode quick-toggle pills
     if (this.lastIsTraining !== isTraining) {
       this.lastIsTraining = isTraining;
       this.trainingBarEl.classList.toggle('hidden', !isTraining);
+      if (!isTraining) {
+        this.trainingInputTapeEl.classList.add('hidden');
+        this.trainingTrialsPanelEl.classList.add('hidden');
+        this.trainingFrameDataEl.classList.add('hidden');
+        this.lastTrainingOverlaySig = '';
+      }
     }
     if (isTraining) {
       if (this.lastDebugHitboxes !== config.debugHitboxes) {
@@ -1099,10 +1155,35 @@ export class ArcadeHud {
         this.utilHitboxesBtn.classList.toggle('active', config.debugHitboxes);
         this.utilHitboxesBtn.textContent = config.debugHitboxes ? 'HITBOXES ON' : 'HITBOXES';
       }
-      if (this.lastDummyGuard !== config.dummyGuardEnabled) {
-        this.lastDummyGuard = config.dummyGuardEnabled;
-        this.utilGuardBtn.classList.toggle('active', config.dummyGuardEnabled);
-        this.utilGuardBtn.textContent = config.dummyGuardEnabled ? 'GUARD ON' : 'GUARD OFF';
+      if (this.lastDummyGuardMode !== config.dummyGuardMode) {
+        this.lastDummyGuardMode = config.dummyGuardMode;
+        this.utilGuardBtn.classList.toggle('active', config.dummyGuardMode !== 'off');
+        this.utilGuardBtn.classList.toggle(
+          'guard-first-hit',
+          config.dummyGuardMode === 'afterFirstHit',
+        );
+        this.utilGuardBtn.textContent = getDummyGuardLabel(config.dummyGuardMode);
+      }
+      if (this.lastShowFrameData !== config.showFrameData) {
+        this.lastShowFrameData = config.showFrameData;
+        this.utilFramesBtn.classList.toggle('active', config.showFrameData);
+      }
+      if (this.lastShowInputHistory !== config.showInputHistory) {
+        this.lastShowInputHistory = config.showInputHistory;
+        this.utilInputsBtn.classList.toggle('active', config.showInputHistory);
+      }
+      if (this.lastShowComboTrials !== config.showComboTrials) {
+        this.lastShowComboTrials = config.showComboTrials;
+        this.utilTrialsBtn.classList.toggle('active', config.showComboTrials);
+      }
+
+      const tracker = config.trainingTracker;
+      const overlaySig = `${tracker?.version ?? 0}|${config.showFrameData ? 1 : 0}|${
+        config.showInputHistory ? 1 : 0
+      }|${config.showComboTrials ? 1 : 0}|${config.debugHitboxes ? 1 : 0}`;
+      if (this.lastTrainingOverlaySig !== overlaySig) {
+        this.lastTrainingOverlaySig = overlaySig;
+        this.renderTrainingOverlays(tracker, config);
       }
     }
 
@@ -1145,13 +1226,13 @@ export class ArcadeHud {
         this.healthDrainEls[i].style.transform = trailTransform;
       }
 
-      // Round win pips (hidden in training mode)
+      // Round win pips (hidden in training and tutorial modes)
       const container = this.pipContainers[i];
-      if (this.lastPipHidden[i] !== isTraining) {
-        this.lastPipHidden[i] = isTraining;
-        container.style.display = isTraining ? 'none' : '';
+      if (this.lastPipHidden[i] !== isEndless) {
+        this.lastPipHidden[i] = isEndless;
+        container.style.display = isEndless ? 'none' : '';
       }
-      if (!isTraining) {
+      if (!isEndless) {
         const wins = state.roundWins[i];
         if (
           this.lastRoundWins[i] !== wins ||
@@ -1212,6 +1293,208 @@ export class ArcadeHud {
         this.meterPctEls[i].textContent = meterWidth;
       }
     }
+
+    this.updateTutorialBanner(config);
+  }
+
+  private updateTutorialBanner(config: UiConfigSnapshot): void {
+    const tut = config.tutorial;
+    const visible =
+      config.mode === 'tutorial' &&
+      config.screen === 'playing' &&
+      !config.showMoveList &&
+      Boolean(tut) &&
+      tut!.phase !== 'complete';
+
+    if (!visible || !tut) {
+      if (this.lastTutorialSignature !== 'hidden') {
+        this.lastTutorialSignature = 'hidden';
+        this.tutorialBannerEl.classList.add('hidden');
+        this.tutorialBannerEl.classList.remove('is-celebrating', 'is-incoming');
+        this.tutorialBannerEl.innerHTML = '';
+      }
+      return;
+    }
+
+    const sig = JSON.stringify({
+      stepIndex: tut.stepIndex,
+      phase: tut.phase,
+      instruction: tut.instruction,
+      chips: tut.chips,
+      detail: tut.detail,
+      incomingCue: tut.incomingCue,
+      feedbackText: tut.feedbackText,
+    });
+    if (sig === this.lastTutorialSignature) return;
+    this.lastTutorialSignature = sig;
+
+    const celebrating = tut.phase === 'celebrating';
+    this.tutorialBannerEl.classList.remove('hidden');
+    this.tutorialBannerEl.classList.toggle('is-celebrating', celebrating);
+    this.tutorialBannerEl.classList.toggle('is-incoming', !celebrating && tut.incomingCue);
+
+    const stepPipsHtml = tut.steps
+      .map(
+        (s) =>
+          `<span class="tut-pip ${s.status}" title="${s.label}">${s.label}</span>`,
+      )
+      .join('');
+    const chipsHtml = tut.chips
+      .map((chip) => `<span class="tut-key-chip">${chip}</span>`)
+      .join('');
+
+    this.tutorialBannerEl.innerHTML = `
+      <div class="tut-head">
+        <span class="tut-step-tag">STEP ${tut.stepIndex + 1}/${tut.totalSteps}</span>
+        <span class="tut-title">${celebrating ? tut.feedbackText : tut.title}</span>
+        <span class="tut-detail ${tut.incomingCue && !celebrating ? 'alert' : ''}">
+          ${celebrating ? 'STEP CLEAR!' : tut.detail}
+        </span>
+      </div>
+      <div class="tut-body">
+        <span class="tut-instruction">
+          ${celebrating ? 'Moving to the next lesson...' : tut.instruction}
+        </span>
+        ${celebrating ? '' : `<div class="tut-chips">${chipsHtml}</div>`}
+      </div>
+      <div class="tut-progress-row" aria-hidden="true">${stepPipsHtml}</div>
+    `;
+  }
+
+  private renderTrainingOverlays(
+    tracker: TrainingTracker | undefined,
+    config: UiConfigSnapshot,
+  ): void {
+    const showInputs = Boolean(tracker) && config.showInputHistory;
+    this.trainingInputTapeEl.classList.toggle('hidden', !showInputs);
+    if (showInputs && tracker) {
+      const entries = tracker.inputHistory.entries;
+      if (entries.length === 0) {
+        this.trainingInputTapeEl.innerHTML = `
+          <div class="input-tape-header">INPUTS</div>
+          <div class="input-tape-empty">READY</div>
+        `;
+      } else {
+        const rowsHtml = entries
+          .map((entry, idx) => {
+            const fade = idx > 7 ? Math.max(0.32, 1 - (idx - 7) * 0.11).toFixed(2) : '1';
+            const arrow = directionToArrow(entry.direction);
+            const arrowCls = entry.direction === 5 ? 'tape-arrow is-neutral' : 'tape-arrow';
+            const btnsHtml = entry.buttons
+              .map((b) => `<span class="tape-btn btn-${b.toLowerCase()}">${b}</span>`)
+              .join('');
+            return `
+              <div class="input-tape-row ${idx === 0 ? 'is-latest' : ''}" style="opacity: ${fade}">
+                <span class="${arrowCls}">${arrow}</span>
+                <span class="tape-btns">${btnsHtml}</span>
+                <span class="tape-frames">${entry.frames}</span>
+              </div>
+            `;
+          })
+          .join('');
+        this.trainingInputTapeEl.innerHTML = `
+          <div class="input-tape-header">INPUTS</div>
+          <div class="input-tape-list">${rowsHtml}</div>
+        `;
+      }
+    }
+
+    const showTrials = Boolean(tracker) && config.showComboTrials;
+    this.trainingTrialsPanelEl.classList.toggle('hidden', !showTrials);
+    if (showTrials && tracker) {
+      const prog = tracker.trialProgress;
+      const trials = getFighterComboTrials(prog.fighterId);
+      const trial = trials[prog.trialIndex] ?? trials[0];
+      if (trial) {
+        const isCelebrating = prog.clearBannerFrames > 0;
+        const effectiveCompleted =
+          isCelebrating && prog.completedSteps === 0 ? trial.steps.length : prog.completedSteps;
+
+        this.trialCounterEl.textContent = `TRIAL ${prog.trialIndex + 1}/${trials.length}`;
+        this.trialDiffEl.textContent = trial.difficulty;
+        this.trialDiffEl.className = `trials-diff diff-${trial.difficulty.toLowerCase()}`;
+        this.trialTitleEl.textContent = trial.title;
+
+        this.trainingTrialsPanelEl.classList.toggle('is-celebrating', isCelebrating);
+        if (isCelebrating) {
+          this.trialStatusEl.textContent = 'TRIAL CLEAR!';
+          this.trialStatusEl.className = 'trials-status is-banner';
+        } else if (prog.cleared) {
+          this.trialStatusEl.textContent = 'CLEARED';
+          this.trialStatusEl.className = 'trials-status is-cleared';
+        } else {
+          this.trialStatusEl.textContent = '';
+          this.trialStatusEl.className = 'trials-status hidden';
+        }
+
+        this.trialStepsEl.innerHTML = trial.steps
+          .map((step, idx) => {
+            const done = idx < effectiveCompleted;
+            const current = !done && idx === effectiveCompleted;
+            const stateCls = done ? 'is-done' : current ? 'is-current' : 'is-pending';
+            const icon = done ? '✓' : current ? '▸' : '○';
+            return `
+              <li class="trial-step ${stateCls}">
+                <span class="trial-check" aria-hidden="true">${icon}</span>
+                <span class="trial-input">${step.inputHint}</span>
+                <span class="trial-move">${step.label}</span>
+              </li>
+            `;
+          })
+          .join('');
+      }
+    }
+
+    const showFrames = Boolean(tracker) && config.showFrameData;
+    this.trainingFrameDataEl.classList.toggle('hidden', !showFrames);
+    this.trainingFrameDataEl.classList.toggle('above-hitbox-legend', config.debugHitboxes);
+    if (showFrames && tracker) {
+      this.trainingFrameDataEl.innerHTML = this.renderFrameDataStrip(tracker.lastMoveData);
+    }
+  }
+
+  private renderFrameDataStrip(data: MoveFrameData | null): string {
+    if (!data) {
+      return `
+        <div class="fd-standby">
+          <span class="fd-kicker">FRAME DATA</span>
+          <span class="fd-hint">PERFORM ANY MOVE</span>
+        </div>
+      `;
+    }
+
+    const outcomeLabel = data.lastOutcome.toUpperCase();
+    const hitCls = data.isKnockdown
+      ? 'adv-kd'
+      : data.onHit !== null && data.onHit > 0
+        ? 'adv-plus'
+        : data.onHit !== null && data.onHit < 0
+          ? 'adv-minus'
+          : 'adv-even';
+    const blkCls = data.isThrow
+      ? 'adv-even'
+      : data.onBlock !== null && data.onBlock > 0
+        ? 'adv-plus'
+        : data.onBlock !== null && data.onBlock < 0
+          ? 'adv-minus'
+          : 'adv-even';
+
+    return `
+      <div class="fd-move-group">
+        <span class="fd-move-name">${data.moveName}</span>
+        <span class="fd-outcome outcome-${data.lastOutcome}">${outcomeLabel}</span>
+      </div>
+      <div class="fd-metrics">
+        <span class="fd-stat"><span class="fd-lbl">ST</span><b>${data.startup}F</b></span>
+        <span class="fd-stat"><span class="fd-lbl">ACT</span><b>${data.active}F</b></span>
+        <span class="fd-stat"><span class="fd-lbl">REC</span><b>${data.recovery}F</b></span>
+        <span class="fd-stat"><span class="fd-lbl">TOT</span><b>${data.totalFrames}F</b></span>
+      </div>
+      <div class="fd-adv-group">
+        <span class="fd-stat"><span class="fd-lbl">HIT</span><b class="${hitCls}">${data.onHitText}</b></span>
+        <span class="fd-stat"><span class="fd-lbl">BLK</span><b class="${blkCls}">${data.onBlockText}</b></span>
+      </div>
+    `;
   }
 
   public syncOverlaysAndControls(config: UiConfigSnapshot): void {
@@ -1238,6 +1521,9 @@ export class ArcadeHud {
       canAdvanceArcade: config.canAdvanceArcade,
       sfxEnabled: config.sfxEnabled,
       bgmEnabled: config.bgmEnabled,
+      layout: config.layout,
+      activeInputDevice: config.activeInputDevice,
+      showSettings: config.showSettings,
       touchUiEnabled: config.touchUiEnabled,
       gamepadConnectedCount: config.gamepadConnectedCount,
       showMoveList: config.showMoveList,
@@ -1246,6 +1532,7 @@ export class ArcadeHud {
       showMatchEndModal: config.showMatchEndModal,
       matchEndTitle: config.matchEndTitle,
       matchEndSubtitle: config.matchEndSubtitle,
+      tutorialPhase: config.tutorial?.phase ?? null,
       palettes: config.palettes,
       clearedFighters: config.clearedFighters,
       clearCounts: config.clearCounts,
@@ -1256,7 +1543,7 @@ export class ArcadeHud {
     });
 
     if (sig === this.lastOverlaySignature) {
-      if (config.screen === 'title' && !config.showMoveList) {
+      if (config.screen === 'title' && !config.showMoveList && !config.showSettings) {
         this.updatePreloadProgress(config.preloadLoaded, config.preloadTotal, config.preloadReady);
       }
       return;
@@ -1267,6 +1554,9 @@ export class ArcadeHud {
     if (config.showMoveList) {
       this.overlayLayer.classList.add('active');
       this.renderMoveListModal(config);
+    } else if (config.showSettings) {
+      this.overlayLayer.classList.add('active');
+      this.renderSettingsModal(config);
     } else if (config.screen === 'title') {
       this.overlayLayer.classList.add('active');
       this.renderTitleSplash(config);
@@ -1276,6 +1566,9 @@ export class ArcadeHud {
     } else if (config.screen === 'paused') {
       this.overlayLayer.classList.add('active');
       this.renderPauseModal(config);
+    } else if (config.tutorial?.phase === 'complete') {
+      this.overlayLayer.classList.add('active');
+      this.renderTutorialCompleteModal();
     } else if (config.showMatchEndModal) {
       this.overlayLayer.classList.add('active');
       this.renderMatchEndModal(config);
@@ -1302,6 +1595,7 @@ export class ArcadeHud {
           type="button"
           class="splash-mode-btn ${m.featured ? 'featured' : ''}"
           data-splash-mode="${m.id}"
+          data-nav-key="mode:${m.id}"
         >
           <span class="splash-mode-inner">
             <span class="splash-mode-title">${m.label}</span>
@@ -1311,8 +1605,27 @@ export class ArcadeHud {
       `,
     ).join('');
 
+    const tutorialButtonHtml = `
+        <button
+          type="button"
+          class="splash-mode-btn splash-tutorial-btn"
+          data-splash-action="tutorial"
+          data-nav-key="mode:tutorial"
+        >
+          <span class="splash-mode-inner">
+            <span class="splash-mode-title">TUTORIAL</span>
+            <span class="splash-mode-sub">6-STEP BASICS · LEARN CONTROLS</span>
+          </span>
+        </button>
+      `;
+
     const onlineButtonHtml = `
-        <button type="button" class="splash-mode-btn splash-online-btn" data-splash-action="online">
+        <button
+          type="button"
+          class="splash-mode-btn splash-online-btn"
+          data-splash-action="online"
+          data-nav-key="mode:online"
+        >
           <span class="splash-mode-inner">
             <span class="splash-mode-title">ONLINE</span>
             <span class="splash-mode-sub">PLAY A FRIEND · FIND A MATCH</span>
@@ -1337,14 +1650,17 @@ export class ArcadeHud {
             <div class="splash-version-pill">ARCADE EDITION // V3.0</div>
             <div class="title-audio-row">
               ${padBadgeHtml}
-              <button type="button" class="util-btn" data-splash-action="moves">MOVES</button>
-              <button type="button" class="util-btn ${config.sfxEnabled ? 'active' : 'muted'}" data-splash-action="sfx">
+              <button type="button" class="util-btn" data-splash-action="moves" data-nav-key="top:moves">MOVES</button>
+              <button type="button" class="util-btn ${!config.sfxEnabled && !config.bgmEnabled ? 'muted' : ''}" data-splash-action="settings" data-nav-key="top:settings">
+                SETTINGS
+              </button>
+              <button type="button" class="util-btn ${config.sfxEnabled ? 'active' : 'muted'}" data-splash-action="sfx" data-nav-key="top:sfx">
                 ${config.sfxEnabled ? 'SFX ON' : 'SFX OFF'}
               </button>
-              <button type="button" class="util-btn ${config.bgmEnabled ? 'active' : 'muted'}" data-splash-action="bgm">
+              <button type="button" class="util-btn ${config.bgmEnabled ? 'active' : 'muted'}" data-splash-action="bgm" data-nav-key="top:bgm">
                 ${config.bgmEnabled ? 'BGM ON' : 'BGM OFF'}
               </button>
-              <button type="button" class="util-btn ${config.touchUiEnabled ? 'active' : ''}" data-splash-action="touch">
+              <button type="button" class="util-btn ${config.touchUiEnabled ? 'active' : ''}" data-splash-action="touch" data-nav-key="top:touch">
                 TOUCH
               </button>
             </div>
@@ -1390,10 +1706,11 @@ export class ArcadeHud {
             <div class="splash-mode-panel">
               <div class="splash-mode-grid">
                 ${modeButtonsHtml}
+                ${tutorialButtonHtml}
                 ${onlineButtonHtml}
               </div>
               <div class="splash-press-hint">
-                CHOOSE A MODE TO ENTER CHARACTER SELECT · PRESS <strong>ENTER</strong> FOR ARCADE
+                ${getTitleStartHint(config)}
               </div>
             </div>
           </div>
@@ -1418,17 +1735,17 @@ export class ArcadeHud {
     });
 
     this.overlayLayer
+      .querySelector('[data-splash-action="tutorial"]')
+      ?.addEventListener('click', () => this.cb.onStartTutorial());
+    this.overlayLayer
       .querySelector('[data-splash-action="online"]')
       ?.addEventListener('click', () => this.cb.onOpenOnline());
     this.overlayLayer
       .querySelector('[data-splash-action="moves"]')
       ?.addEventListener('click', () => this.cb.onOpenMoveList(0));
     this.overlayLayer
-      .querySelector('[data-splash-action="sfx"]')
-      ?.addEventListener('click', () => this.cb.onToggleSfx());
-    this.overlayLayer
-      .querySelector('[data-splash-action="bgm"]')
-      ?.addEventListener('click', () => this.cb.onToggleBgm());
+      .querySelector('[data-splash-action="settings"]')
+      ?.addEventListener('click', () => this.cb.onOpenSettings());
     this.overlayLayer
       .querySelector('[data-splash-action="touch"]')
       ?.addEventListener('click', () => this.cb.onToggleTouchUi());
@@ -1573,6 +1890,7 @@ export class ArcadeHud {
           type="button"
           class="${classes}"
           data-cs-fighter="${id}"
+          data-nav-key="fighter:${id}"
           style="--card-accent: ${def.accentColor}; --card-glow: ${def.accentColor}80;"
         >
           <div class="cs-tile-badges">
@@ -1606,6 +1924,7 @@ export class ArcadeHud {
           type="button"
           class="cs-stage-pill ${active ? 'active' : ''}"
           data-stage="${stage.id}"
+          data-nav-key="stage:${stage.id}"
           title="${stage.name} (HOME: ${homeFighterName})"
           aria-pressed="${active ? 'true' : 'false'}"
           ${config.stageLocked ? 'disabled' : ''}
@@ -1635,6 +1954,7 @@ export class ArcadeHud {
                     type="button"
                     class="pill-btn diff cs-compact-pill ${config.difficulty === d.id ? 'active' : ''}"
                     data-diff="${d.id}"
+                    data-nav-key="diff:${d.id}"
                   >
                     <span>${d.label}</span>
                   </button>
@@ -1660,7 +1980,7 @@ export class ArcadeHud {
     const slotControlsHtml = isSolo
       ? `
           <div class="cs-slot-tabs">
-            <button type="button" class="cs-slot-tab p1 active" data-cs-slot="0">
+            <button type="button" class="cs-slot-tab p1 active" data-cs-slot="0" data-nav-key="slot:0">
               <span>PICKING P1</span>
             </button>
             <div class="cs-arcade-ladder-tag">
@@ -1672,10 +1992,10 @@ export class ArcadeHud {
         `
       : `
           <div class="cs-slot-tabs">
-            <button type="button" class="cs-slot-tab p1 ${activeSlot === 0 ? 'active' : ''}" data-cs-slot="0">
+            <button type="button" class="cs-slot-tab p1 ${activeSlot === 0 ? 'active' : ''}" data-cs-slot="0" data-nav-key="slot:0">
               <span>PICKING P1</span>
             </button>
-            <button type="button" class="cs-slot-tab p2 ${activeSlot === 1 ? 'active' : ''}" data-cs-slot="1">
+            <button type="button" class="cs-slot-tab p2 ${activeSlot === 1 ? 'active' : ''}" data-cs-slot="1" data-nav-key="slot:1">
               <span>${p2TabLabel}</span>
             </button>
           </div>
@@ -1702,7 +2022,7 @@ export class ArcadeHud {
           <!-- Top Bar -->
           <header class="cs-header">
             <div class="cs-header-left">
-              <button type="button" class="cs-back-btn" data-cs-action="back">
+              <button type="button" class="cs-back-btn" data-cs-action="back" data-nav-key="cs:back">
                 <span>← BACK</span>
               </button>
               <span class="cs-mode-chip ${config.mode}">${getModeTitle(config.mode)}</span>
@@ -1712,14 +2032,14 @@ export class ArcadeHud {
 
             <div class="title-audio-row">
               ${padBadgeHtml}
-              <button type="button" class="util-btn" data-cs-action="moves">MOVES</button>
-              <button type="button" class="util-btn ${config.sfxEnabled ? 'active' : 'muted'}" data-cs-action="sfx">
+              <button type="button" class="util-btn" data-cs-action="moves" data-nav-key="cs:moves">MOVES</button>
+              <button type="button" class="util-btn ${config.sfxEnabled ? 'active' : 'muted'}" data-cs-action="sfx" data-nav-key="cs:sfx">
                 ${config.sfxEnabled ? 'SFX' : 'SFX OFF'}
               </button>
-              <button type="button" class="util-btn ${config.bgmEnabled ? 'active' : 'muted'}" data-cs-action="bgm">
+              <button type="button" class="util-btn ${config.bgmEnabled ? 'active' : 'muted'}" data-cs-action="bgm" data-nav-key="cs:bgm">
                 ${config.bgmEnabled ? 'BGM' : 'BGM OFF'}
               </button>
-              <button type="button" class="util-btn ${config.touchUiEnabled ? 'active' : ''}" data-cs-action="touch">
+              <button type="button" class="util-btn ${config.touchUiEnabled ? 'active' : ''}" data-cs-action="touch" data-nav-key="cs:touch">
                 TOUCH
               </button>
             </div>
@@ -1773,7 +2093,7 @@ export class ArcadeHud {
               ${slotControlsHtml}
               <div class="cs-slot-bar-right">
                 ${diffPillsHtml}
-                <button type="button" class="cs-random-btn" data-cs-action="random" title="Random Fighter">
+                <button type="button" class="cs-random-btn" data-cs-action="random" data-nav-key="cs:random" title="Random Fighter">
                   <span>⚡ RANDOM</span>
                 </button>
               </div>
@@ -1791,7 +2111,7 @@ export class ArcadeHud {
 
               <div class="cs-bottom-extra">${diffPillsHtml}</div>
 
-              <button type="button" id="btn-start-fight" class="fight-cta cs-fight-cta">
+              <button type="button" id="btn-start-fight" class="fight-cta cs-fight-cta" data-nav-key="cs:fight">
                 <span>${ctaText}</span>
               </button>
             </footer>
@@ -1867,28 +2187,176 @@ export class ArcadeHud {
       ?.addEventListener('click', () => this.cb.onStartFight());
   }
 
-  private renderPauseModal(config: UiConfigSnapshot): void {
-    const rematchLabel =
-      config.mode === 'training'
-        ? 'RESET POSITIONS'
-        : config.mode === 'survival'
-          ? 'RESTART RUN'
-          : 'REMATCH';
+  private renderAudioSettingsPanel(
+    config: UiConfigSnapshot,
+    opts: { showLayout: boolean },
+  ): string {
+    const musicPct = Math.round(config.musicVolume * 100);
+    const sfxPct = Math.round(config.sfxVolume * 100);
+    const layoutHtml = opts.showLayout
+      ? `
+        <div class="pause-settings-row layout-row">
+          <span class="settings-row-label">1P KEYS</span>
+          <button type="button" class="util-btn active settings-toggle-btn settings-layout-btn" data-settings-action="layout">
+            ${config.layout === 'standard' ? 'WASD + JKL' : 'ARROWS + ZXC'}
+          </button>
+        </div>
+      `
+      : '';
+
+    return `
+      <div class="pause-audio-settings" role="group" aria-label="Audio Settings">
+        <div class="pause-settings-row">
+          <button
+            type="button"
+            class="util-btn settings-toggle-btn ${config.bgmEnabled ? 'active' : 'muted'}"
+            data-settings-action="bgm"
+            data-vol-control="music"
+          >
+            ${config.bgmEnabled ? 'MUSIC' : 'MUTE'}
+          </button>
+          <input
+            type="range"
+            id="pause-music-vol"
+            class="vol-slider"
+            data-vol-slider="music"
+            min="0"
+            max="100"
+            step="5"
+            value="${musicPct}"
+            aria-label="Music Volume"
+          />
+          <span class="vol-pct" data-vol-pct="music">${musicPct}%</span>
+        </div>
+        <div class="pause-settings-row">
+          <button
+            type="button"
+            class="util-btn settings-toggle-btn ${config.sfxEnabled ? 'active' : 'muted'}"
+            data-settings-action="sfx"
+            data-vol-control="sfx"
+          >
+            ${config.sfxEnabled ? 'SFX' : 'MUTE'}
+          </button>
+          <input
+            type="range"
+            id="pause-sfx-vol"
+            class="vol-slider"
+            data-vol-slider="sfx"
+            min="0"
+            max="100"
+            step="5"
+            value="${sfxPct}"
+            aria-label="Sound Effects Volume"
+          />
+          <span class="vol-pct" data-vol-pct="sfx">${sfxPct}%</span>
+        </div>
+        ${layoutHtml}
+      </div>
+    `;
+  }
+
+  private bindAudioSettingsPanel(root: HTMLElement): void {
+    root
+      .querySelector('[data-settings-action="bgm"]')
+      ?.addEventListener('click', () => this.cb.onToggleBgm());
+    root
+      .querySelector('[data-settings-action="sfx"]')
+      ?.addEventListener('click', () => this.cb.onToggleSfx());
+    root
+      .querySelector('[data-settings-action="layout"]')
+      ?.addEventListener('click', () => this.cb.onToggleLayout());
+
+    const musicSlider = root.querySelector<HTMLInputElement>('[data-vol-slider="music"]');
+    const musicPctEl = root.querySelector<HTMLElement>('[data-vol-pct="music"]');
+    musicSlider?.addEventListener('input', () => {
+      const pct = Number(musicSlider.value);
+      if (musicPctEl) musicPctEl.textContent = `${pct}%`;
+      this.cb.onSetMusicVolume(pct / 100);
+    });
+
+    const sfxSlider = root.querySelector<HTMLInputElement>('[data-vol-slider="sfx"]');
+    const sfxPctEl = root.querySelector<HTMLElement>('[data-vol-pct="sfx"]');
+    sfxSlider?.addEventListener('input', () => {
+      const pct = Number(sfxSlider.value);
+      if (sfxPctEl) sfxPctEl.textContent = `${pct}%`;
+      this.cb.onSetSfxVolume(pct / 100);
+    });
+  }
+
+  private renderSettingsModal(config: UiConfigSnapshot): void {
+    const closeHint = config.touchUiEnabled
+      ? 'TAP DONE TO RETURN'
+      : config.gamepadConnectedCount > 0
+        ? 'PRESS B OR ESC TO CLOSE'
+        : 'PRESS ESC TO CLOSE';
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop">
-        <div class="modal-card">
-          <div class="modal-title">PAUSED</div>
-          <div class="modal-sub">PRESS ESC OR START TO RESUME</div>
+        <div class="modal-card settings-card">
+          <div class="modal-title">SETTINGS</div>
+          <div class="modal-sub">${closeHint}</div>
+          ${this.renderAudioSettingsPanel(config, { showLayout: !config.touchUiEnabled })}
           <div class="modal-actions">
-            <button type="button" class="modal-btn primary" data-modal="resume"><span>RESUME FIGHT</span></button>
-            <button type="button" class="modal-btn" data-modal="moves"><span>MOVE LIST</span></button>
-            <button type="button" class="modal-btn" data-modal="rematch"><span>${rematchLabel}</span></button>
-            <button type="button" class="modal-btn" data-modal="select"><span>CHARACTER SELECT</span></button>
+            <button type="button" class="modal-btn primary" data-modal="close-settings"><span>DONE</span></button>
           </div>
         </div>
       </div>
     `;
 
+    this.bindAudioSettingsPanel(this.overlayLayer);
+    this.overlayLayer
+      .querySelector('[data-modal="close-settings"]')
+      ?.addEventListener('click', () => this.cb.onCloseSettings());
+  }
+
+  private renderPauseModal(config: UiConfigSnapshot): void {
+    const isTutorial = config.mode === 'tutorial';
+    const resumeLabel = isTutorial ? 'RESUME TUTORIAL' : 'RESUME FIGHT';
+    const rematchLabel = isTutorial
+      ? 'RESTART TUTORIAL'
+      : config.mode === 'training'
+        ? 'RESET POSITIONS'
+        : config.mode === 'survival'
+          ? 'RESTART RUN'
+          : 'REMATCH';
+    const backAction = isTutorial ? 'title' : 'select';
+    const backLabel = isTutorial ? 'MAIN MENU' : 'CHARACTER SELECT';
+    const layoutBtnHtml =
+      config.mode !== 'local2p'
+        ? `<button type="button" class="modal-setting-btn active" data-pause-setting="layout" data-nav-key="pause:layout">
+             ${config.layout === 'standard' ? 'KEYS: WASD+JKL' : 'KEYS: ARROWS+ZXC'}
+           </button>`
+        : '';
+
+    const showLayout = !config.touchUiEnabled && config.mode !== 'local2p';
+    this.overlayLayer.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="modal-card pause-card">
+          <div class="modal-title">PAUSED</div>
+          <div class="modal-sub">${getPauseResumeHint(config)}</div>
+          ${this.renderAudioSettingsPanel(config, { showLayout })}
+          <div class="modal-actions">
+            <button type="button" class="modal-btn primary" data-modal="resume" data-nav-key="modal:resume"><span>${resumeLabel}</span></button>
+            <button type="button" class="modal-btn" data-modal="moves" data-nav-key="modal:moves"><span>MOVE LIST</span></button>
+            <button type="button" class="modal-btn" data-modal="${isTutorial ? 'restart-tutorial' : 'rematch'}" data-nav-key="modal:rematch"><span>${rematchLabel}</span></button>
+            <button type="button" class="modal-btn" data-modal="${backAction}" data-nav-key="modal:back"><span>${backLabel}</span></button>
+          </div>
+          <div class="modal-settings-row" role="group" aria-label="Quick Settings">
+            <button type="button" class="modal-setting-btn ${config.sfxEnabled ? 'active' : 'muted'}" data-pause-setting="sfx" data-nav-key="pause:sfx">
+              ${config.sfxEnabled ? 'SFX ON' : 'SFX OFF'}
+            </button>
+            <button type="button" class="modal-setting-btn ${config.bgmEnabled ? 'active' : 'muted'}" data-pause-setting="bgm" data-nav-key="pause:bgm">
+              ${config.bgmEnabled ? 'BGM ON' : 'BGM OFF'}
+            </button>
+            ${layoutBtnHtml}
+            <button type="button" class="modal-setting-btn ${config.touchUiEnabled ? 'active' : ''}" data-pause-setting="touch" data-nav-key="pause:touch">
+              ${config.touchUiEnabled ? 'TOUCH ON' : 'TOUCH OFF'}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.bindAudioSettingsPanel(this.overlayLayer);
     this.overlayLayer
       .querySelector('[data-modal="resume"]')
       ?.addEventListener('click', () => this.cb.onResume());
@@ -1899,8 +2367,53 @@ export class ArcadeHud {
       .querySelector('[data-modal="rematch"]')
       ?.addEventListener('click', () => this.cb.onRematch());
     this.overlayLayer
+      .querySelector('[data-modal="restart-tutorial"]')
+      ?.addEventListener('click', () => this.cb.onRestartTutorial());
+    this.overlayLayer
       .querySelector('[data-modal="select"]')
       ?.addEventListener('click', () => this.cb.onBackToSelect());
+    this.overlayLayer
+      .querySelector('[data-modal="title"]')
+      ?.addEventListener('click', () => this.cb.onQuitToTitle());
+
+    this.overlayLayer
+      .querySelector('[data-pause-setting="sfx"]')
+      ?.addEventListener('click', () => this.cb.onToggleSfx());
+    this.overlayLayer
+      .querySelector('[data-pause-setting="bgm"]')
+      ?.addEventListener('click', () => this.cb.onToggleBgm());
+    this.overlayLayer
+      .querySelector('[data-pause-setting="layout"]')
+      ?.addEventListener('click', () => this.cb.onToggleLayout());
+    this.overlayLayer
+      .querySelector('[data-pause-setting="touch"]')
+      ?.addEventListener('click', () => this.cb.onToggleTouchUi());
+  }
+
+  private renderTutorialCompleteModal(): void {
+    this.overlayLayer.innerHTML = `
+      <div class="overlay-backdrop" style="background: rgba(5, 7, 17, 0.55);">
+        <div class="modal-card tutorial-complete">
+          <div class="modal-title">TUTORIAL COMPLETE!</div>
+          <div class="modal-sub">YOU MASTERED MOVE, BLOCK, THROW, SPECIAL, PARRY, AND SUPER</div>
+          <div class="modal-actions">
+            <button type="button" class="modal-btn primary" data-tut-end="arcade" data-nav-key="tut:arcade"><span>START ARCADE</span></button>
+            <button type="button" class="modal-btn" data-tut-end="replay" data-nav-key="tut:replay"><span>REPLAY TUTORIAL</span></button>
+            <button type="button" class="modal-btn" data-tut-end="title" data-nav-key="tut:title"><span>MAIN MENU</span></button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.overlayLayer
+      .querySelector('[data-tut-end="arcade"]')
+      ?.addEventListener('click', () => this.cb.onEnterModeSelect('arcade'));
+    this.overlayLayer
+      .querySelector('[data-tut-end="replay"]')
+      ?.addEventListener('click', () => this.cb.onRestartTutorial());
+    this.overlayLayer
+      .querySelector('[data-tut-end="title"]')
+      ?.addEventListener('click', () => this.cb.onQuitToTitle());
   }
 
   private renderMoveListModal(config: UiConfigSnapshot): void {
@@ -1917,11 +2430,22 @@ export class ArcadeHud {
     const p2Prefix =
       config.mode === 'local2p'
         ? 'P2'
-        : config.mode === 'training'
+        : config.mode === 'training' || config.mode === 'tutorial'
           ? 'DUMMY'
           : config.isFinalBossStage
             ? 'BOSS'
             : 'CPU';
+
+    const labelCtx = {
+      device: config.activeInputDevice,
+      layout: config.layout,
+      mode: config.mode,
+      player: config.moveListTab,
+    };
+    const deviceSummary = getMoveListDeviceSummary(labelCtx);
+    const systemGroups = getSystemGuideGroups(labelCtx);
+    const showLayoutSwitch =
+      config.activeInputDevice === 'keyboard' && config.mode !== 'local2p';
 
     const rosterPillsHtml = ROSTER_ORDER.map((id) => {
       const def = getFighterDef(id);
@@ -1932,6 +2456,7 @@ export class ArcadeHud {
           type="button"
           class="ml-roster-pill ${isSelected ? 'active' : ''} ${isBossId ? 'boss-pill' : ''}"
           data-ml-fighter="${id}"
+          data-nav-key="ml:fighter:${id}"
           style="--card-accent: ${def.accentColor};"
         >
           <span>${def.name}${isBossId ? ' ★' : ''}</span>
@@ -1946,22 +2471,25 @@ export class ArcadeHud {
           entry.meterCost && entry.meterCost > 0
             ? `<span class="move-cost">${entry.meterCost}%</span>`
             : '';
+        const inputText = formatMoveInput(entry.id, labelCtx, entry.input);
+        const descText = formatMoveDescription(entry.description, labelCtx);
         return `
           <div class="move-row">
             <div class="move-row-main">
               <span class="move-tag ${tag.cls}">${tag.label}</span>
               <span class="move-name">${entry.name}</span>
               ${costBadge}
-              <span class="move-input">${entry.input}</span>
+              <span class="move-input">${inputText}</span>
             </div>
-            <div class="move-desc">${entry.description}</div>
+            <div class="move-desc">${descText}</div>
           </div>
         `;
       })
       .join('');
 
-    const systemRowsHtml = MOVE_LIST_GUIDE_GROUPS.map(
-      (group) => `
+    const systemRowsHtml = systemGroups
+      .map(
+        (group) => `
         <div class="system-group-title">${group.title}</div>
         ${group.items
           .map(
@@ -1977,21 +2505,36 @@ export class ArcadeHud {
           )
           .join('')}
       `,
-    ).join('');
+      )
+      .join('');
+
+    const deviceMetaHtml = `
+      <div class="movelist-device-bar">
+        <span class="movelist-device-pill device-${config.activeInputDevice}">${deviceSummary.badge}</span>
+        ${
+          showLayoutSwitch
+            ? `<button type="button" class="util-btn active movelist-layout-btn" data-ml-layout data-nav-key="ml:layout" title="Switch 1P Keyboard Layout">
+                 SWITCH KEYS
+               </button>`
+            : ''
+        }
+        <button type="button" class="util-btn movelist-close" data-ml-close data-nav-key="ml:close">CLOSE ✕</button>
+      </div>
+    `;
 
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop">
         <div class="movelist-modal" style="--fighter-accent: ${activeDef.accentColor}; --fighter-glow: ${activeDef.accentColor}77;">
           <div class="movelist-header">
             <div class="movelist-tabs">
-              <button type="button" class="pill-btn ${activeDef.id === config.p1Fighter && config.moveListTab === 0 ? 'active' : ''}" data-ml-tab="0">
+              <button type="button" class="pill-btn ${activeDef.id === config.p1Fighter && config.moveListTab === 0 ? 'active' : ''}" data-ml-tab="0" data-nav-key="ml:tab:0">
                 <span>P1 · ${p1Def.name}</span>
               </button>
-              <button type="button" class="pill-btn diff ${activeDef.id === displayedP2Id && config.moveListTab === 1 ? 'active' : ''}" data-ml-tab="1">
+              <button type="button" class="pill-btn diff ${activeDef.id === displayedP2Id && config.moveListTab === 1 ? 'active' : ''}" data-ml-tab="1" data-nav-key="ml:tab:1">
                 <span>${p2Prefix} · ${p2Def.name}</span>
               </button>
             </div>
-            <button type="button" class="util-btn movelist-close" data-ml-close>CLOSE ✕</button>
+            ${deviceMetaHtml}
           </div>
 
           <div class="movelist-roster-bar" role="tablist" aria-label="All Fighters Move Lists">
@@ -2030,11 +2573,8 @@ export class ArcadeHud {
               <div class="system-list">
                 ${systemRowsHtml}
               </div>
-              <div class="movelist-pad-ref">
-                <strong>XBOX / PAD:</strong> X = Light · Y = Heavy · A = Kick · B = SP1 · LB = Throw · RB = SP2 · LT = EX · RT = Super · Start = Pause
-              </div>
-              <div class="movelist-pad-ref movelist-touch-ref">
-                <strong>Touch:</strong> X+A Throw · Back/Down+B SP2 · SUPER glows at 100%
+              <div class="movelist-pad-ref device-${config.activeInputDevice}">
+                <strong>${deviceSummary.label}</strong> ${deviceSummary.bindings}
               </div>
             </div>
           </div>
@@ -2057,6 +2597,10 @@ export class ArcadeHud {
     });
 
     this.overlayLayer
+      .querySelector('[data-ml-layout]')
+      ?.addEventListener('click', () => this.cb.onToggleLayout());
+
+    this.overlayLayer
       .querySelector('[data-ml-close]')
       ?.addEventListener('click', () => this.cb.onCloseMoveList());
   }
@@ -2064,7 +2608,7 @@ export class ArcadeHud {
   private renderMatchEndModal(config: UiConfigSnapshot): void {
     const { survival, winQuote } = config;
     const button = (action: string, label: string, cls = ''): string =>
-      `<button type="button" class="modal-btn ${cls}" data-modal="${action}"><span>${label}</span></button>`;
+      `<button type="button" class="modal-btn ${cls}" data-modal="${action}" data-nav-key="end:${action}"><span>${label}</span></button>`;
 
     let actions: string;
     if (survival?.result === 'win') {

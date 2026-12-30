@@ -109,7 +109,12 @@
 }
 .nbo-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #060f24; }
 .nbo-btn:disabled { opacity: 0.55; cursor: default; }
-.nbo-btn:focus-visible, .nbo-tile:focus-visible, .nbo-mode:focus-visible { outline: 3px solid #ffd447; outline-offset: 2px; }
+.nbo-btn:focus-visible, .nbo-tile:focus-visible, .nbo-mode:focus-visible,
+.nbo-btn.gp-focused, .nbo-tile.gp-focused, .nbo-mode.gp-focused {
+  outline: 3px solid #ffd447;
+  outline-offset: 2px;
+  box-shadow: 0 0 18px rgba(0, 229, 255, 0.65), 0 0 0 1px rgba(255, 212, 71, 0.9);
+}
 .nbo-primary {
   background: linear-gradient(145deg, #e01d42 0%, #ff5e1f 58%, #f5b700 100%);
   border-color: #fff3b0;
@@ -211,7 +216,6 @@
 
 /* In-fight overlay: never blocks the existing touch controls */
 .nbo-fight { position: absolute; inset: 0; pointer-events: none; }
-.nbo-count { position: absolute; left: 0; right: 0; top: 34%; text-align: center; font: 400 clamp(64px, 20vh, 150px) Impact, sans-serif; color: #ffd447; text-shadow: 0 0 30px rgba(255, 90, 31, 0.8), 0 4px 0 #66091b; pointer-events: none; }
 .nbo-banner { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); max-width: 90%; padding: 8px 16px; font: 400 clamp(16px, 3.2vh, 22px) Impact, sans-serif; letter-spacing: 0.06em; text-align: center; background: rgba(122, 11, 31, 0.92); border: 2px solid #ff9aa8; border-radius: 10px; }
 .nbo-banner[hidden] { display: none; }
 .nbo-leave { position: absolute; left: 50%; bottom: max(8px, env(safe-area-inset-bottom)); transform: translateX(-50%); min-height: 40px; padding: 6px 14px; font: 400 16px Impact, sans-serif; letter-spacing: 0.08em; color: #fff; background: rgba(4, 6, 14, 0.7); border: 2px solid rgba(154, 167, 199, 0.6); border-radius: 10px; touch-action: manipulation; }
@@ -232,7 +236,6 @@
   .nbo-big { min-height: 48px; margin: 4px 0; }
   .nbo-mode { min-height: 52px; padding: 8px 14px; }
   .nbo-modes { grid-template-columns: repeat(3, 1fr); margin: 8px 0; }
-  .nbo-count { top: 22%; }
   .nbo-spinner { width: 30px; height: 30px; margin: 6px auto; border-width: 3px; }
   .nbo-roomcode { margin: 4px 0; padding: 4px 10px; font-size: 40px; }
   .nbo-sub { margin: 3px 0; font-size: 16px; line-height: 1.25; }

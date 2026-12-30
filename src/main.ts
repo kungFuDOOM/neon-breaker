@@ -18,6 +18,7 @@ import { koFrame, koTimeScale } from './engine/koCinematic';
 import { resolveMatchPalettes, type PaletteId } from './engine/palettes';
 import { formatClearTime, ProgressStore, type ArcadeClearResult } from './engine/progress';
 import { ArcadeRenderer } from './engine/renderer';
+import { SettingsStore } from './engine/settings';
 import { getSpriteBodyScale, SPRITE_SOLE_EDGE } from './engine/spriteScale';
 import { getTitlePair, getTitleStageForPair, TITLE_ROTATION_INTERVAL_MS } from './engine/titleRotation';
 import { TitleBackdrop } from './ui/titleBackdrop';
@@ -32,7 +33,16 @@ import {
   type SurvivalRun,
 } from './engine/survival';
 import {
+  computeTutorialDummyInput,
+  configureTutorialStep,
+  createTutorialSession,
+  getTutorialPrompt,
+  stepTutorial,
+  type TutorialSession,
+} from './engine/tutorial';
+import {
   createEmptyInput,
+  DummyGuardMode,
   FighterId,
   FPS,
   GameState,
@@ -40,6 +50,13 @@ import {
   MAX_SUPER_METER,
   StageId,
 } from './engine/types';
+import { selectComboTrial } from './engine/comboTrials';
+import {
+  createTrainingTracker,
+  nextDummyGuardMode,
+  stepTrainingTracker,
+  type TrainingTracker,
+} from './engine/trainingData';
 import { ArcadeEndingScene } from './ui/arcadeEnding';
 import { ArcadeMapScene } from './ui/arcadeMapScene';
 import {
@@ -50,6 +67,11 @@ import {
   SurvivalUiState,
   UiConfigSnapshot,
 } from './ui/hud';
+import {
+  findNextFocusableInDirection,
+  mapKeyboardEventToMenuAction,
+  type MenuKeyAction,
+} from './ui/menuNav';
 import { VsSplash } from './ui/vsSplash';
 
 const STEP_MS = 1000 / FPS;
@@ -161,19 +183,32 @@ class NeonBreakerApp {
 
   private winQuote: UiConfigSnapshot['winQuote'] = null;
 
-  // Training mode live toggles
+  // Training mode live toggles & session tracker
   private debugHitboxes = false;
-  private dummyGuardEnabled = false;
+  private dummyGuardMode: DummyGuardMode = 'off';
+  private showFrameData = true;
+  private showInputHistory = true;
+  private showComboTrials = true;
+  private trainingTracker: TrainingTracker = createTrainingTracker(this.p1Fighter);
 
-  // Move List modal state
+  // Move List & Settings modal state
   private showMoveList = false;
+  private showSettings = false;
   private moveListTab: 0 | 1 = 0;
   private moveListFighter: FighterId = 'kael';
   private moveListReturnScreen: ScreenMode = 'select';
 
+  // Persisted user audio & layout settings
+  private readonly settings = new SettingsStore();
+
   // Title screen featured-pair rotation (driven by the render loop, no timers)
   private titleRot: TitleRotation | null = null;
+  private menuFocusKey: string | null = null;
   private menuFocusIndex = 0;
+  private menuFocusActive = false;
+
+  // Guided Basics Tutorial session (active only when mode === 'tutorial')
+  private tutorialSession: TutorialSession | null = null;
 
   private state: GameState;
   private aiState: AiState;
@@ -184,7 +219,10 @@ class NeonBreakerApp {
   private ending: ArcadeEndingScene | null = null;
 
   /** Online multiplayer UI (lazy-loaded; null while offline play is the only thing running). */
-  private onlineHub: { dispose(): void } | null = null;
+  private onlineHub: {
+    dispose(): void;
+    handleGamepadAction(action: GamepadMenuAction): boolean;
+  } | null = null;
   private onlineFight: FightConfig | null = null;
   private shellEl!: HTMLElement;
 
@@ -207,6 +245,12 @@ class NeonBreakerApp {
     this.shellEl = shellEl;
     this.audio = new ArcadeAudio();
     this.renderer = new ArcadeRenderer(canvas);
+
+    const savedSettings = this.settings.get();
+    this.audio.setSfxEnabled(savedSettings.sfxEnabled);
+    this.audio.setBgmEnabled(savedSettings.bgmEnabled);
+    this.audio.setSfxVolume(savedSettings.sfxVolume);
+    this.audio.setMusicVolume(savedSettings.musicVolume);
 
     this.state = createGameState(this.p1Fighter, this.p2Fighter, {
       skipIntro: true,
@@ -232,10 +276,12 @@ class NeonBreakerApp {
           this.scheduleViewportAspectSync();
         },
         onGamepadConnectionChange: () => this.syncUi(),
-        onGamepadMenuAction: (action) => this.handleGamepadMenuAction(action),
+        onActiveDeviceChange: () => this.syncUi(),
+        onGamepadMenuAction: (action) => this.handleMenuAction(action, 'gamepad'),
       },
     );
     this.input.setMode(this.mode);
+    this.input.setLayout(savedSettings.layout);
 
     this.hud = new ArcadeHud(shellEl, hudLayer, overlayLayer, controlsBar, {
       onEnterModeSelect: (m) => {
@@ -243,6 +289,12 @@ class NeonBreakerApp {
         pulseHaptic('select');
         this.enterModeSelect(m);
       },
+      onStartTutorial: () => {
+        if (!this.preloadReady) return;
+        pulseHaptic('select');
+        this.startTutorial();
+      },
+      onRestartTutorial: () => this.restartTutorial(),
       onOpenOnline: () => this.openOnline(),
       onBackToTitle: () => this.returnToTitle(),
       onQuitToTitle: () => this.returnToTitle(),
@@ -353,27 +405,64 @@ class NeonBreakerApp {
       onToggleDummyGuard: () => {
         this.audio.unlock();
         this.audio.playUiSelect();
-        this.dummyGuardEnabled = !this.dummyGuardEnabled;
-        this.state.trainingConfig.dummyGuard = this.dummyGuardEnabled ? 'always' : 'off';
+        this.dummyGuardMode = nextDummyGuardMode(this.dummyGuardMode);
+        this.state.trainingConfig.dummyGuard = this.dummyGuardMode;
         this.state.fighters[1].trainingGuardActive = false;
+        this.state.fighters[1].trainingGuardIdleFrames = 0;
         this.syncUi();
       },
+      onToggleFrameData: () => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.showFrameData = !this.showFrameData;
+        this.state.trainingConfig.showFrameData = this.showFrameData;
+        this.syncUi();
+      },
+      onToggleInputHistory: () => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.showInputHistory = !this.showInputHistory;
+        this.syncUi();
+      },
+      onToggleComboTrials: () => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.showComboTrials = !this.showComboTrials;
+        this.syncUi();
+      },
+      onPrevComboTrial: () => this.stepComboTrial(-1),
+      onNextComboTrial: () => this.stepComboTrial(1),
       onToggleSfx: () => {
         this.audio.unlock();
-        this.audio.toggleSfx();
+        const enabled = this.audio.toggleSfx();
+        this.settings.update({ sfxEnabled: enabled });
         this.audio.playUiSelect();
         this.syncUi();
       },
       onToggleBgm: () => {
         this.audio.unlock();
-        this.audio.toggleBgm();
+        const enabled = this.audio.toggleBgm();
+        this.settings.update({ bgmEnabled: enabled });
         this.audio.playUiSelect();
         this.syncUi();
       },
+      onSetSfxVolume: (volume) => {
+        this.audio.unlock();
+        this.audio.setSfxVolume(volume);
+        this.settings.update({ sfxVolume: this.audio.getSfxVolume() });
+      },
+      onSetMusicVolume: (volume) => {
+        this.audio.unlock();
+        this.audio.setMusicVolume(volume);
+        this.settings.update({ musicVolume: this.audio.getMusicVolume() });
+      },
+      onOpenSettings: () => this.openSettings(),
+      onCloseSettings: () => this.closeSettings(),
       onToggleLayout: () => {
         this.audio.unlock();
         this.audio.playUiSelect();
-        this.input.toggleLayout();
+        const layout = this.input.toggleLayout();
+        this.settings.update({ layout });
         this.syncUi();
       },
       onToggleTouchUi: () => {
@@ -409,18 +498,19 @@ class NeonBreakerApp {
     );
 
     window.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.repeat) return;
       if (this.ending) {
-        if (e.code === 'Enter' || e.code === 'Space') {
+        if (e.repeat) return;
+        const nav = mapKeyboardEventToMenuAction(e.code);
+        if (nav === 'confirm') {
           e.preventDefault();
           this.ending.advance();
-        } else if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') {
+        } else if (nav === 'left' || nav === 'up') {
           e.preventDefault();
           this.ending.moveFocus(-1);
-        } else if (e.code === 'ArrowRight' || e.code === 'ArrowDown') {
+        } else if (nav === 'right' || nav === 'down') {
           e.preventDefault();
           this.ending.moveFocus(1);
-        } else if (e.code === 'Escape') {
+        } else if (nav === 'back') {
           e.preventDefault();
           this.returnToSelect();
         }
@@ -428,6 +518,7 @@ class NeonBreakerApp {
       }
       const skippable = this.travel ?? this.splash;
       if (skippable) {
+        if (e.repeat) return;
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           skippable.skip();
@@ -437,36 +528,39 @@ class NeonBreakerApp {
         }
         return;
       }
-      if (this.showMoveList || this.onlineHub) return;
-      if (this.screen === 'title' && this.preloadReady && (e.code === 'Enter' || e.code === 'Space')) {
-        e.preventDefault();
-        this.enterModeSelect('arcade');
-      } else if (this.screen === 'select' && e.code === 'KeyX') {
-        e.preventDefault();
-        this.togglePalette(this.activeSelectSlot);
-      } else if (this.screen === 'select' && (e.code === 'Enter' || e.code === 'Space')) {
-        e.preventDefault();
-        this.startMatch();
-      } else if (
-        this.screen === 'select' &&
-        (STAGE_PREV_KEYS.has(e.code) || STAGE_NEXT_KEYS.has(e.code))
-      ) {
-        e.preventDefault();
-        this.cycleStage(STAGE_PREV_KEYS.has(e.code) ? -1 : 1);
-      } else if (
+      if (this.onlineHub) return;
+      if (
         this.screen === 'playing' &&
-        this.state.phase === 'matchEnd' &&
-        this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES &&
-        e.code === 'Enter'
+        this.mode === 'training' &&
+        !this.showMoveList &&
+        (e.code === 'BracketLeft' || e.code === 'BracketRight')
       ) {
         e.preventDefault();
-        if (this.canAdvanceArcadeStage()) {
-          this.advanceArcadeStage();
-        } else if (this.survivalResult === 'win') {
-          this.launchNextSurvivalFight();
-        } else if (!this.isArcadeCleared()) {
-          this.rematchCurrent();
+        this.stepComboTrial(e.code === 'BracketLeft' ? -1 : 1);
+        return;
+      }
+
+      if (this.screen === 'select' && !this.showMoveList && !e.repeat) {
+        if (e.code === 'KeyX') {
+          e.preventDefault();
+          this.togglePalette(this.activeSelectSlot);
+          return;
         }
+        if (STAGE_PREV_KEYS.has(e.code) || STAGE_NEXT_KEYS.has(e.code)) {
+          e.preventDefault();
+          this.cycleStage(STAGE_PREV_KEYS.has(e.code) ? -1 : 1);
+          return;
+        }
+      }
+
+      const menuAction = mapKeyboardEventToMenuAction(e.code);
+      // Escape is coordinated through InputManager's onPauseToggle -> handlePauseToggle so it never double-fires.
+      if (!menuAction || menuAction === 'back') return;
+      if (e.repeat && menuAction === 'confirm') return;
+
+      const handled = this.handleMenuAction(menuAction, 'keyboard');
+      if (handled) {
+        e.preventDefault();
       }
     });
 
@@ -826,14 +920,39 @@ class NeonBreakerApp {
   private enterModeSelect(mode: GameMode): void {
     this.audio.unlock();
     this.audio.playUiConfirm();
+    this.tutorialSession = null;
     this.mode = mode;
     this.input.setMode(mode);
     this.activeSelectSlot = 0;
     this.screen = 'select';
+    this.menuFocusKey = `fighter:${this.p1Fighter}`;
     this.previewAttackFrames = [PREVIEW_ATTACK_BURST_FRAMES, 0];
     this.rerollSurvivalPreview();
     this.refreshAttractStageState();
     this.syncUi();
+  }
+
+  private startTutorial(): void {
+    this.audio.unlock();
+    this.audio.playUiConfirm();
+    this.mode = 'tutorial';
+    this.p1Fighter = 'kael';
+    this.p2Fighter = 'yumi';
+    this.stageId = 'neon_rooftop';
+    this.tutorialSession = createTutorialSession();
+    this.menuFocusKey = null;
+    this.beginFight(false);
+    configureTutorialStep(this.tutorialSession, this.state);
+    this.input.setSuperReady(this.state.fighters[0].superMeter >= MAX_SUPER_METER);
+    this.syncUi();
+  }
+
+  private restartTutorial(): void {
+    this.startTutorial();
+  }
+
+  private isTutorialComplete(): boolean {
+    return this.mode === 'tutorial' && this.tutorialSession?.phase === 'complete';
   }
 
   // ---------- Palettes ----------
@@ -1143,6 +1262,18 @@ class NeonBreakerApp {
       if (record) bestClearTimes[id] = formatClearTime(record.bestTimeMs);
     }
 
+    const activeDevice = this.input.getActiveInputDevice();
+    const layout = this.input.getLayout();
+    const tutorialSnap =
+      this.mode === 'tutorial' && this.tutorialSession
+        ? getTutorialPrompt(this.tutorialSession, {
+            device: activeDevice,
+            layout,
+            mode: this.mode,
+            player: 0,
+          })
+        : null;
+
     return {
       screen: this.screen,
       mode: this.mode,
@@ -1158,6 +1289,7 @@ class NeonBreakerApp {
       survivalBest: this.progress.getSurvivalBest(),
       survival: this.getSurvivalUiState(),
       onlineTags: this.onlineFight?.tags,
+      onlinePingMs: this.onlineFight ? (this.onlineFight.getPingMs?.() ?? null) : undefined,
       difficulty: this.difficulty,
       p1Fighter: this.p1Fighter,
       p2Fighter: this.p2Fighter,
@@ -1177,20 +1309,29 @@ class NeonBreakerApp {
       preloadReady: this.preloadReady,
       preloadLoaded: this.preloadLoaded,
       preloadTotal: this.preloadTotal,
-      layout: this.input.getLayout(),
+      layout,
+      activeInputDevice: activeDevice,
       sfxEnabled: this.audio.isSfxEnabled(),
       bgmEnabled: this.audio.isBgmEnabled(),
+      sfxVolume: this.audio.getSfxVolume(),
+      musicVolume: this.audio.getMusicVolume(),
+      showSettings: this.showSettings,
       touchUiEnabled: this.input.isTouchUiEnabled(),
       controlsCollapsed: this.controlsCollapsed,
       gamepadConnectedCount: this.input.getConnectedGamepadCount(),
       debugHitboxes: this.debugHitboxes,
-      dummyGuardEnabled: this.dummyGuardEnabled,
+      dummyGuardMode: this.dummyGuardMode,
+      showFrameData: this.showFrameData,
+      showInputHistory: this.showInputHistory,
+      showComboTrials: this.showComboTrials,
+      trainingTracker: this.mode === 'training' ? this.trainingTracker : undefined,
       showMoveList: this.showMoveList,
       moveListTab: this.moveListTab,
       moveListFighter: this.moveListFighter,
       showMatchEndModal: showMatchEnd,
       matchEndTitle,
       matchEndSubtitle,
+      tutorial: tutorialSnap,
     };
   }
 
@@ -1206,11 +1347,15 @@ class NeonBreakerApp {
         !this.splash &&
         !this.ending &&
         !this.showMoveList &&
-        !snap.showMatchEndModal,
+        !snap.showMatchEndModal &&
+        !this.isTutorialComplete(),
     );
     this.hud.syncOverlaysAndControls(snap);
     this.hud.updateFightHud(this.state, snap);
     this.renderLivePreviews();
+    if (this.menuFocusActive) {
+      this.applyMenuFocus();
+    }
   }
 
   public setStage(stageId: StageId): void {
@@ -1245,6 +1390,15 @@ class NeonBreakerApp {
     this.beginFight(this.mode !== 'training');
   }
 
+  private stepComboTrial(delta: number): void {
+    if (this.mode !== 'training') return;
+    this.audio.unlock();
+    this.audio.playUiSelect();
+    selectComboTrial(this.trainingTracker.trialProgress, delta);
+    this.trainingTracker.version += 1;
+    this.syncUi();
+  }
+
   /** Sets up the current pairing and starts it, after the VS splash when asked for. */
   private beginFight(withSplash: boolean): void {
     this.cancelScenes();
@@ -1252,6 +1406,8 @@ class NeonBreakerApp {
     this.audio.startBgm();
 
     const isTraining = this.mode === 'training';
+    const isTutorial = this.mode === 'tutorial';
+    const isEndless = isTraining || isTutorial;
     const isSurvival = this.mode === 'survival';
     if (isSurvival) this.p2Fighter = this.survivalEncounter.opponentId;
 
@@ -1263,15 +1419,16 @@ class NeonBreakerApp {
     this.input.clearAllInputs();
 
     this.state = createGameState(this.p1Fighter, this.p2Fighter, {
-      skipIntro: isTraining,
+      skipIntro: isEndless,
       mode: this.mode,
       stageId: this.getMatchStageId(),
       debugHitboxes: isTraining ? this.debugHitboxes : false,
       trainingConfig: {
-        dummyGuard: this.dummyGuardEnabled ? 'always' : 'off',
+        dummyGuard: isTraining ? this.dummyGuardMode : 'off',
         autoRegenHp: true,
-        autoRegenMeter: true,
+        autoRegenMeter: isTraining,
         showHitboxes: isTraining ? this.debugHitboxes : false,
+        showFrameData: isTraining ? this.showFrameData : false,
       },
       ...(isSurvival && {
         roundsToWin: 1,
@@ -1279,6 +1436,9 @@ class NeonBreakerApp {
         p2HealthScale: this.survivalEncounter.healthScale,
       }),
     });
+    if (isTraining) {
+      this.trainingTracker = createTrainingTracker(this.p1Fighter);
+    }
     this.aiState = createAiState(
       this.getEffectiveAiDifficulty(),
       (Date.now() ^ 0x9e3779b9) >>> 0,
@@ -1287,7 +1447,7 @@ class NeonBreakerApp {
     this.renderer.resetTransientVfx();
     this.hud.resetDrainBars();
     if (withSplash) this.mountSplash();
-    else if (!isTraining) this.audio.playAnnouncerRound(this.state);
+    else if (!isEndless) this.audio.playAnnouncerRound(this.state);
     this.syncUi();
     this.scheduleViewportAspectSync();
   }
@@ -1405,7 +1565,12 @@ class NeonBreakerApp {
     this.audio.setMusicScene('menu');
     this.rerollSurvivalPreview();
     this.winQuote = null;
-    this.menuFocusIndex = 0;
+    this.tutorialSession = null;
+    if (this.mode === 'tutorial') {
+      this.mode = 'arcade';
+      this.input.setMode('arcade');
+    }
+    this.menuFocusKey = screen === 'select' ? `fighter:${this.p1Fighter}` : 'mode:arcade';
 
     this.screen = screen;
     this.showMoveList = false;
@@ -1443,41 +1608,94 @@ class NeonBreakerApp {
     this.syncUi();
   }
 
+  private openSettings(): void {
+    this.audio.unlock();
+    this.audio.playUiSelect();
+    this.showSettings = true;
+    this.menuFocusIndex = 0;
+    this.input.clearAllInputs();
+    this.syncUi();
+  }
 
-  private getGamepadFocusableButtons(): HTMLElement[] {
+  private closeSettings(): void {
+    if (!this.showSettings) return;
+    this.audio.playUiSelect();
+    this.showSettings = false;
+    this.menuFocusIndex = 0;
+    this.input.clearAllInputs();
+    this.syncUi();
+  }
+
+
+  private applySettingsModalFocus(items: readonly HTMLElement[]): void {
     const overlay = document.getElementById('overlay-layer');
-    if (!overlay) return [];
-    if (this.showMoveList) {
-      return Array.from(overlay.querySelectorAll<HTMLElement>('[data-ml-fighter], [data-ml-tab]'));
+    overlay?.querySelectorAll('.gp-focused').forEach((el) => el.classList.remove('gp-focused'));
+    if (items.length === 0) return;
+    const idx = ((this.menuFocusIndex % items.length) + items.length) % items.length;
+    items[idx]?.classList.add('gp-focused');
+  }
+
+  private getMenuFocusableButtons(): HTMLElement[] {
+    const overlay = document.getElementById('overlay-layer');
+    if (!overlay || !overlay.classList.contains('active')) return [];
+    if (this.showSettings) {
+      return Array.from(overlay.querySelectorAll<HTMLElement>('.settings-toggle-btn, .modal-btn'));
     }
+    const all = Array.from(overlay.querySelectorAll<HTMLElement>('[data-nav-key]'));
+    return all.filter((el) => {
+      if ((el as HTMLButtonElement).disabled) return false;
+      if (el.getAttribute('aria-disabled') === 'true') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+  }
+
+  private getDefaultMenuFocusKey(items: readonly HTMLElement[]): string | null {
+    if (items.length === 0) return null;
     if (this.screen === 'title') {
-      return Array.from(overlay.querySelectorAll<HTMLElement>('.splash-mode-btn'));
+      return items.find((el) => el.dataset.navKey === 'mode:arcade')?.dataset.navKey ?? items[0].dataset.navKey ?? null;
     }
     if (this.screen === 'select') {
-      return Array.from(overlay.querySelectorAll<HTMLElement>('[data-cs-fighter]'));
+      const picked = this.activeSelectSlot === 0 ? this.p1Fighter : this.p2Fighter;
+      return items.find((el) => el.dataset.navKey === `fighter:${picked}`)?.dataset.navKey ?? items[0].dataset.navKey ?? null;
     }
-    if (this.screen === 'paused' || (this.screen === 'playing' && this.state.phase === 'matchEnd' && this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES)) {
-      return Array.from(overlay.querySelectorAll<HTMLElement>('.modal-btn'));
+    if (this.screen === 'paused') {
+      return items.find((el) => el.dataset.navKey === 'modal:resume')?.dataset.navKey ?? items[0].dataset.navKey ?? null;
     }
-    return [];
+    return items[0].dataset.navKey ?? null;
   }
 
-  private applyGamepadFocus(): void {
+  private applyMenuFocus(): HTMLElement | null {
     const overlay = document.getElementById('overlay-layer');
-    if (!overlay) return;
+    if (!overlay) return null;
     overlay.querySelectorAll('.gp-focused').forEach((el) => el.classList.remove('gp-focused'));
-    const items = this.getGamepadFocusableButtons();
-    if (items.length === 0) return;
-    this.menuFocusIndex = ((this.menuFocusIndex % items.length) + items.length) % items.length;
-    const target = items[this.menuFocusIndex];
+    const items = this.getMenuFocusableButtons();
+    if (items.length === 0) return null;
+
+    let target =
+      (this.menuFocusKey
+        ? items.find((el) => el.dataset.navKey === this.menuFocusKey)
+        : undefined) ?? null;
+
+    if (!target) {
+      const fallbackKey = this.getDefaultMenuFocusKey(items);
+      this.menuFocusKey = fallbackKey;
+      target =
+        (fallbackKey ? items.find((el) => el.dataset.navKey === fallbackKey) : undefined) ??
+        items[0];
+    }
+
     target.classList.add('gp-focused');
     target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    return target;
   }
 
-  private handleGamepadMenuAction(action: GamepadMenuAction): boolean {
+  private handleMenuAction(
+    action: MenuKeyAction | GamepadMenuAction,
+    source: 'keyboard' | 'gamepad',
+  ): boolean {
     if (this.onlineHub) {
-      if (action === 'start' && this.onlineFight) this.onlineFight.onEscape();
-      return true;
+      return this.onlineHub.handleGamepadAction(action);
     }
     if (this.ending) {
       if (action === 'confirm' || action === 'start') this.ending.advance();
@@ -1492,14 +1710,70 @@ class NeonBreakerApp {
       else if (action === 'back') this.returnToSelect();
       return true;
     }
+
     const isMatchEndModal =
+      !this.onlineFight &&
+      !this.isArcadeCleared() &&
       this.screen === 'playing' &&
       this.state.phase === 'matchEnd' &&
       this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES;
+    const isTutorialEndModal = this.screen === 'playing' && this.isTutorialComplete();
 
-    // Active fighting gameplay: let combat input and Start pause handler run
-    if (this.screen === 'playing' && !this.showMoveList && !isMatchEndModal) {
+    // Active fighting gameplay: let combat input and Start/Esc pause handler run
+    if (this.screen === 'playing' && !this.showMoveList && !this.showSettings && !isMatchEndModal && !isTutorialEndModal) {
       return false;
+    }
+
+    this.menuFocusActive = true;
+
+    // Settings modal overlay
+    if (this.showSettings) {
+      if (action === 'back' || action === 'start') {
+        this.closeSettings();
+        return true;
+      }
+      const items = this.getMenuFocusableButtons();
+      if (items.length === 0) return true;
+      const idx = ((this.menuFocusIndex % items.length) + items.length) % items.length;
+      const focused = items[idx];
+      const volControl = focused?.dataset.volControl;
+      if ((action === 'left' || action === 'right') && (volControl === 'music' || volControl === 'sfx')) {
+        const delta = action === 'left' ? -0.1 : 0.1;
+        if (volControl === 'music') {
+          this.audio.setMusicVolume(this.audio.getMusicVolume() + delta);
+          this.settings.update({ musicVolume: this.audio.getMusicVolume() });
+        } else {
+          this.audio.setSfxVolume(this.audio.getSfxVolume() + delta);
+          this.settings.update({ sfxVolume: this.audio.getSfxVolume() });
+        }
+        const pct = Math.round(
+          (volControl === 'music' ? this.audio.getMusicVolume() : this.audio.getSfxVolume()) * 100,
+        );
+        const slider = document.querySelector<HTMLInputElement>(`[data-vol-slider="${volControl}"]`);
+        const pctEl = document.querySelector<HTMLElement>(`[data-vol-pct="${volControl}"]`);
+        if (slider) slider.value = String(pct);
+        if (pctEl) pctEl.textContent = `${pct}%`;
+        this.audio.playUiSelect();
+        return true;
+      }
+      if (action === 'up' || action === 'left') {
+        this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
+        this.audio.playUiSelect();
+        this.applySettingsModalFocus(items);
+        return true;
+      }
+      if (action === 'down' || action === 'right') {
+        this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
+        this.audio.playUiSelect();
+        this.applySettingsModalFocus(items);
+        return true;
+      }
+      if (action === 'confirm') {
+        focused?.click();
+        requestAnimationFrame(() => this.applySettingsModalFocus(this.getMenuFocusableButtons()));
+        return true;
+      }
+      return true;
     }
 
     // Move List overlay
@@ -1509,12 +1783,15 @@ class NeonBreakerApp {
         return true;
       }
       const scrollEl = document.querySelector<HTMLElement>('.movelist-scroll');
-      if (action === 'down' && scrollEl) {
-        scrollEl.scrollBy({ top: 96, behavior: 'smooth' });
+      const systemEl = document.querySelector<HTMLElement>('.system-list');
+      if (action === 'down') {
+        scrollEl?.scrollBy({ top: 96, behavior: 'smooth' });
+        systemEl?.scrollBy({ top: 96, behavior: 'smooth' });
         return true;
       }
-      if (action === 'up' && scrollEl) {
-        scrollEl.scrollBy({ top: -96, behavior: 'smooth' });
+      if (action === 'up') {
+        scrollEl?.scrollBy({ top: -96, behavior: 'smooth' });
+        systemEl?.scrollBy({ top: -96, behavior: 'smooth' });
         return true;
       }
       if (action === 'left' || action === 'right' || action === 'lb' || action === 'rb') {
@@ -1530,116 +1807,122 @@ class NeonBreakerApp {
         }
         return true;
       }
+      if (action === 'confirm' && source === 'keyboard') {
+        const layoutBtn = document.querySelector<HTMLElement>('[data-ml-layout]');
+        layoutBtn?.click();
+        return true;
+      }
       return true;
     }
 
-    // Title Screen
+    // Title Screen (modes + topbar settings)
     if (this.screen === 'title') {
       if (!this.preloadReady) return true;
-      const items = this.getGamepadFocusableButtons();
+      const items = this.getMenuFocusableButtons();
       if (items.length === 0) return true;
-      if (action === 'left') {
-        this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
-        this.audio.playUiSelect();
-        this.applyGamepadFocus();
-        return true;
-      }
-      if (action === 'right') {
-        this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
-        this.audio.playUiSelect();
-        this.applyGamepadFocus();
-        return true;
-      }
-      if (action === 'up' || action === 'down') {
-        const rowStride = items.length >= 10 ? 5 : 1;
-        const delta = action === 'up' ? -rowStride : rowStride;
-        this.menuFocusIndex = (this.menuFocusIndex + delta + items.length) % items.length;
-        this.audio.playUiSelect();
-        this.applyGamepadFocus();
-        return true;
-      }
-      if (action === 'confirm' || action === 'start') {
-        const idx = ((this.menuFocusIndex % items.length) + items.length) % items.length;
-        items[idx]?.click();
-        this.menuFocusIndex = 0;
-        requestAnimationFrame(() => this.applyGamepadFocus());
-        return true;
-      }
-      return true;
-    }
 
-    // Character Select Screen
-    if (this.screen === 'select') {
       if (action === 'back') {
-        this.audio.playUiSelect();
-        this.screen = 'title';
-        this.menuFocusIndex = 0;
-        this.syncUi();
-        requestAnimationFrame(() => this.applyGamepadFocus());
+        if (this.menuFocusKey?.startsWith('top:')) {
+          this.menuFocusKey = 'mode:arcade';
+          this.audio.playUiSelect();
+          this.applyMenuFocus();
+        }
         return true;
       }
-      if (action === 'lb' || action === 'rb') {
-        this.cycleStage(action === 'lb' ? -1 : 1);
-        requestAnimationFrame(() => this.applyGamepadFocus());
+
+      if (action === 'up' || action === 'down' || action === 'left' || action === 'right') {
+        const current = this.applyMenuFocus();
+        const next = findNextFocusableInDirection(items, current, action);
+        if (next) {
+          this.menuFocusKey = next.dataset.navKey ?? null;
+          this.audio.playUiSelect();
+          this.applyMenuFocus();
+        }
         return true;
       }
-      if (action === 'start') {
-        this.startMatch();
-        return true;
-      }
-      const items = this.getGamepadFocusableButtons();
-      if (items.length === 0) return true;
-      if (action === 'left') {
-        this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
-        this.audio.playUiSelect();
-        this.applyGamepadFocus();
-        return true;
-      }
-      if (action === 'right') {
-        this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
-        this.audio.playUiSelect();
-        this.applyGamepadFocus();
-        return true;
-      }
-      if (action === 'up' || action === 'down') {
-        const rowStride = items.length >= 10 ? 5 : 1;
-        const delta = action === 'up' ? -rowStride : rowStride;
-        this.menuFocusIndex = (this.menuFocusIndex + delta + items.length) % items.length;
-        this.audio.playUiSelect();
-        this.applyGamepadFocus();
-        return true;
-      }
-      if (action === 'confirm') {
-        const idx = ((this.menuFocusIndex % items.length) + items.length) % items.length;
-        const card = items[idx];
-        const fighterId = card?.dataset.csFighter as FighterId | undefined;
-        const currentPicked =
-          this.activeSelectSlot === 0 ? this.p1Fighter : this.p2Fighter;
-        if (fighterId && fighterId === currentPicked) {
-          // Pressing A again on already-selected fighter advances slot or starts match
-          if (!isSoloMode(this.mode) && this.activeSelectSlot === 0) {
-            this.activeSelectSlot = 1;
-            this.audio.playUiConfirm();
-            this.syncUi();
-            requestAnimationFrame(() => this.applyGamepadFocus());
-          } else {
-            this.startMatch();
-          }
+
+      if (action === 'confirm' || action === 'start') {
+        const target = this.applyMenuFocus();
+        if (!target) return true;
+        const navKey = target.dataset.navKey ?? '';
+        target.click();
+        if (navKey.startsWith('top:')) {
+          this.menuFocusKey = navKey;
+          requestAnimationFrame(() => this.applyMenuFocus());
         } else {
-          card?.click();
-          requestAnimationFrame(() => this.applyGamepadFocus());
+          requestAnimationFrame(() => this.applyMenuFocus());
         }
         return true;
       }
       return true;
     }
 
-    // Pause Menu & Post-Match Modal
-    if (this.screen === 'paused' || isMatchEndModal) {
-      const items = this.getGamepadFocusableButtons();
+    // Character Select Screen (Header/Settings, Palettes, Slot/Difficulty/Random, Roster, Stage Select, Fight CTA)
+    if (this.screen === 'select') {
+      if (action === 'back') {
+        this.returnToTitle();
+        return true;
+      }
+      if (action === 'lb' || action === 'rb') {
+        this.cycleStage(action === 'lb' ? -1 : 1);
+        return true;
+      }
+      if (action === 'start') {
+        this.startMatch();
+        return true;
+      }
+
+      const items = this.getMenuFocusableButtons();
+      if (items.length === 0) return true;
+
+      if (action === 'up' || action === 'down' || action === 'left' || action === 'right') {
+        const current = this.applyMenuFocus();
+        const next = findNextFocusableInDirection(items, current, action);
+        if (next) {
+          this.menuFocusKey = next.dataset.navKey ?? null;
+          this.audio.playUiSelect();
+          this.applyMenuFocus();
+        }
+        return true;
+      }
+
+      if (action === 'confirm') {
+        const target = this.applyMenuFocus();
+        if (!target) return true;
+        const fighterId = target.dataset.csFighter as FighterId | undefined;
+        if (fighterId) {
+          const currentPicked =
+            this.activeSelectSlot === 0 ? this.p1Fighter : this.p2Fighter;
+          if (fighterId === currentPicked) {
+            if (!isSoloMode(this.mode) && this.activeSelectSlot === 0) {
+              this.activeSelectSlot = 1;
+              this.menuFocusKey = `fighter:${this.p2Fighter}`;
+              this.audio.playUiConfirm();
+              this.syncUi();
+            } else {
+              this.startMatch();
+            }
+          } else {
+            this.menuFocusKey = target.dataset.navKey ?? null;
+            target.click();
+          }
+          return true;
+        }
+        this.menuFocusKey = target.dataset.navKey ?? null;
+        target.click();
+        return true;
+      }
+      return true;
+    }
+
+    // Pause Menu, Tutorial Complete Modal, & Post-Match Modal
+    if (this.screen === 'paused' || isMatchEndModal || isTutorialEndModal) {
+      const items = this.getMenuFocusableButtons();
       if (action === 'back') {
         if (this.screen === 'paused') {
           this.resumeMatch();
+        } else if (isTutorialEndModal) {
+          this.returnToTitle();
         } else {
           this.returnToSelect();
         }
@@ -1654,22 +1937,24 @@ class NeonBreakerApp {
         return true;
       }
       if (items.length === 0) return true;
-      if (action === 'up' || action === 'left') {
-        this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
-        this.audio.playUiSelect();
-        this.applyGamepadFocus();
+
+      if (action === 'up' || action === 'down' || action === 'left' || action === 'right') {
+        const current = this.applyMenuFocus();
+        const next = findNextFocusableInDirection(items, current, action);
+        if (next) {
+          this.menuFocusKey = next.dataset.navKey ?? null;
+          this.audio.playUiSelect();
+          this.applyMenuFocus();
+        }
         return true;
       }
-      if (action === 'down' || action === 'right') {
-        this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
-        this.audio.playUiSelect();
-        this.applyGamepadFocus();
-        return true;
-      }
+
       if (action === 'confirm') {
-        const idx = ((this.menuFocusIndex % items.length) + items.length) % items.length;
-        items[idx]?.click();
-        this.menuFocusIndex = 0;
+        const target = this.applyMenuFocus();
+        if (!target) return true;
+        const navKey = target.dataset.navKey ?? '';
+        this.menuFocusKey = navKey.startsWith('pause:') ? navKey : null;
+        target.click();
         return true;
       }
       return true;
@@ -1685,7 +1970,7 @@ class NeonBreakerApp {
     this.audio.playUiConfirm();
     pulseHaptic('select');
     this.input.clearAllInputs();
-    this.onlineHub = { dispose: () => {} }; // reserve while the chunk loads
+    this.onlineHub = { dispose: () => {}, handleGamepadAction: () => true }; // reserve while the chunk loads
     import('./multiplayer')
       .then((mod) => {
         if (!this.onlineHub) return;
@@ -1775,9 +2060,39 @@ class NeonBreakerApp {
       this.closeMoveList();
       return;
     }
+    if (this.showSettings) {
+      this.closeSettings();
+      return;
+    }
+    if (this.screen === 'select') {
+      this.returnToTitle();
+      return;
+    }
+    if (this.screen === 'title') {
+      if (this.menuFocusKey?.startsWith('top:')) {
+        this.menuFocusKey = 'mode:arcade';
+        this.menuFocusActive = true;
+        this.audio.playUiSelect();
+        this.applyMenuFocus();
+      }
+      return;
+    }
+    if (this.screen === 'playing' && this.isTutorialComplete()) {
+      this.returnToTitle();
+      return;
+    }
+    if (
+      this.screen === 'playing' &&
+      this.state.phase === 'matchEnd' &&
+      this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES
+    ) {
+      this.returnToSelect();
+      return;
+    }
     if (this.screen === 'playing' && this.state.phase !== 'matchEnd') {
       this.audio.playUiSelect();
       this.screen = 'paused';
+      this.menuFocusKey = 'modal:resume';
       this.input.clearAllInputs();
       this.syncUi();
     } else if (this.screen === 'paused') {
@@ -1817,6 +2132,28 @@ class NeonBreakerApp {
       return;
     }
 
+    if (this.mode === 'tutorial' && this.tutorialSession) {
+      if (this.tutorialSession.phase === 'complete') {
+        return;
+      }
+      const p1Input = this.input.samplePlayer1();
+      const p2Input = computeTutorialDummyInput(this.tutorialSession, this.state);
+      this.advance([p1Input, p2Input]);
+      const tutRes = stepTutorial(this.tutorialSession, this.state);
+      this.input.setSuperReady(this.state.fighters[0].superMeter >= MAX_SUPER_METER);
+      if (tutRes.stepCompleted || tutRes.finished) {
+        this.audio.playUiConfirm();
+      }
+      if (tutRes.finished) {
+        this.input.clearAllInputs();
+        this.menuFocusKey = 'tut:arcade';
+      }
+      if (tutRes.stepCompleted || tutRes.advanced || tutRes.finished) {
+        this.syncUi();
+      }
+      return;
+    }
+
     const p1Input = this.input.samplePlayer1();
     const p2Input =
       this.mode === 'local2p'
@@ -1835,7 +2172,10 @@ class NeonBreakerApp {
     const prevCombo1 = this.state.fighters[1].comboCount;
     const prevPhase = this.state.phase;
     stepGame(this.state, inputs);
-    this.audio.handleStepEvents(prevAudio, this.state);
+    if (this.mode === 'training') {
+      stepTrainingTracker(this.trainingTracker, this.state, inputs[0]);
+    }
+        this.audio.handleStepEvents(prevAudio, this.state, this.onlineFight?.slot ?? null);
     pulseCombatHaptics({
       prevCombo0,
       prevCombo1,
@@ -1897,8 +2237,17 @@ class NeonBreakerApp {
       this.screen === 'playing' &&
       this.state.phase === 'matchEnd' &&
       this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES;
+    const onlineMatchEndOverride =
+      this.onlineFight &&
+      this.state.phase === 'matchEnd' &&
+      (this.state.matchWinner === 0 || this.state.matchWinner === 1)
+        ? {
+            text: this.state.matchWinner === this.onlineFight.slot ? 'YOU WIN!' : 'YOU LOSE',
+          }
+        : undefined;
     this.renderer.render(this.state, {
       suppressMatchEndBanner: matchEndModalVisible,
+      matchEndBannerOverride: onlineMatchEndOverride,
     });
     if (this.screen === 'playing') {
       this.hud.updateFightHud(this.state, this.buildUiSnapshot());

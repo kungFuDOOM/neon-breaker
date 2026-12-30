@@ -52,6 +52,10 @@ export interface AiState {
   queuedDelay: number;
   /** Multi-frame tap sequence for crisp forward/backward dashes. */
   dashSequence: Array<'forward' | 'backward' | 'none'>;
+  /** True once the CPU has rolled its single throw tech check for the current grab. */
+  throwTechRolled: boolean;
+  /** True when the single roll succeeded and the throwBtn rising edge is pending. */
+  throwTechPending: boolean;
 }
 
 interface DifficultyTuning {
@@ -64,6 +68,7 @@ interface DifficultyTuning {
   cancelComboChance: number;
   exUseChance: number;
   throwChance: number;
+  throwTechChance: number;
   dashChance: number;
   superUseChance: number;
   aggression: number;
@@ -80,6 +85,7 @@ const TUNING: Record<AiDifficulty, DifficultyTuning> = {
     cancelComboChance: 0.25,
     exUseChance: 0.05,
     throwChance: 0.1,
+    throwTechChance: 0.1,
     dashChance: 0.14,
     superUseChance: 0.35,
     aggression: 0.45,
@@ -94,6 +100,7 @@ const TUNING: Record<AiDifficulty, DifficultyTuning> = {
     cancelComboChance: 0.58,
     exUseChance: 0.38,
     throwChance: 0.22,
+    throwTechChance: 0.3,
     dashChance: 0.28,
     superUseChance: 0.65,
     aggression: 0.65,
@@ -108,6 +115,7 @@ const TUNING: Record<AiDifficulty, DifficultyTuning> = {
     cancelComboChance: 0.82,
     exUseChance: 0.58,
     throwChance: 0.3,
+    throwTechChance: 0.55,
     dashChance: 0.38,
     superUseChance: 0.85,
     aggression: 0.8,
@@ -134,6 +142,8 @@ export function createAiState(
     queuedButton: null,
     queuedDelay: 0,
     dashSequence: [],
+    throwTechRolled: false,
+    throwTechPending: false,
   };
 }
 
@@ -216,6 +226,8 @@ export function computeAiInput(
 ): InputState {
   const input = createEmptyInput();
   if (state.phase !== 'fighting') {
+    ai.throwTechRolled = false;
+    ai.throwTechPending = false;
     return input;
   }
 
@@ -230,11 +242,27 @@ export function computeAiInput(
       (guardMode === 'afterFirstHit' && self.trainingGuardActive);
     if (shouldGuard) {
       applyDirection(input, self.facing, 'backward');
+      let shouldCrouchBlock = false;
       if (opp.state === 'attack' && opp.currentMove) {
         const oppMoveDef = getFighterDef(opp.fighterId).moves[opp.currentMove];
         if (oppMoveDef?.hitHeight === 'low') {
-          input.down = true;
+          shouldCrouchBlock = true;
         }
+      }
+      if (!shouldCrouchBlock) {
+        for (const p of state.projectiles) {
+          if (!p.active || p.owner === playerIndex || p.hitHeight !== 'low') continue;
+          const dx = self.x - p.x;
+          const approaching =
+            p.vx === 0 ? Math.abs(dx) <= 180 : Math.sign(p.vx) === Math.sign(dx) && Math.abs(dx) <= 320;
+          if (approaching) {
+            shouldCrouchBlock = true;
+            break;
+          }
+        }
+      }
+      if (shouldCrouchBlock) {
+        input.down = true;
       }
     }
     return input;
@@ -253,6 +281,8 @@ export function computeAiInput(
   const isStriker = selfDef.archetype === 'STRIKER';
 
   if (self.state === 'ko' || self.state === 'victory') {
+    ai.throwTechRolled = false;
+    ai.throwTechPending = false;
     return input;
   }
 
@@ -263,6 +293,26 @@ export function computeAiInput(
   if (ai.parryCooldown > 0) ai.parryCooldown -= 1;
   if (ai.decisionCooldown > 0) ai.decisionCooldown -= 1;
   if (ai.intentFrames > 0) ai.intentFrames -= 1;
+
+  // Throw tech defense: roll once per grab using per-difficulty tech chance.
+  if (self.state === 'thrown') {
+    ai.dashSequence = [];
+    ai.queuedButton = null;
+    if (self.throwTechWindowFrames > 0) {
+      if (!ai.throwTechRolled) {
+        ai.throwTechRolled = true;
+        ai.throwTechPending =
+          tuning.throwTechChance > 0 && nextRand(ai) < tuning.throwTechChance;
+      }
+      if (ai.throwTechPending && !self.prevInput.throwBtn) {
+        ai.throwTechPending = false;
+        input.throwBtn = true;
+      }
+    }
+    return input;
+  }
+  ai.throwTechRolled = false;
+  ai.throwTechPending = false;
 
   // Continue an in-progress double-tap dash sequence.
   if (ai.dashSequence.length > 0) {
@@ -292,15 +342,6 @@ export function computeAiInput(
     ai.threatFrames += 1;
   } else {
     ai.threatFrames = 0;
-  }
-
-  // Throw tech defense on Arcade/Master if grabbed.
-  if (self.state === 'thrown' && self.throwTechWindowFrames > 0) {
-    const techChance = ai.difficulty === 'hard' ? 0.35 : ai.difficulty === 'normal' ? 0.16 : 0;
-    if (techChance > 0 && nextRand(ai) < techChance) {
-      input.throwBtn = true;
-      return input;
-    }
   }
 
   // Execute a queued button press when its delay reaches 0 (ensuring clean rising edge).

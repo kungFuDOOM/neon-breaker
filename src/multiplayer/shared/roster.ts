@@ -1,5 +1,5 @@
-// Fighter / stage ids the server may hand out as defaults. Kept as plain strings (no engine import) so the
-// worker bundle stays tiny; roster.test.ts asserts these match the real engine lists.
+// Fighter / stage ids allowed in online play (excludes boss Kurogane). Kept as plain strings
+// (no engine import) so the worker bundle stays tiny; shared.test.ts verifies these against the engine.
 
 export const ONLINE_FIGHTERS = [
   'kael',
@@ -11,7 +11,6 @@ export const ONLINE_FIGHTERS = [
   'volt',
   'hana',
   'rexx',
-  'kurogane',
 ] as const;
 export const ONLINE_STAGES = [
   'neon_rooftop',

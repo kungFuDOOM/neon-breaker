@@ -461,7 +461,12 @@ function createFighterState(
     lastHitDir: 1,
     trainingHpIdleFrames: 0,
     trainingMeterIdleFrames: 0,
+    trainingGuardIdleFrames: 0,
     trainingGuardActive: false,
+    lastActionMoveId: null,
+    lastContactMoveId: null,
+    lastContactOutcome: null,
+    lastContactFrame: -1,
     comboCount: 0,
     comboDamage: 0,
     comboDisplayTimer: 0,
@@ -472,13 +477,17 @@ function createFighterState(
   };
 }
 
+function isEndlessMode(mode: GameMode): boolean {
+  return mode === 'training' || mode === 'tutorial';
+}
+
 export function createGameState(
   p1Fighter: FighterId,
   p2Fighter: FighterId,
   options: CreateGameOptions = {},
 ): GameState {
   const mode: GameMode = options.mode ?? 'vsCpu';
-  const skipIntro = options.skipIntro ?? mode === 'training';
+  const skipIntro = options.skipIntro ?? isEndlessMode(mode);
   const roundsToWin = options.roundsToWin ?? ROUNDS_TO_WIN;
   const trainingConfig: TrainingConfig = {
     ...createDefaultTrainingConfig(),
@@ -548,7 +557,7 @@ export function resetRound(
   state: GameState,
   options: { skipIntro?: boolean; preserveMeter?: boolean } = {},
 ): GameState {
-  const skipIntro = options.skipIntro ?? state.mode === 'training';
+  const skipIntro = options.skipIntro ?? isEndlessMode(state.mode);
   const preserveMeter = options.preserveMeter ?? true;
 
   const p1Meter = preserveMeter ? state.fighters[0].superMeter : 0;
@@ -942,8 +951,10 @@ function resolveRequestedMove(
   const anyNormal = pressedLight || pressedHeavy || pressedKick;
   const fwdHeld = isForwardPressed(fighter, input);
   const backHeld = isHoldingBack(fighter, input);
+  const isGroundSp2Dir = input.up || backHeld || (input.down && !fwdHeld);
   const inNonExSpecial = fighter.state === 'attack' && isNonExSpecial(fighter.currentMove);
-  // Y + B chord (Heavy + Special): EX Follow-up on a Special hit, otherwise EX Special 1.
+  // Y + B chord (Heavy + Special): EX Follow-up on a Special hit, EX Special 2 with Back/Down/Up,
+  // otherwise EX Special 1.
   const heavySpecialChord =
     input.heavy && input.special1 && (pressedHeavy || pressedSpecial1);
   const canExFollowupViaYB =
@@ -993,7 +1004,8 @@ function resolveRequestedMove(
             (input.up && pressedSpecial1) ||
             (anyNormal && hasMotionDp(fighter, frame))));
       const exSp2ViaHeavy =
-        input.heavy && input.special2 && (pressedHeavy || pressedSpecial2);
+        (input.heavy && input.special2 && (pressedHeavy || pressedSpecial2)) ||
+        (heavySpecialChord && isGroundSp2Dir);
 
       if (exSp2ViaExBtn || exSp2ViaHeavy) {
         return 'exSpecial2';
@@ -1004,8 +1016,7 @@ function resolveRequestedMove(
         (pressedEx && !input.up && !inNonExSpecial && !(inBurstEligible && fwdHeld)) ||
         (Boolean(input.exBtn) &&
           (pressedSpecial1 || (anyNormal && hasMotionQcf(fighter, frame))));
-      const exSp1ViaHeavy =
-        input.heavy && input.special1 && (pressedHeavy || pressedSpecial1);
+      const exSp1ViaHeavy = heavySpecialChord;
 
       if (exSp1ViaExBtn || exSp1ViaHeavy) {
         return 'exSpecial1';
@@ -1040,7 +1051,7 @@ function resolveRequestedMove(
     }
     if (pressedSpecial1) {
       let variant: MoveId;
-      if (input.up || backHeld || (input.down && !fwdHeld)) {
+      if (isGroundSp2Dir) {
         variant = 'special2';
       } else if (input.down && fwdHeld) {
         variant = 'specialDown';
@@ -1117,7 +1128,8 @@ function resolveRequestedMove(
       const airExSp2 =
         (pressedEx && (input.special2 || input.up)) ||
         (Boolean(input.exBtn) && pressedSpecial2) ||
-        (input.heavy && input.special2 && (pressedHeavy || pressedSpecial2));
+        (input.heavy && input.special2 && (pressedHeavy || pressedSpecial2)) ||
+        (heavySpecialChord && (input.down || backHeld || input.up));
       if (airExSp2) {
         return 'exSpecial2';
       }
@@ -1126,7 +1138,7 @@ function resolveRequestedMove(
       return 'airSpecial2';
     }
     if (pressedSpecial1) {
-      return 'airSpecial1';
+      return input.down || backHeld ? 'airSpecial2' : 'airSpecial1';
     }
     if (pressedHeavy) {
       return 'airHeavy';
@@ -1604,6 +1616,7 @@ function startMove(
   fighter.parryFrames = 0;
   fighter.stateFrame = 0;
   fighter.currentMove = moveId;
+  fighter.lastActionMoveId = moveId;
   fighter.moveFrame = 0;
   fighter.moveConnected = false;
   fighter.moveHitLanded = false;
@@ -1782,6 +1795,7 @@ interface HitPayload {
   meterGainOnBlock: number;
   attackerFacing: Facing;
   isProjectile: boolean;
+  sourceMoveId?: MoveId;
   contactX: number;
   contactY: number;
 }
@@ -1796,9 +1810,14 @@ function applyHitResolution(
   payload: HitPayload,
 ): HitOutcome {
   const attackerDef = getFighterDef(attacker.fighterId);
+  const contactMoveId =
+    payload.sourceMoveId ?? attacker.currentMove ?? attacker.lastActionMoveId ?? null;
 
   // 1. Perfect Parry / Just Guard (zero damage, zero chip, +15 meter, 8f parry hitstop, PARRY! callout)
   if (canDefenderParry(defender)) {
+    attacker.lastContactMoveId = contactMoveId;
+    attacker.lastContactOutcome = 'parry';
+    attacker.lastContactFrame = state.frame;
     defender.state = 'parry';
     defender.stateFrame = 0;
     defender.parryFrames = PARRY_RECOVERY_FRAMES;
@@ -1831,11 +1850,15 @@ function applyHitResolution(
 
   // 2. Super Armor absorption (Gaius Oni Charge / EX Oni Crusher)
   if (hasActiveSuperArmor(defender, payload.strength)) {
+    attacker.lastContactMoveId = contactMoveId;
+    attacker.lastContactOutcome = 'armor';
+    attacker.lastContactFrame = state.frame;
     defender.armorHitsRemaining -= 1;
     const armorDamage = Math.max(1, Math.round(payload.damage * 0.5));
     defender.health = Math.max(0, defender.health - armorDamage);
     defender.flashTimer = 6;
     defender.trainingHpIdleFrames = 0;
+    defender.trainingGuardIdleFrames = 0;
 
     gainMeter(attacker, Math.ceil(payload.meterGainOnHit * 0.5));
     state.hitstopFrames = Math.max(state.hitstopFrames, 5);
@@ -1853,11 +1876,15 @@ function applyHitResolution(
   // 3. Normal High/Low Guard
   const guard = canDefenderBlock(defender, defenderInput, payload.hitHeight);
   if (guard.blocked) {
+    attacker.lastContactMoveId = contactMoveId;
+    attacker.lastContactOutcome = 'block';
+    attacker.lastContactFrame = state.frame;
     defender.state = guard.crouchBlock ? 'blockCrouch' : 'blockStand';
     defender.stateFrame = 0;
     defender.blockstunFrames = payload.blockstun;
     defender.currentMove = null;
     defender.flashTimer = 4;
+    defender.trainingGuardIdleFrames = 0;
 
     if (payload.chipDamage > 0) {
       defender.health = Math.max(0, defender.health - payload.chipDamage);
@@ -1981,6 +2008,10 @@ function applyHitResolution(
 
   defender.health = Math.max(0, defender.health - scaledDamage);
   defender.trainingHpIdleFrames = 0;
+  defender.trainingGuardIdleFrames = 0;
+  attacker.lastContactMoveId = contactMoveId;
+  attacker.lastContactOutcome = isCounterHit ? 'counter' : 'hit';
+  attacker.lastContactFrame = state.frame;
   if (state.mode === 'training' && state.trainingConfig.dummyGuard === 'afterFirstHit') {
     defender.trainingGuardActive = true;
   }
@@ -2224,6 +2255,10 @@ function completeThrowSlam(
 
   defender.health = Math.max(0, defender.health - move.damage);
   defender.trainingHpIdleFrames = 0;
+  defender.trainingGuardIdleFrames = 0;
+  attacker.lastContactMoveId = 'throw';
+  attacker.lastContactOutcome = 'hit';
+  attacker.lastContactFrame = state.frame;
   if (state.mode === 'training' && state.trainingConfig.dummyGuard === 'afterFirstHit') {
     defender.trainingGuardActive = true;
   }
@@ -3186,6 +3221,7 @@ function spawnProjectile(
     id: state.nextEntityId++,
     owner: owner.playerIndex,
     fighterId: owner.fighterId,
+    sourceMoveId: owner.currentMove ?? undefined,
     x: spawnX,
     y: owner.y + spec.offsetY,
     vx: spec.speedX * owner.facing,
@@ -3384,6 +3420,7 @@ function resolveMeleeCollisions(
     defenderIndex: PlayerIndex;
     window: MoveHitWindow;
     strength: MoveStrength;
+    sourceMoveId: MoveId;
     wallBounce?: boolean;
     launcher?: boolean;
     contactX: number;
@@ -3414,6 +3451,7 @@ function resolveMeleeCollisions(
           defenderIndex,
           window: win,
           strength: move.strength,
+          sourceMoveId: attacker.currentMove,
           wallBounce: Boolean(win.wallBounce),
           launcher: Boolean(win.launcher || move.launcher),
           contactX: contact.x,
@@ -3447,6 +3485,7 @@ function resolveMeleeCollisions(
       meterGainOnBlock: hit.window.meterGainOnBlock,
       attackerFacing: attacker.facing,
       isProjectile: false,
+      sourceMoveId: hit.sourceMoveId,
       contactX: hit.contactX,
       contactY: hit.contactY,
     });
@@ -3503,6 +3542,7 @@ function detonateTrap(
       meterGainOnBlock: p.meterGainOnBlock,
       attackerFacing: pushFacing,
       isProjectile: true,
+      sourceMoveId: p.sourceMoveId,
       contactX: p.x,
       contactY: p.y,
     });
@@ -3601,6 +3641,7 @@ function updateProjectiles(
         meterGainOnBlock: p.meterGainOnBlock,
         attackerFacing: p.facing,
         isProjectile: true,
+        sourceMoveId: p.sourceMoveId,
         contactX: contact.x,
         contactY: contact.y,
       });
@@ -3625,7 +3666,7 @@ function updateProjectiles(
 }
 
 function updateTrainingMode(state: GameState): void {
-  if (state.mode !== 'training') return;
+  if (!isEndlessMode(state.mode)) return;
 
   // Timer stays frozen at 99 / infinite.
   state.roundTimerFrames = ROUND_TIME_SECONDS * FPS;
@@ -3640,10 +3681,16 @@ function updateTrainingMode(state: GameState): void {
       f.comboHitsTaken > 0;
 
     // Reset after-first-hit dummy guard once defender has been idle briefly.
-    if (!inComboOrStun && f.state !== 'blockStand' && f.state !== 'blockCrouch') {
-      if (f.trainingHpIdleFrames >= 30) {
+    if (inComboOrStun || f.state === 'blockStand' || f.state === 'blockCrouch') {
+      f.trainingGuardIdleFrames = 0;
+    } else if (f.trainingGuardActive) {
+      f.trainingGuardIdleFrames += 1;
+      if (f.trainingGuardIdleFrames >= 30) {
         f.trainingGuardActive = false;
+        f.trainingGuardIdleFrames = 0;
       }
+    } else {
+      f.trainingGuardIdleFrames = 0;
     }
 
     // Smooth HP regeneration 60 frames after hitstun/combo ends.
@@ -4025,8 +4072,8 @@ export function stepGame(
   // 7. Save previous inputs for rising-edge detection next frame.
   savePrevInputs(state.fighters, inputs, state.frame);
 
-  // 8. Training mode infinite timer & regeneration (skips KO / time-over).
-  if (state.mode === 'training') {
+  // 8. Training / tutorial endless mode timer & regeneration (skips KO / time-over).
+  if (isEndlessMode(state.mode)) {
     updateTrainingMode(state);
     return state;
   }

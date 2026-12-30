@@ -65,7 +65,7 @@ export type StageMusicTrack =
   | 'foundry-turbine'
   | 'glacier-observatory'
   | 'kyoto-shrine';
-export type GameMode = 'arcade' | 'survival' | 'vsCpu' | 'local2p' | 'training';
+export type GameMode = 'arcade' | 'survival' | 'vsCpu' | 'local2p' | 'training' | 'tutorial';
 export type FighterArchetype =
   | 'SHOTO'
   | 'RUSHDOWN'
@@ -613,7 +613,13 @@ export interface FighterState {
   /** Training mode idle counters for HP/meter regeneration and dummy guard. */
   trainingHpIdleFrames: number;
   trainingMeterIdleFrames: number;
+  trainingGuardIdleFrames: number;
   trainingGuardActive: boolean;
+  /** Lightweight presentation/training metadata (not hashed by lockstep). */
+  lastActionMoveId?: MoveId | null;
+  lastContactMoveId?: MoveId | null;
+  lastContactOutcome?: 'hit' | 'counter' | 'block' | 'parry' | 'armor' | null;
+  lastContactFrame?: number;
   /** Active combo hits landed by this fighter on the opponent. */
   comboCount: number;
   /** Cumulative damage of the active combo landed by this fighter. */
@@ -632,6 +638,7 @@ export interface ProjectileState {
   id: number;
   owner: PlayerIndex;
   fighterId: FighterId;
+  sourceMoveId?: MoveId;
   x: number;
   y: number;
   vx: number;
@@ -756,7 +763,7 @@ export function createDefaultTrainingConfig(): TrainingConfig {
     autoRegenHp: true,
     autoRegenMeter: true,
     showHitboxes: false,
-    showFrameData: false,
+    showFrameData: true,
   };
 }
 

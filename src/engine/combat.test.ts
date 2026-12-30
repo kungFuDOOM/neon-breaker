@@ -2428,6 +2428,199 @@ describe('Clean 4-button touch shortcuts (X+A Throw, Back/Down+B SP2, Y+B EX Fol
     runFrames(broke, 12);
     expect(broke.fighters[0].currentMove).not.toBe('exFollowup');
   });
+
+  it('Back/Down/Down-Back/Up + Y+B on ground triggers EX Special 2 with >= 50 meter and mirrors for P2', () => {
+    const p1Cases: Array<[string, Partial<InputState>]> = [
+      ['Back+Y+B', { left: true, heavy: true, special1: true }],
+      ['Down+Y+B', { down: true, heavy: true, special1: true }],
+      ['Down-Back+Y+B', { down: true, left: true, heavy: true, special1: true }],
+      ['Up+Y+B', { up: true, heavy: true, special1: true }],
+    ];
+    for (const [label, p1Input] of p1Cases) {
+      const state = createGameState('kael', 'yumi', { skipIntro: true });
+      state.fighters[0].superMeter = EX_METER_COST + 15;
+      stepGame(state, [makeInput(p1Input), makeInput()]);
+      expect(state.fighters[0].currentMove, `P1 ${label}`).toBe('exSpecial2');
+      expect(state.fighters[0].superMeter, `P1 ${label} meter`).toBe(15);
+    }
+
+    // P2 faces left, so Back = Right.
+    const p2Cases: Array<[string, Partial<InputState>]> = [
+      ['P2 Right+Y+B', { right: true, heavy: true, special1: true }],
+      ['P2 Down+Y+B', { down: true, heavy: true, special1: true }],
+      ['P2 Down-Right+Y+B', { down: true, right: true, heavy: true, special1: true }],
+      ['P2 Up+Y+B', { up: true, heavy: true, special1: true }],
+    ];
+    for (const [label, p2Input] of p2Cases) {
+      const state = createGameState('yumi', 'kael', { skipIntro: true, mode: 'local2p' });
+      expect(state.fighters[1].facing).toBe(-1);
+      state.fighters[1].superMeter = EX_METER_COST;
+      stepGame(state, [makeInput(), makeInput(p2Input)]);
+      expect(state.fighters[1].currentMove, label).toBe('exSpecial2');
+      expect(state.fighters[1].superMeter, `${label} meter`).toBe(0);
+    }
+  });
+
+  it('preserves existing EX Special 1, EX Follow-up, <50 meter fallback, and gamepad EX Special 2 chords', () => {
+    // Neutral Y+B, Forward + Y+B, and Down-Forward + Y+B remain EX Special 1.
+    const ex1Cases: Array<[string, Partial<InputState>]> = [
+      ['Neutral Y+B', { heavy: true, special1: true }],
+      ['Forward+Y+B', { right: true, heavy: true, special1: true }],
+      ['Down-Forward+Y+B', { down: true, right: true, heavy: true, special1: true }],
+    ];
+    for (const [label, p1Input] of ex1Cases) {
+      const state = createGameState('kael', 'yumi', { skipIntro: true });
+      state.fighters[0].superMeter = EX_METER_COST;
+      stepGame(state, [makeInput(p1Input), makeInput()]);
+      expect(state.fighters[0].currentMove, label).toBe('exSpecial1');
+      expect(state.fighters[0].superMeter, `${label} meter`).toBe(0);
+    }
+
+    // Back/Down + Y+B on a Special hit with >= 25 meter still prioritizes EX Follow-up.
+    const followup = createGameState('yumi', 'kael', { skipIntro: true });
+    followup.fighters[0].x = 360;
+    followup.fighters[1].x = 455;
+    followup.fighters[0].superMeter = EX_METER_COST;
+    stepGame(followup, [makeInput({ right: true, special1: true }), makeInput()]);
+    expect(waitForHit(followup, 'specialFwd', 20)).toBe(true);
+    const meterBefore = followup.fighters[0].superMeter;
+    stepGame(followup, [makeInput({ left: true, heavy: true, special1: true }), makeInput()]);
+    let sawFollowup = false;
+    for (let i = 0; i < 14 && !sawFollowup; i++) {
+      if (followup.fighters[0].currentMove === 'exFollowup') sawFollowup = true;
+      else stepGame(followup, [makeInput(), makeInput()]);
+    }
+    expect(sawFollowup).toBe(true);
+    expect(followup.fighters[0].superMeter).toBe(meterBefore - EX_FOLLOWUP_METER_COST);
+
+    // Back/Down + Y+B with < 50 meter falls back to regular special2 without spending meter.
+    for (const dir of [{ left: true }, { down: true }] as Array<Partial<InputState>>) {
+      const low = createGameState('kael', 'yumi', { skipIntro: true });
+      low.fighters[0].superMeter = EX_METER_COST - 1;
+      stepGame(low, [makeInput({ ...dir, heavy: true, special1: true }), makeInput()]);
+      expect(low.fighters[0].currentMove).toBe('special2');
+      expect(low.fighters[0].superMeter).toBeGreaterThanOrEqual(EX_METER_COST - 1);
+    }
+
+    // Gamepad/keyboard LT+RB and Y+RB still trigger EX Special 2.
+    for (const [label, padInput] of [
+      ['LT+RB', { exBtn: true, special2: true }],
+      ['Y+RB', { heavy: true, special2: true }],
+    ] as Array<[string, Partial<InputState>]>) {
+      const state = createGameState('kael', 'yumi', { skipIntro: true });
+      state.fighters[0].superMeter = EX_METER_COST;
+      stepGame(state, [makeInput(padInput), makeInput()]);
+      expect(state.fighters[0].currentMove, label).toBe('exSpecial2');
+      expect(state.fighters[0].superMeter, `${label} meter`).toBe(0);
+    }
+  });
+
+  it('airborne Down/Back/Up + Y+B triggers EX Special 2 for fighters whose exSpecial2 is not groundOnly (Kage)', () => {
+    expect(KAGE_DEF.moves.exSpecial2.groundOnly).toBe(false);
+
+    function makeAirborne(p1: 'kage' | 'yumi', p2: 'kage' | 'yumi', mode: 'cpu' | 'local2p' = 'cpu'): GameState {
+      const state = createGameState(p1, p2, { skipIntro: true, mode });
+      const idx = p1 === 'kage' ? 0 : 1;
+      state.fighters[idx].grounded = false;
+      state.fighters[idx].state = 'jump';
+      state.fighters[idx].y = GROUND_Y - 110;
+      state.fighters[idx].vy = -2;
+      state.fighters[idx].superMeter = EX_METER_COST;
+      return state;
+    }
+
+    const airEx2Cases: Array<[string, Partial<InputState>]> = [
+      ['Air Down+Y+B', { down: true, heavy: true, special1: true }],
+      ['Air Back+Y+B', { left: true, heavy: true, special1: true }],
+      ['Air Up+Y+B', { up: true, heavy: true, special1: true }],
+    ];
+    for (const [label, p1Input] of airEx2Cases) {
+      const state = makeAirborne('kage', 'yumi');
+      stepGame(state, [makeInput(p1Input), makeInput()]);
+      expect(state.fighters[0].currentMove, label).toBe('exSpecial2');
+      expect(state.fighters[0].superMeter, `${label} meter`).toBe(0);
+    }
+
+    // P2 facing left: Right + Y+B airborne triggers EX Special 2.
+    const p2Air = makeAirborne('yumi', 'kage', 'local2p');
+    expect(p2Air.fighters[1].facing).toBe(-1);
+    stepGame(p2Air, [makeInput(), makeInput({ right: true, heavy: true, special1: true })]);
+    expect(p2Air.fighters[1].currentMove).toBe('exSpecial2');
+    expect(p2Air.fighters[1].superMeter).toBe(0);
+
+    // Neutral Y+B and Forward + Y+B airborne do not trigger EX Special 2.
+    for (const [label, p1Input] of [
+      ['Air Neutral Y+B', { heavy: true, special1: true }],
+      ['Air Forward+Y+B', { right: true, heavy: true, special1: true }],
+    ] as Array<[string, Partial<InputState>]>) {
+      const state = makeAirborne('kage', 'yumi');
+      stepGame(state, [makeInput(p1Input), makeInput()]);
+      expect(state.fighters[0].currentMove, label).not.toBe('exSpecial2');
+      expect(state.fighters[0].superMeter, `${label} meter`).toBeGreaterThanOrEqual(EX_METER_COST);
+    }
+  });
+
+  it('airborne Down+B and Back+B trigger Air Special 2 across all 10 fighters while Neutral/Forward/Up+B remain Air Special 1', () => {
+    const airSp2Inputs: Array<[string, Partial<InputState>]> = [
+      ['Down+B', { down: true, special1: true }],
+      ['Back+B', { left: true, special1: true }],
+      ['Down-Back+B', { down: true, left: true, special1: true }],
+      ['Down-Forward+B', { down: true, right: true, special1: true }],
+    ];
+    const airSp1Inputs: Array<[string, Partial<InputState>]> = [
+      ['Neutral B', { special1: true }],
+      ['Forward+B', { right: true, special1: true }],
+      ['Up+B', { up: true, special1: true }],
+    ];
+
+    for (const def of FIGHTER_LIST) {
+      for (const [label, p1Input] of airSp2Inputs) {
+        const state = createGameState(def.id, 'kael', { skipIntro: true });
+        state.fighters[0].grounded = false;
+        state.fighters[0].state = 'jump';
+        state.fighters[0].y = GROUND_Y - 100;
+        state.fighters[0].vy = -2;
+        stepGame(state, [makeInput(p1Input), makeInput()]);
+        expect(state.fighters[0].currentMove, `${def.id} ${label}`).toBe('airSpecial2');
+      }
+
+      for (const [label, p1Input] of airSp1Inputs) {
+        const state = createGameState(def.id, 'kael', { skipIntro: true });
+        state.fighters[0].grounded = false;
+        state.fighters[0].state = 'jump';
+        state.fighters[0].y = GROUND_Y - 100;
+        state.fighters[0].vy = -2;
+        stepGame(state, [makeInput(p1Input), makeInput()]);
+        expect(state.fighters[0].currentMove, `${def.id} ${label}`).toBe('airSpecial1');
+      }
+    }
+
+    // P2 facing left: Right + B in the air triggers Air Special 2; Left + B triggers Air Special 1.
+    const p2Sp2 = createGameState('kael', 'yumi', { skipIntro: true, mode: 'local2p' });
+    p2Sp2.fighters[1].grounded = false;
+    p2Sp2.fighters[1].state = 'jump';
+    p2Sp2.fighters[1].y = GROUND_Y - 100;
+    p2Sp2.fighters[1].vy = -2;
+    stepGame(p2Sp2, [makeInput(), makeInput({ right: true, special1: true })]);
+    expect(p2Sp2.fighters[1].currentMove).toBe('airSpecial2');
+
+    const p2Sp1 = createGameState('kael', 'yumi', { skipIntro: true, mode: 'local2p' });
+    p2Sp1.fighters[1].grounded = false;
+    p2Sp1.fighters[1].state = 'jump';
+    p2Sp1.fighters[1].y = GROUND_Y - 100;
+    p2Sp1.fighters[1].vy = -2;
+    stepGame(p2Sp1, [makeInput(), makeInput({ left: true, special1: true })]);
+    expect(p2Sp1.fighters[1].currentMove).toBe('airSpecial1');
+
+    // Gamepad/keyboard Air RB (special2) still triggers Air Special 2.
+    const airRb = createGameState('kael', 'yumi', { skipIntro: true });
+    airRb.fighters[0].grounded = false;
+    airRb.fighters[0].state = 'jump';
+    airRb.fighters[0].y = GROUND_Y - 100;
+    airRb.fighters[0].vy = -2;
+    stepGame(airRb, [makeInput({ special2: true }), makeInput()]);
+    expect(airRb.fighters[0].currentMove).toBe('airSpecial2');
+  });
 });
 
 

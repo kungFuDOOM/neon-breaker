@@ -199,6 +199,8 @@ import {
 export interface RenderOptions {
   /** Suppress the background canvas announcer banner while the match-end modal is open. */
   suppressMatchEndBanner?: boolean;
+  /** Override the match-end banner text/subtext for client-local perspective (e.g. online matches). */
+  matchEndBannerOverride?: { text: string; subtext?: string };
 }
 
 export function shouldDrawAnnouncerBanner(
@@ -3540,7 +3542,7 @@ export class ArcadeRenderer {
 
     // 16. Bold arcade announcer banners (hidden on matchEnd once the modal popup opens)
     if (shouldDrawAnnouncerBanner(state, options)) {
-      this.drawAnnouncerBanner(ctx, state);
+      this.drawAnnouncerBanner(ctx, state, options);
     }
 
     // 17. Training debug hitbox legend pill
@@ -10723,16 +10725,21 @@ export class ArcadeRenderer {
   private drawAnnouncerBanner(
     ctx: CanvasRenderingContext2D,
     state: GameState,
+    options?: RenderOptions,
   ): void {
     const calm = this.atmosphereFrame.calm;
     const t = Math.min(1, this.bannerAnimFrame / 8);
     // Punchy arcade slam-in curve (softened under reduced motion)
     const scale = calm ? 1.06 - 0.06 * t : t < 1 ? 1.55 - 0.55 * t : 1;
 
+    const override = state.phase === 'matchEnd' ? options?.matchEndBannerOverride : undefined;
+    const bannerText = override?.text ?? state.bannerText;
+    const bannerSubtext = override ? (override.subtext ?? state.bannerSubtext) : state.bannerSubtext;
+
     const cx = this.canvasWidth / 2;
     const cy = state.phase === 'matchEnd' ? 196 : 246;
     const topY = -46;
-    const botY = state.bannerSubtext ? 48 : 32;
+    const botY = bannerSubtext ? 48 : 32;
     const midY = (topY + botY) * 0.5;
 
     ctx.save();
@@ -10809,7 +10816,7 @@ export class ArcadeRenderer {
     ctx.lineWidth = 10;
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#04060e';
-    ctx.strokeText(state.bannerText, 0, -4);
+    ctx.strokeText(bannerText, 0, -4);
 
     ctx.fillStyle =
       state.banner === 'fight' || state.banner === 'ko' || state.banner === 'doubleKo'
@@ -10817,15 +10824,15 @@ export class ArcadeRenderer {
         : state.banner === 'perfect'
           ? this.gradients.verticalText(ctx, -40, 30, '#ffffff', '#7cf7ff', '#ffd447', 0.5)
           : this.gradients.verticalText(ctx, -40, 30, '#ffffff', '#9bf5ff', '#00b4ff', 0.55);
-    ctx.fillText(state.bannerText, 0, -4);
+    ctx.fillText(bannerText, 0, -4);
 
-    if (state.bannerSubtext) {
+    if (bannerSubtext) {
       ctx.font = 'bold italic 22px Impact, "Arial Narrow", sans-serif';
       ctx.lineWidth = 6;
       ctx.strokeStyle = '#04060e';
-      ctx.strokeText(state.bannerSubtext, 0, 29);
-      ctx.fillStyle = state.bannerSubtext.includes('PERFECT') ? '#ffd447' : '#d6f5ff';
-      ctx.fillText(state.bannerSubtext, 0, 29);
+      ctx.strokeText(bannerSubtext, 0, 29);
+      ctx.fillStyle = bannerSubtext.includes('PERFECT') ? '#ffd447' : '#d6f5ff';
+      ctx.fillText(bannerSubtext, 0, 29);
     }
 
     ctx.restore();
