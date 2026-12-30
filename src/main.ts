@@ -13,6 +13,7 @@ import {
   ROSTER_ORDER,
 } from './engine/fighters';
 import { ARCADE_ENDINGS, pickWinQuote } from './engine/fighterStory';
+import { syncVolumeSliderVisual } from './engine/hudPolish';
 import { GameMode, GamepadMenuAction, InputManager } from './engine/input';
 import { koFrame, koTimeScale } from './engine/koCinematic';
 import { resolveMatchPalettes, type PaletteId } from './engine/palettes';
@@ -1751,7 +1752,7 @@ class NeonBreakerApp {
         );
         const slider = document.querySelector<HTMLInputElement>(`[data-vol-slider="${volControl}"]`);
         const pctEl = document.querySelector<HTMLElement>(`[data-vol-pct="${volControl}"]`);
-        if (slider) slider.value = String(pct);
+        if (slider) syncVolumeSliderVisual(slider, pct);
         if (pctEl) pctEl.textContent = `${pct}%`;
         this.audio.playUiSelect();
         return true;

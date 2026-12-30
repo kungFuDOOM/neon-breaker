@@ -152,30 +152,61 @@ describe('ambient particles', () => {
 });
 
 describe('StageAtmosphere rendering across all 10 stages', () => {
+  function assertFinite(label: string, vals: number[]) {
+    for (const v of vals) {
+      expect(Number.isFinite(v), `${label} finite (${v})`).toBe(true);
+    }
+  }
+
   function makeStubCtx() {
     let draws = 0;
     let fills = 0;
     let strokes = 0;
+    let alphaVal = 1;
+    let shadowBlurWrites = 0;
+    let filterWrites = 0;
+    const stack: number[] = [];
     const noop = () => {};
     const grad = () => ({ addColorStop: noop });
     const ctx = {
-      globalAlpha: 1,
+      get globalAlpha() {
+        return alphaVal;
+      },
+      set globalAlpha(v: number) {
+        expect(Number.isFinite(v), 'globalAlpha finite').toBe(true);
+        expect(v, 'globalAlpha >= 0').toBeGreaterThanOrEqual(0);
+        expect(v, 'globalAlpha <= 1').toBeLessThanOrEqual(1);
+        alphaVal = v;
+      },
       globalCompositeOperation: 'source-over',
       imageSmoothingEnabled: false,
       fillStyle: '',
       strokeStyle: '',
       lineWidth: 1,
       lineJoin: 'miter',
-      save: noop,
-      restore: noop,
+      save: () => {
+        stack.push(alphaVal);
+      },
+      restore: () => {
+        alphaVal = stack.pop() ?? 1;
+      },
       beginPath: noop,
       closePath: noop,
-      moveTo: noop,
-      lineTo: noop,
-      arc: noop,
-      ellipse: noop,
-      quadraticCurveTo: noop,
-      fillRect: () => {
+      moveTo: (x: number, y: number) => assertFinite('moveTo', [x, y]),
+      lineTo: (x: number, y: number) => assertFinite('lineTo', [x, y]),
+      arc: (x: number, y: number, r: number, s: number, e: number) => {
+        assertFinite('arc', [x, y, r, s, e]);
+        expect(r).toBeGreaterThanOrEqual(0);
+      },
+      ellipse: (x: number, y: number, rx: number, ry: number, rot: number, s: number, e: number) => {
+        assertFinite('ellipse', [x, y, rx, ry, rot, s, e]);
+        expect(rx).toBeGreaterThanOrEqual(0);
+        expect(ry).toBeGreaterThanOrEqual(0);
+      },
+      quadraticCurveTo: (cx: number, cy: number, x: number, y: number) =>
+        assertFinite('quadraticCurveTo', [cx, cy, x, y]),
+      fillRect: (x: number, y: number, w: number, h: number) => {
+        assertFinite('fillRect', [x, y, w, h]);
         fills += 1;
       },
       fill: () => {
@@ -184,49 +215,74 @@ describe('StageAtmosphere rendering across all 10 stages', () => {
       stroke: () => {
         strokes += 1;
       },
-      drawImage: () => {
+      drawImage: (_img: unknown, ...args: number[]) => {
+        assertFinite('drawImage', args);
         draws += 1;
       },
       createLinearGradient: grad,
       createRadialGradient: grad,
     };
+    Object.defineProperty(ctx, 'shadowBlur', {
+      get: () => 0,
+      set: () => {
+        shadowBlurWrites += 1;
+      },
+    });
+    Object.defineProperty(ctx, 'filter', {
+      get: () => 'none',
+      set: () => {
+        filterWrites += 1;
+      },
+    });
     return {
       ctx: ctx as unknown as CanvasRenderingContext2D,
-      counts: () => ({ draws, fills, strokes }),
+      counts: () => ({ draws, fills, strokes, shadowBlurWrites, filterWrites }),
       reset: () => {
         draws = 0;
         fills = 0;
         strokes = 0;
+        shadowBlurWrites = 0;
+        filterWrites = 0;
       },
     };
   }
 
-  it('renders drawBack and drawFront cleanly for every stage in normal and calm modes with bounded caches', () => {
+  it('renders drawBack and drawFront cleanly for every stage in normal, lite, and calm modes with finite coords, bounded opacity, and zero shadowBlur/filter', () => {
     const glowStub = makeStubCtx();
     const glows = new GlowSpriteCache(80, () => ({ getContext: () => glowStub.ctx }) as unknown as HTMLCanvasElement);
     const gradients = new GradientCache(96);
     const atmo = new StageAtmosphere(glows, gradients);
     const stub = makeStubCtx();
 
-    for (const calm of [false, true]) {
+    const modes = [
+      { calm: false, lite: false },
+      { calm: false, lite: true },
+      { calm: true, lite: true },
+    ];
+    for (const { calm, lite } of modes) {
       for (const stageId of STAGE_ORDER) {
-        atmo.advance(stageId, 120, -40, 1000, 1);
-        const frame: AtmosphereFrame = {
-          tick: 120,
-          left: -40,
-          right: 1000,
-          camX: 480,
-          art: { x: -52, y: -30, scale: 0.83 },
-          reactive: 0.4,
-          reactiveColor: '#00e5ff',
-          lightning: 0.5,
-          calm,
-        };
-        stub.reset();
-        atmo.drawBack(stub.ctx, stageId, frame);
-        atmo.drawFront(stub.ctx, stageId, frame);
-        const c = stub.counts();
-        expect(c.draws + c.fills + c.strokes, `${stageId} calm=${calm}`).toBeGreaterThan(10);
+        for (const tick of [0, 45, 120, 237]) {
+          atmo.advance(stageId, tick, -40, 1000, 1);
+          const frame: AtmosphereFrame = {
+            tick,
+            left: -40,
+            right: 1000,
+            camX: 480,
+            art: { x: -52, y: -30, scale: 0.83 },
+            reactive: 0.4,
+            reactiveColor: '#00e5ff',
+            lightning: 0.5,
+            calm,
+            lite,
+          };
+          stub.reset();
+          atmo.drawBack(stub.ctx, stageId, frame);
+          atmo.drawFront(stub.ctx, stageId, frame);
+          const c = stub.counts();
+          expect(c.draws + c.fills + c.strokes, `${stageId} tick=${tick} calm=${calm} lite=${lite}`).toBeGreaterThan(10);
+          expect(c.shadowBlurWrites, `${stageId} shadowBlur`).toBe(0);
+          expect(c.filterWrites, `${stageId} ctx.filter`).toBe(0);
+        }
       }
     }
 

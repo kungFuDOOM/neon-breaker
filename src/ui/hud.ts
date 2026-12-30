@@ -3,9 +3,11 @@ import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
 import {
   formatMoveDescription,
   formatMoveInput,
+  getControlButtonMap,
   getMoveListDeviceSummary,
   getSystemGuideGroups,
   type ActiveInputDevice,
+  type ControlLabelContext,
 } from '../engine/controlLabels';
 import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import {
@@ -20,13 +22,16 @@ import {
   getUnlockedTiersForClears,
   isTierUnlockedForClears,
 } from '../engine/progress';
-import { STAGE_LIST } from '../engine/stages';
+import { getStageDef, STAGE_LIST } from '../engine/stages';
 import { getTitleStageForPair } from '../engine/titleRotation';
 import type { TutorialHudSnapshot } from '../engine/tutorial';
 import {
+  computeFrameTimelineSegments,
   createDamageTrail,
+  formatSliderPct,
   resetDamageTrail,
   stepDamageTrail,
+  syncVolumeSliderVisual,
   type DamageTrail,
 } from '../engine/hudPolish';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
@@ -43,6 +48,7 @@ import {
   FighterId,
   GameState,
   MAX_SUPER_METER,
+  MoveId,
   MoveListEntry,
   StageId,
 } from '../engine/types';
@@ -200,6 +206,217 @@ export function formatPingBadge(pingMs: number | null | undefined): PingBadgeSta
   const ms = Math.max(0, Math.round(pingMs));
   const tier: PingBadgeState['tier'] = ms < 80 ? 'good' : ms <= 150 ? 'warn' : 'bad';
   return { text: `${ms}ms`, tier };
+}
+
+/** Compact, device-aware keycap text for a Combo Trial step. */
+export function formatComboTrialInputHint(
+  moveId: MoveId,
+  fallbackHint: string,
+  ctx?: ControlLabelContext,
+): string {
+  if (!ctx) return fallbackHint;
+  const b = getControlButtonMap(ctx);
+  const isTouch = ctx.device === 'touch';
+
+  switch (moveId) {
+    case 'light':
+    case 'light2':
+    case 'light3':
+      return b.light;
+    case 'heavy':
+    case 'kickFinisher':
+      return b.heavy;
+    case 'kick':
+    case 'kick2':
+      return b.kick;
+    case 'crouchLight':
+      return `↓+${b.light}`;
+    case 'crouchHeavy':
+      return `↓+${b.heavy}`;
+    case 'sweep':
+      return `↓+${b.kick}`;
+    case 'forwardLight':
+      return `→+${b.light}`;
+    case 'forwardKick':
+      return `→+${b.kick}`;
+    case 'forwardHeavy':
+      return `→+${b.heavy}`;
+    case 'jumpAttack':
+      return 'AIR';
+    case 'airLight':
+      return `j.${b.light}`;
+    case 'airKick':
+      return `j.${b.kick}`;
+    case 'airHeavy':
+      return `j.${b.heavy}`;
+    case 'throw':
+      return b.throw;
+    case 'special1':
+      return b.special1;
+    case 'special2':
+      return b.special2;
+    case 'specialFwd':
+      return `→+${b.special1}`;
+    case 'specialDown':
+      return `↘+${b.special1}`;
+    case 'airSpecial1':
+      return `AIR ${b.special1}`;
+    case 'airSpecial2':
+      return isTouch ? `AIR ←+${b.special1}` : `AIR ${b.special2}`;
+    case 'exSpecial1':
+      return isTouch ? `${b.heavy}+${b.special1}` : `${b.ex}+${b.special1}`;
+    case 'exSpecial2':
+      return isTouch ? `←+${b.heavy}+${b.special1}` : `${b.ex}+${b.special2}`;
+    case 'exFollowup':
+      return isTouch ? `${b.heavy}+${b.special1}` : b.ex;
+    case 'super':
+      return b.super;
+    default:
+      return fallbackHint;
+  }
+}
+
+/** Renders the Training Frame Data console markup, including the proportional 3-segment timeline bar. */
+export function renderFrameDataStripMarkup(data: MoveFrameData | null): string {
+  if (!data) {
+    return `
+      <div class="fd-standby">
+        <span class="fd-kicker">FRAME DATA</span>
+        <span class="fd-hint">PERFORM ANY MOVE</span>
+      </div>
+    `;
+  }
+
+  const outcomeLabel = data.lastOutcome.toUpperCase();
+  const hitCls = data.isKnockdown
+    ? 'adv-kd'
+    : data.onHit !== null && data.onHit > 0
+      ? 'adv-plus'
+      : data.onHit !== null && data.onHit < 0
+        ? 'adv-minus'
+        : 'adv-even';
+  const blkCls = data.isThrow
+    ? 'adv-even'
+    : data.onBlock !== null && data.onBlock > 0
+      ? 'adv-plus'
+      : data.onBlock !== null && data.onBlock < 0
+        ? 'adv-minus'
+        : 'adv-even';
+
+  const seg = computeFrameTimelineSegments(data.startup, data.active, data.recovery);
+
+  return `
+    <div class="fd-top-row">
+      <div class="fd-move-group">
+        <span class="fd-move-name">${data.moveName}</span>
+        <span class="fd-outcome outcome-${data.lastOutcome}">${outcomeLabel}</span>
+      </div>
+      <div class="fd-metrics">
+        <span class="fd-stat fd-stat-st"><span class="fd-lbl">ST</span><b>${data.startup}F</b></span>
+        <span class="fd-stat fd-stat-act"><span class="fd-lbl">ACT</span><b>${data.active}F</b></span>
+        <span class="fd-stat fd-stat-rec"><span class="fd-lbl">REC</span><b>${data.recovery}F</b></span>
+        <span class="fd-stat"><span class="fd-lbl">TOT</span><b>${data.totalFrames}F</b></span>
+      </div>
+      <div class="fd-adv-group">
+        <span class="fd-stat"><span class="fd-lbl">HIT</span><b class="fd-adv-pill ${hitCls}">${data.onHitText}</b></span>
+        <span class="fd-stat"><span class="fd-lbl">BLK</span><b class="fd-adv-pill ${blkCls}">${data.onBlockText}</b></span>
+      </div>
+    </div>
+    <div class="fd-timeline" role="img" aria-label="Startup ${data.startup}F, Active ${data.active}F, Recovery ${data.recovery}F">
+      <span class="fd-seg fd-seg-st" style="width: ${seg.startupPct}%"></span>
+      <span class="fd-seg fd-seg-act" style="width: ${seg.activePct}%"></span>
+      <span class="fd-seg fd-seg-rec" style="width: ${seg.recoveryPct}%"></span>
+      <span class="fd-timeline-ticks" aria-hidden="true"></span>
+    </div>
+  `;
+}
+
+/** Renders the neon-arcade Audio Mixer & Controls panel shared by Settings and Pause modals. */
+export function renderAudioSettingsMarkup(
+  config: Pick<UiConfigSnapshot, 'bgmEnabled' | 'sfxEnabled' | 'musicVolume' | 'sfxVolume' | 'layout'>,
+  opts: { showLayout: boolean },
+): string {
+  const musicPct = Math.round(
+    (Number.isFinite(config.musicVolume) ? Math.max(0, Math.min(1, config.musicVolume)) : 0) * 100,
+  );
+  const sfxPct = Math.round(
+    (Number.isFinite(config.sfxVolume) ? Math.max(0, Math.min(1, config.sfxVolume)) : 0) * 100,
+  );
+  const musicSliderPct = formatSliderPct(musicPct);
+  const sfxSliderPct = formatSliderPct(sfxPct);
+
+  const keyPreviewHtml =
+    config.layout === 'standard'
+      ? '<span class="settings-key-preview" aria-hidden="true"><kbd>WASD</kbd><span class="key-plus">+</span><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd></span>'
+      : '<span class="settings-key-preview" aria-hidden="true"><kbd>←↑↓→</kbd><span class="key-plus">+</span><kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd></span>';
+
+  const layoutHtml = opts.showLayout
+    ? `
+      <div class="settings-section-kicker">CONTROLS</div>
+      <div class="pause-settings-row layout-row">
+        <div class="settings-layout-info">
+          <span class="settings-row-label">1P KEYS</span>
+          ${keyPreviewHtml}
+        </div>
+        <button type="button" class="util-btn active settings-toggle-btn settings-layout-btn" data-settings-action="layout">
+          ${config.layout === 'standard' ? 'WASD + JKL' : 'ARROWS + ZXC'}
+        </button>
+      </div>
+    `
+    : '';
+
+  return `
+    <div class="pause-audio-settings" role="group" aria-label="Audio Settings">
+      <div class="settings-section-kicker">AUDIO MIXER</div>
+      <div class="pause-settings-row ${config.bgmEnabled ? '' : 'is-muted'}">
+        <button
+          type="button"
+          class="util-btn settings-toggle-btn ${config.bgmEnabled ? 'active' : 'muted'}"
+          data-settings-action="bgm"
+          data-vol-control="music"
+        >
+          ${config.bgmEnabled ? 'MUSIC' : 'MUTE'}
+        </button>
+        <input
+          type="range"
+          id="pause-music-vol"
+          class="vol-slider ${config.bgmEnabled ? '' : 'is-muted'}"
+          data-vol-slider="music"
+          min="0"
+          max="100"
+          step="5"
+          value="${musicPct}"
+          style="--slider-pct: ${musicSliderPct}"
+          aria-label="Music Volume"
+        />
+        <span class="vol-pct" data-vol-pct="music">${musicPct}%</span>
+      </div>
+      <div class="pause-settings-row ${config.sfxEnabled ? '' : 'is-muted'}">
+        <button
+          type="button"
+          class="util-btn settings-toggle-btn ${config.sfxEnabled ? 'active' : 'muted'}"
+          data-settings-action="sfx"
+          data-vol-control="sfx"
+        >
+          ${config.sfxEnabled ? 'SFX' : 'MUTE'}
+        </button>
+        <input
+          type="range"
+          id="pause-sfx-vol"
+          class="vol-slider ${config.sfxEnabled ? '' : 'is-muted'}"
+          data-vol-slider="sfx"
+          min="0"
+          max="100"
+          step="5"
+          value="${sfxPct}"
+          style="--slider-pct: ${sfxSliderPct}"
+          aria-label="Sound Effects Volume"
+        />
+        <span class="vol-pct" data-vol-pct="sfx">${sfxPct}%</span>
+      </div>
+      ${layoutHtml}
+    </div>
+  `;
 }
 
 export function getTitleStartHint(opts: {
@@ -574,6 +791,7 @@ export class ArcadeHud {
   private trialDiffEl!: HTMLElement;
   private trialTitleEl!: HTMLElement;
   private trialStatusEl!: HTMLElement;
+  private trialProgressFillEl!: HTMLElement;
   private trialStepsEl!: HTMLElement;
   private trainingFrameDataEl!: HTMLElement;
 
@@ -604,6 +822,7 @@ export class ArcadeHud {
 
   // Dirty-check caches for zero-waste 60Hz/120Hz HUD DOM updates
   private lastHudVisible: boolean | null = null;
+  private lastHudCinematicDim: boolean | null = null;
   private lastP1Tag = '';
   private lastP2Tag = '';
   private lastTimerText = '';
@@ -788,6 +1007,9 @@ export class ArcadeHud {
           <span id="trial-title" class="trials-title">BLAZE GATLING</span>
           <span id="trial-status" class="trials-status hidden">CLEARED</span>
         </div>
+        <div class="trials-progress-track" aria-hidden="true">
+          <div id="trial-progress-fill" class="trials-progress-fill" style="width: 0%"></div>
+        </div>
         <ol id="trial-steps" class="trials-steps"></ol>
       </div>
 
@@ -902,6 +1124,7 @@ export class ArcadeHud {
     this.trialDiffEl = this.hudLayer.querySelector('#trial-diff')!;
     this.trialTitleEl = this.hudLayer.querySelector('#trial-title')!;
     this.trialStatusEl = this.hudLayer.querySelector('#trial-status')!;
+    this.trialProgressFillEl = this.hudLayer.querySelector('#trial-progress-fill')!;
     this.trialStepsEl = this.hudLayer.querySelector('#trial-steps')!;
     this.trainingFrameDataEl = this.hudLayer.querySelector('#training-frame-data')!;
 
@@ -936,6 +1159,12 @@ export class ArcadeHud {
       this.hudLayer.classList.toggle('hidden', !showHud);
     }
     if (!showHud) return;
+
+    const cinematicDim = state.superFlashFrames > 0 || state.phase === 'koSlowMo';
+    if (this.lastHudCinematicDim !== cinematicDim) {
+      this.lastHudCinematicDim = cinematicDim;
+      this.hudLayer.classList.toggle('hud-cinematic-dim', cinematicDim);
+    }
 
     const isTraining = config.mode === 'training';
     const isTutorial = config.mode === 'tutorial';
@@ -1180,7 +1409,9 @@ export class ArcadeHud {
       const tracker = config.trainingTracker;
       const overlaySig = `${tracker?.version ?? 0}|${config.showFrameData ? 1 : 0}|${
         config.showInputHistory ? 1 : 0
-      }|${config.showComboTrials ? 1 : 0}|${config.debugHitboxes ? 1 : 0}`;
+      }|${config.showComboTrials ? 1 : 0}|${config.debugHitboxes ? 1 : 0}|${
+        config.activeInputDevice
+      }|${config.layout}`;
       if (this.lastTrainingOverlaySig !== overlaySig) {
         this.lastTrainingOverlaySig = overlaySig;
         this.renderTrainingOverlays(tracker, config);
@@ -1334,10 +1565,11 @@ export class ArcadeHud {
     this.tutorialBannerEl.classList.toggle('is-incoming', !celebrating && tut.incomingCue);
 
     const stepPipsHtml = tut.steps
-      .map(
-        (s) =>
-          `<span class="tut-pip ${s.status}" title="${s.label}">${s.label}</span>`,
-      )
+      .map((s) => {
+        const checkHtml =
+          s.status === 'done' ? '<span class="tut-pip-check" aria-hidden="true">✓</span>' : '';
+        return `<span class="tut-pip ${s.status}" title="${s.label}">${checkHtml}<span class="tut-pip-label">${s.label}</span></span>`;
+      })
       .join('');
     const chipsHtml = tut.chips
       .map((chip) => `<span class="tut-key-chip">${chip}</span>`)
@@ -1371,7 +1603,10 @@ export class ArcadeHud {
       const entries = tracker.inputHistory.entries;
       if (entries.length === 0) {
         this.trainingInputTapeEl.innerHTML = `
-          <div class="input-tape-header">INPUTS</div>
+          <div class="input-tape-header">
+            <span class="input-tape-kicker">INPUTS</span>
+            <span class="input-tape-live">P1</span>
+          </div>
           <div class="input-tape-empty">READY</div>
         `;
       } else {
@@ -1393,7 +1628,10 @@ export class ArcadeHud {
           })
           .join('');
         this.trainingInputTapeEl.innerHTML = `
-          <div class="input-tape-header">INPUTS</div>
+          <div class="input-tape-header">
+            <span class="input-tape-kicker">INPUTS</span>
+            <span class="input-tape-live">P1</span>
+          </div>
           <div class="input-tape-list">${rowsHtml}</div>
         `;
       }
@@ -1409,11 +1647,21 @@ export class ArcadeHud {
         const isCelebrating = prog.clearBannerFrames > 0;
         const effectiveCompleted =
           isCelebrating && prog.completedSteps === 0 ? trial.steps.length : prog.completedSteps;
+        const progressPct = Math.round(
+          (effectiveCompleted / Math.max(1, trial.steps.length)) * 100,
+        );
+        const labelCtx: ControlLabelContext = {
+          device: config.activeInputDevice,
+          layout: config.layout,
+          mode: config.mode,
+          player: 0,
+        };
 
         this.trialCounterEl.textContent = `TRIAL ${prog.trialIndex + 1}/${trials.length}`;
         this.trialDiffEl.textContent = trial.difficulty;
         this.trialDiffEl.className = `trials-diff diff-${trial.difficulty.toLowerCase()}`;
         this.trialTitleEl.textContent = trial.title;
+        this.trialProgressFillEl.style.width = `${progressPct}%`;
 
         this.trainingTrialsPanelEl.classList.toggle('is-celebrating', isCelebrating);
         if (isCelebrating) {
@@ -1433,10 +1681,11 @@ export class ArcadeHud {
             const current = !done && idx === effectiveCompleted;
             const stateCls = done ? 'is-done' : current ? 'is-current' : 'is-pending';
             const icon = done ? '✓' : current ? '▸' : '○';
+            const hint = formatComboTrialInputHint(step.moveId, step.inputHint, labelCtx);
             return `
               <li class="trial-step ${stateCls}">
                 <span class="trial-check" aria-hidden="true">${icon}</span>
-                <span class="trial-input">${step.inputHint}</span>
+                <span class="trial-input">${hint}</span>
                 <span class="trial-move">${step.label}</span>
               </li>
             `;
@@ -1454,47 +1703,7 @@ export class ArcadeHud {
   }
 
   private renderFrameDataStrip(data: MoveFrameData | null): string {
-    if (!data) {
-      return `
-        <div class="fd-standby">
-          <span class="fd-kicker">FRAME DATA</span>
-          <span class="fd-hint">PERFORM ANY MOVE</span>
-        </div>
-      `;
-    }
-
-    const outcomeLabel = data.lastOutcome.toUpperCase();
-    const hitCls = data.isKnockdown
-      ? 'adv-kd'
-      : data.onHit !== null && data.onHit > 0
-        ? 'adv-plus'
-        : data.onHit !== null && data.onHit < 0
-          ? 'adv-minus'
-          : 'adv-even';
-    const blkCls = data.isThrow
-      ? 'adv-even'
-      : data.onBlock !== null && data.onBlock > 0
-        ? 'adv-plus'
-        : data.onBlock !== null && data.onBlock < 0
-          ? 'adv-minus'
-          : 'adv-even';
-
-    return `
-      <div class="fd-move-group">
-        <span class="fd-move-name">${data.moveName}</span>
-        <span class="fd-outcome outcome-${data.lastOutcome}">${outcomeLabel}</span>
-      </div>
-      <div class="fd-metrics">
-        <span class="fd-stat"><span class="fd-lbl">ST</span><b>${data.startup}F</b></span>
-        <span class="fd-stat"><span class="fd-lbl">ACT</span><b>${data.active}F</b></span>
-        <span class="fd-stat"><span class="fd-lbl">REC</span><b>${data.recovery}F</b></span>
-        <span class="fd-stat"><span class="fd-lbl">TOT</span><b>${data.totalFrames}F</b></span>
-      </div>
-      <div class="fd-adv-group">
-        <span class="fd-stat"><span class="fd-lbl">HIT</span><b class="${hitCls}">${data.onHitText}</b></span>
-        <span class="fd-stat"><span class="fd-lbl">BLK</span><b class="${blkCls}">${data.onBlockText}</b></span>
-      </div>
-    `;
+    return renderFrameDataStripMarkup(data);
   }
 
   public syncOverlaysAndControls(config: UiConfigSnapshot): void {
@@ -1814,6 +2023,7 @@ export class ArcadeHud {
 
   private renderCharacterSelect(config: UiConfigSnapshot): void {
     const base = import.meta.env.BASE_URL;
+    const selectedStage = getStageDef(config.stageId);
     const isArcade = config.mode === 'arcade';
     const isSurvival = config.mode === 'survival';
     const isSolo = isSoloMode(config.mode);
@@ -1911,7 +2121,10 @@ export class ArcadeHud {
               draggable="false"
             />
           </div>
-          <div class="cs-tile-name">${def.name}</div>
+          <div class="cs-tile-nameplate">
+            <div class="cs-tile-name">${def.name}</div>
+            <span class="cs-tile-archetype">${isBoss ? 'BOSS' : def.archetype}</span>
+          </div>
         </button>
       `;
     }).join('');
@@ -2049,7 +2262,10 @@ export class ArcadeHud {
           <section class="cs-upper">
             ${this.renderFighterInfoPanel(p1Def, 0, 'PLAYER 1', activeSlot === 0, config)}
 
-            <div class="cs-stage-showcase">
+            <div
+              class="cs-stage-showcase"
+              style="--cs-stage-bg: url('${base}${selectedStage.imageFile}?v=${SPRITE_ASSET_VERSION}'); --cs-stage-accent: ${selectedStage.accentColor};"
+            >
               <div
                 class="cs-fighter-stage p1 ${activeSlot === 0 ? 'active-slot' : ''}"
                 data-cs-slot="0"
@@ -2191,68 +2407,7 @@ export class ArcadeHud {
     config: UiConfigSnapshot,
     opts: { showLayout: boolean },
   ): string {
-    const musicPct = Math.round(config.musicVolume * 100);
-    const sfxPct = Math.round(config.sfxVolume * 100);
-    const layoutHtml = opts.showLayout
-      ? `
-        <div class="pause-settings-row layout-row">
-          <span class="settings-row-label">1P KEYS</span>
-          <button type="button" class="util-btn active settings-toggle-btn settings-layout-btn" data-settings-action="layout">
-            ${config.layout === 'standard' ? 'WASD + JKL' : 'ARROWS + ZXC'}
-          </button>
-        </div>
-      `
-      : '';
-
-    return `
-      <div class="pause-audio-settings" role="group" aria-label="Audio Settings">
-        <div class="pause-settings-row">
-          <button
-            type="button"
-            class="util-btn settings-toggle-btn ${config.bgmEnabled ? 'active' : 'muted'}"
-            data-settings-action="bgm"
-            data-vol-control="music"
-          >
-            ${config.bgmEnabled ? 'MUSIC' : 'MUTE'}
-          </button>
-          <input
-            type="range"
-            id="pause-music-vol"
-            class="vol-slider"
-            data-vol-slider="music"
-            min="0"
-            max="100"
-            step="5"
-            value="${musicPct}"
-            aria-label="Music Volume"
-          />
-          <span class="vol-pct" data-vol-pct="music">${musicPct}%</span>
-        </div>
-        <div class="pause-settings-row">
-          <button
-            type="button"
-            class="util-btn settings-toggle-btn ${config.sfxEnabled ? 'active' : 'muted'}"
-            data-settings-action="sfx"
-            data-vol-control="sfx"
-          >
-            ${config.sfxEnabled ? 'SFX' : 'MUTE'}
-          </button>
-          <input
-            type="range"
-            id="pause-sfx-vol"
-            class="vol-slider"
-            data-vol-slider="sfx"
-            min="0"
-            max="100"
-            step="5"
-            value="${sfxPct}"
-            aria-label="Sound Effects Volume"
-          />
-          <span class="vol-pct" data-vol-pct="sfx">${sfxPct}%</span>
-        </div>
-        ${layoutHtml}
-      </div>
-    `;
+    return renderAudioSettingsMarkup(config, opts);
   }
 
   private bindAudioSettingsPanel(root: HTMLElement): void {
@@ -2270,6 +2425,7 @@ export class ArcadeHud {
     const musicPctEl = root.querySelector<HTMLElement>('[data-vol-pct="music"]');
     musicSlider?.addEventListener('input', () => {
       const pct = Number(musicSlider.value);
+      syncVolumeSliderVisual(musicSlider, pct);
       if (musicPctEl) musicPctEl.textContent = `${pct}%`;
       this.cb.onSetMusicVolume(pct / 100);
     });
@@ -2278,6 +2434,7 @@ export class ArcadeHud {
     const sfxPctEl = root.querySelector<HTMLElement>('[data-vol-pct="sfx"]');
     sfxSlider?.addEventListener('input', () => {
       const pct = Number(sfxSlider.value);
+      syncVolumeSliderVisual(sfxSlider, pct);
       if (sfxPctEl) sfxPctEl.textContent = `${pct}%`;
       this.cb.onSetSfxVolume(pct / 100);
     });

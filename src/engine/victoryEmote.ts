@@ -629,6 +629,80 @@ function drawPixelStar(
   ctx.restore();
 }
 
+function drawFeatheredPlasmaPlume(
+  ctx: CanvasRenderingContext2D,
+  height: number,
+  halfWidth: number,
+  time: number,
+  intensity: number,
+  coreRgba: string,
+  midRgba: string,
+  outerRgba: string,
+  tongueColorA: string,
+  tongueColorB: string,
+  tongueCount: number,
+): void {
+  if (height <= 4 || halfWidth <= 4 || intensity <= 0.01) return;
+
+  // 1. Soft radial-masked elliptical plasma halo (dissolves cleanly in all directions, zero box edges)
+  ctx.save();
+  const haloCenterY = -height * 0.48;
+  const rx = halfWidth * 1.18;
+  const ry = height * 0.56;
+  ctx.translate(0, haloCenterY);
+  ctx.scale(1, ry / Math.max(1, rx));
+  const radial = ctx.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
+  radial.addColorStop(0, coreRgba);
+  radial.addColorStop(0.52, midRgba);
+  radial.addColorStop(1, outerRgba);
+  ctx.globalAlpha = clamp(intensity, 0, 1);
+  ctx.fillStyle = radial;
+  ctx.beginPath();
+  ctx.arc(0, 0, rx, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Layered tapered plasma/flame tongues tapering to organic peaks around the silhouette
+  const plumeGrad = ctx.createLinearGradient(0, -14, 0, -height);
+  plumeGrad.addColorStop(0, outerRgba);
+  plumeGrad.addColorStop(0.22, midRgba);
+  plumeGrad.addColorStop(0.65, coreRgba);
+  plumeGrad.addColorStop(1, outerRgba);
+
+  ctx.save();
+  ctx.fillStyle = plumeGrad;
+  for (let i = 0; i < tongueCount; i++) {
+    const u = tongueCount > 1 ? i / (tongueCount - 1) - 0.5 : 0;
+    const baseX = u * halfWidth * 1.12;
+    const sway = Math.sin(time * 1.45 + i * 1.55) * 9;
+    const tipY = -height * (0.72 + (1 - Math.abs(u) * 1.2) * 0.28 + Math.sin(time * 1.8 + i) * 0.05);
+    const w = halfWidth * (0.28 - Math.abs(u) * 0.08);
+    ctx.globalAlpha = clamp((0.52 + (1 - Math.abs(u)) * 0.28) * intensity, 0, 1);
+    ctx.beginPath();
+    ctx.moveTo(baseX, -10);
+    ctx.lineTo(baseX - w, tipY * 0.42);
+    ctx.lineTo(baseX + sway, tipY);
+    ctx.lineTo(baseX + w, tipY * 0.42);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner bright core ribbon on central tongues
+    if (Math.abs(u) <= 0.34) {
+      ctx.fillStyle = i % 2 === 0 ? tongueColorA : tongueColorB;
+      ctx.globalAlpha = clamp(0.22 * intensity, 0, 1);
+      ctx.beginPath();
+      ctx.moveTo(baseX, -16);
+      ctx.lineTo(baseX - w * 0.45, tipY * 0.46);
+      ctx.lineTo(baseX + sway * 0.85, tipY * 0.88);
+      ctx.lineTo(baseX + w * 0.45, tipY * 0.46);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = plumeGrad;
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * Deterministic Canvas2D victory celebration VFX drawn in fighter-local space
  * (origin = fighter ground anchor (x, y), +X = facing direction, -Y = up).
@@ -650,16 +724,23 @@ export function drawVictoryEmoteVfx(
 
   switch (fighterId) {
     case 'kael': {
-      // Blazing fist-pump flame pillar + rising embers
+      // Blazing fist-pump feathered flame plume + rising embers
       if (layer === 'back') {
         const burst = f >= 18 && f <= 40 ? Math.sin(((f - 18) / 22) * Math.PI) : 0;
         const pillarH = 148 + burst * 54 + Math.sin(t * 1.9) * 14;
-        const grad = ctx.createLinearGradient(0, 0, 0, -pillarH);
-        grad.addColorStop(0, 'rgba(255, 92, 24, 0.42)');
-        grad.addColorStop(0.5, 'rgba(255, 178, 36, 0.28)');
-        grad.addColorStop(1, 'rgba(255, 240, 120, 0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(-44 - burst * 18, -pillarH, 88 + burst * 36, pillarH);
+        drawFeatheredPlasmaPlume(
+          ctx,
+          pillarH,
+          44 + burst * 16,
+          t,
+          Math.max(0.55, intensity),
+          'rgba(255, 178, 36, 0.36)',
+          'rgba(255, 92, 24, 0.24)',
+          'rgba(255, 240, 120, 0)',
+          '#ffd54f',
+          '#ff6a00',
+          5,
+        );
 
         // Rising flame tongues
         for (let i = 0; i < 6; i++) {
@@ -971,16 +1052,23 @@ export function drawVictoryEmoteVfx(
     }
 
     case 'volt': {
-      // Back cyan/green Tesla arc pillars + front crackling electric sparks orbiting raised fist
+      // Back feathered cyan/green Tesla plasma cones + front crackling electric sparks orbiting raised fist
       if (layer === 'back') {
         const surge = f >= 14 && f <= 38 ? Math.sin(((f - 14) / 24) * Math.PI) : 0;
         const pillarH = 154 + surge * 52 + Math.sin(t * 2.1) * 12;
-        const grad = ctx.createLinearGradient(0, 0, 0, -pillarH);
-        grad.addColorStop(0, 'rgba(0, 245, 212, 0.4)');
-        grad.addColorStop(0.55, 'rgba(57, 255, 20, 0.24)');
-        grad.addColorStop(1, 'rgba(165, 243, 252, 0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(-46 - surge * 16, -pillarH, 92 + surge * 32, pillarH);
+        drawFeatheredPlasmaPlume(
+          ctx,
+          pillarH,
+          44 + surge * 14,
+          t,
+          Math.max(0.55, intensity),
+          'rgba(0, 245, 212, 0.34)',
+          'rgba(57, 255, 20, 0.20)',
+          'rgba(165, 243, 252, 0)',
+          '#00f5d4',
+          '#39ff14',
+          5,
+        );
 
         // Twin vertical jagged Tesla arc bolts flanking VOLT
         const seed = Math.floor(f / 3);
@@ -1030,15 +1118,22 @@ export function drawVictoryEmoteVfx(
     }
 
     case 'hana': {
-      // Back aurora veil + pale-blue frost lotus ring beneath feet + front drifting ice petals
+      // Back feathered aurora plasma veil + pale-blue frost lotus ring beneath feet + front drifting ice petals
       if (layer === 'back') {
         const veilH = 166 + Math.sin(t * 1.1) * 10;
-        const grad = ctx.createLinearGradient(0, 0, 0, -veilH);
-        grad.addColorStop(0, 'rgba(125, 211, 252, 0.34)');
-        grad.addColorStop(0.55, 'rgba(192, 132, 252, 0.22)');
-        grad.addColorStop(1, 'rgba(224, 242, 254, 0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(-52, -veilH, 104, veilH);
+        drawFeatheredPlasmaPlume(
+          ctx,
+          veilH,
+          48,
+          t,
+          Math.max(0.55, intensity),
+          'rgba(125, 211, 252, 0.30)',
+          'rgba(192, 132, 252, 0.20)',
+          'rgba(224, 242, 254, 0)',
+          '#7dd3fc',
+          '#c084fc',
+          5,
+        );
 
         // Rotating pale-blue frost lotus seal beneath feet
         ctx.save();

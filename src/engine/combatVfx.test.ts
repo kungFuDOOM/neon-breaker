@@ -1,20 +1,26 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createChainBurst, drawChainBurst } from './chainVfx';
 import { createGameState } from './combat';
 import { PROJECTILE_LIGHTS } from './combatLighting';
-import { ArcadeRenderer } from './renderer';
+import { ROSTER_ORDER } from './fighters';
+import { ArcadeRenderer, MAX_GROUND_DECALS } from './renderer';
 import { GlowSpriteCache } from './renderUtil';
+import { STAGE_ORDER } from './stages';
 import {
   GROUND_Y,
+  MAX_SUPER_METER,
   STAGE_HEIGHT,
   STAGE_WIDTH,
   SUPER_FLASH_FRAMES,
+  type AfterimageGhost,
   type DustPuff,
+  type FighterId,
   type MoveStrength,
   type ProjectileState,
   type ProjectileVisualType,
+  type StageId,
   type VfxEventType,
 } from './types';
 
@@ -50,6 +56,9 @@ interface MockCtx {
   filterWrites: number;
   saveCount: number;
   restoreCount: number;
+  ellipseCount: number;
+  lineDashCalls: number[][];
+  translates: Array<readonly [number, number]>;
   ops: DrawOp[];
   save(): void;
   restore(): void;
@@ -124,6 +133,9 @@ function createMockCanvas(width = STAGE_WIDTH, height = STAGE_HEIGHT): MockCanva
     filterWrites: 0,
     saveCount: 0,
     restoreCount: 0,
+    ellipseCount: 0,
+    lineDashCalls: [],
+    translates: [],
     ops: [],
     save() {
       ctx.saveCount += 1;
@@ -143,6 +155,7 @@ function createMockCanvas(width = STAGE_WIDTH, height = STAGE_HEIGHT): MockCanva
     },
     translate(x, y) {
       assertFiniteNumbers('translate', [x, y]);
+      ctx.translates.push([x, y]);
     },
     scale(x, y) {
       assertFiniteNumbers('scale', [x, y]);
@@ -192,6 +205,7 @@ function createMockCanvas(width = STAGE_WIDTH, height = STAGE_HEIGHT): MockCanva
       assertFiniteNumbers('ellipse', [x, y, rx, ry, rot, s, e]);
       expect(rx).toBeGreaterThanOrEqual(0);
       expect(ry).toBeGreaterThanOrEqual(0);
+      ctx.ellipseCount += 1;
     },
     rect(...args) {
       assertFiniteNumbers('rect', args);
@@ -215,7 +229,9 @@ function createMockCanvas(width = STAGE_WIDTH, height = STAGE_HEIGHT): MockCanva
         strokeStyle: typeof ctx.strokeStyle === 'string' ? ctx.strokeStyle : '[object]',
       });
     },
-    setLineDash() {},
+    setLineDash(dash) {
+      ctx.lineDashCalls.push([...dash]);
+    },
     fillText(_text, x, y) {
       assertFiniteNumbers('fillText', [x, y]);
       ctx.ops.push({
@@ -587,5 +603,507 @@ describe('Unit 2 combat VFX: sparks, projectiles, dust, and screen effects', () 
     const chainVfxSrc = readFileSync(resolve(process.cwd(), 'src/engine/chainVfx.ts'), 'utf8');
     expect(rendererSrc).not.toMatch(/\bMath\.random\b/);
     expect(chainVfxSrc).not.toMatch(/\bMath\.random\b/);
+  });
+
+  it('keeps non-blob hit flash tint alpha strictly < 1.0 on impact peak and gates chromatic split on lite/calm', () => {
+    const { renderer, canvas } = setupRenderer();
+    const state = createGameState('kael', 'yumi', { skipIntro: true });
+    state.phase = 'fighting';
+    state.fighters[0].state = 'hitstun';
+    state.fighters[0].flashTimer = 8;
+
+    const internal = renderer as unknown as {
+      atmosphereFrame: { calm: boolean };
+      compactViewport: boolean;
+      hitFlashPeakFrames: [number, number];
+      lastHitStrength: MoveStrength;
+      sheets: Record<FighterId, Record<string, unknown>>;
+      createTintedFrame(
+        img: unknown,
+        frameIndex: number,
+        tintColor: string,
+        tintAlpha: number,
+      ): HTMLCanvasElement;
+      drawFighter(
+        ctx: CanvasRenderingContext2D,
+        fighter: (typeof state.fighters)[0],
+        s: typeof state,
+        mirrorMatch: boolean,
+        stageId: StageId,
+      ): void;
+    };
+
+    internal.sheets.kael.reactions = createMockCanvas(512, 128);
+    internal.sheets.kael.idle = createMockCanvas(512, 128);
+    internal.hitFlashPeakFrames = [2, 0];
+    internal.lastHitStrength = 'heavy';
+    internal.atmosphereFrame.calm = false;
+    internal.compactViewport = false;
+
+    const tintSpy = vi.spyOn(internal, 'createTintedFrame');
+    internal.drawFighter(
+      canvas.ctx as unknown as CanvasRenderingContext2D,
+      state.fighters[0],
+      state,
+      false,
+      'neon_rooftop',
+    );
+
+    expect(tintSpy).toHaveBeenCalled();
+    for (const call of tintSpy.mock.calls) {
+      const tintAlpha = call[3];
+      expect(tintAlpha, 'non-blob hit flash tint alpha must stay < 1.0').toBeLessThan(1.0);
+    }
+    // Desktop heavy peak impact includes cyan/crimson chromatic offset ghosts
+    const colorsDesktop = tintSpy.mock.calls.map((c) => c[2]);
+    expect(colorsDesktop).toContain('#00f0ff');
+    expect(colorsDesktop).toContain('#ff2a55');
+    expect(canvas.ctx.shadowBlurWrites).toBe(0);
+    expect(canvas.ctx.filterWrites).toBe(0);
+
+    // Compact/mobile lite mode skips chromatic offset ghosts while keeping < 1.0 hot flash
+    tintSpy.mockClear();
+    internal.compactViewport = true;
+    internal.drawFighter(
+      canvas.ctx as unknown as CanvasRenderingContext2D,
+      state.fighters[0],
+      state,
+      false,
+      'neon_rooftop',
+    );
+    const colorsLite = tintSpy.mock.calls.map((c) => c[2]);
+    expect(colorsLite).not.toContain('#00f0ff');
+    expect(colorsLite).not.toContain('#ff2a55');
+    expect(tintSpy.mock.calls.every((c) => c[3] < 1.0)).toBe(true);
+
+    // Stage 2 warm recoil tint stays smooth and <= 0.38
+    tintSpy.mockClear();
+    internal.hitFlashPeakFrames = [0, 0];
+    state.fighters[0].flashTimer = 4;
+    internal.drawFighter(
+      canvas.ctx as unknown as CanvasRenderingContext2D,
+      state.fighters[0],
+      state,
+      false,
+      'neon_rooftop',
+    );
+    expect(tintSpy).toHaveBeenCalled();
+    expect(tintSpy.mock.calls[0][3]).toBeLessThanOrEqual(0.38);
+  });
+
+  it('draws elemental hit sparks cleanly for all 10 fighters and projects floor shockwaves on grounded heavy hits', () => {
+    const { renderer, canvas } = setupRenderer();
+    const internal = renderer as unknown as {
+      atmosphereFrame: { calm: boolean };
+      compactViewport: boolean;
+      sparks: Array<{
+        type: VfxEventType | 'parry' | 'counter';
+        x: number;
+        y: number;
+        facing: 1 | -1;
+        strength: MoveStrength;
+        color: string;
+        label: string;
+        age: number;
+        maxAge: number;
+        seed: number;
+        fighterId?: FighterId;
+      }>;
+      drawSparks(ctx: CanvasRenderingContext2D): void;
+    };
+
+    expect(ROSTER_ORDER).toHaveLength(10);
+    for (const fighterId of ROSTER_ORDER) {
+      internal.atmosphereFrame.calm = false;
+      internal.compactViewport = false;
+      canvas.ctx.ops.length = 0;
+      canvas.ctx.ellipseCount = 0;
+      canvas.ctx.saveCount = 0;
+      canvas.ctx.restoreCount = 0;
+
+      internal.sparks = [
+        {
+          type: 'hitSpark',
+          x: 480,
+          y: GROUND_Y - 76,
+          facing: 1,
+          strength: 'heavy',
+          color: '#ff6a1a',
+          label: '',
+          age: 2,
+          maxAge: 16,
+          seed: 987654,
+          fighterId,
+        },
+      ];
+      internal.drawSparks(canvas.ctx as unknown as CanvasRenderingContext2D);
+      const desktopOps = canvas.ctx.ops.length;
+      expect(desktopOps, `${fighterId} elemental hitSpark ops`).toBeGreaterThan(0);
+      expect(canvas.ctx.ellipseCount, `${fighterId} grounded floor shockwave ellipse`).toBeGreaterThanOrEqual(1);
+      expect(canvas.ctx.saveCount).toBe(canvas.ctx.restoreCount);
+      expect(canvas.ctx.shadowBlurWrites).toBe(0);
+      expect(canvas.ctx.filterWrites).toBe(0);
+
+      // Lite/mobile mode scales down extra elemental shards cleanly
+      internal.compactViewport = true;
+      canvas.ctx.ops.length = 0;
+      internal.drawSparks(canvas.ctx as unknown as CanvasRenderingContext2D);
+      expect(canvas.ctx.ops.length).toBeGreaterThan(0);
+      expect(canvas.ctx.ops.length).toBeLessThan(desktopOps);
+    }
+  });
+
+  it('positions victory banners above standing fighter head clearance (y <= 140) and respects calm mode for letterbox & chromatic prism', () => {
+    const { renderer, canvas } = setupRenderer();
+    const state = createGameState('volt', 'kurogane', { skipIntro: true });
+    const internal = renderer as unknown as {
+      atmosphereFrame: { calm: boolean };
+      compactViewport: boolean;
+      chromaticAccentFrames: number;
+      drawAnnouncerBanner(ctx: CanvasRenderingContext2D, s: typeof state): void;
+      drawSuperCutInBanner(ctx: CanvasRenderingContext2D, s: typeof state): void;
+      drawArenaPolishOverlay(ctx: CanvasRenderingContext2D, s: typeof state): void;
+    };
+
+    // 1. Victory banners on both roundEnd and matchEnd clear standing fighter heads (y <= 140)
+    for (const phase of ['roundEnd', 'matchEnd'] as const) {
+      for (const subtext of ['', 'PERFECT!']) {
+        state.phase = phase;
+        state.banner = 'win';
+        state.bannerText = 'VOLT WINS';
+        state.bannerSubtext = subtext;
+        canvas.ctx.translates.length = 0;
+        internal.drawAnnouncerBanner(canvas.ctx as unknown as CanvasRenderingContext2D, state);
+        const bannerTranslate = canvas.ctx.translates[0];
+        expect(bannerTranslate, `${phase} subtext="${subtext}" translated`).toBeDefined();
+        expect(bannerTranslate[1], `${phase} subtext="${subtext}" clears fighter head`).toBeLessThanOrEqual(140);
+      }
+    }
+
+    // 2. Super cut-in letterbox bars respect calm mode (reduced height & alpha vs normal 34px bars)
+    state.phase = 'fighting';
+    state.superFlashFrames = SUPER_FLASH_FRAMES - 18;
+    state.superFlashOwner = 0;
+    state.superFlashMoveName = 'VOLT OVERDRIVE';
+
+    internal.atmosphereFrame.calm = false;
+    canvas.ctx.ops.length = 0;
+    internal.drawSuperCutInBanner(canvas.ctx as unknown as CanvasRenderingContext2D, state);
+    const normalBars = canvas.ctx.ops.filter(
+      (o) =>
+        o.op === 'fillRect' &&
+        o.fillStyle === '#04060e' &&
+        o.rect !== undefined &&
+        o.rect[2] === STAGE_WIDTH,
+    );
+    expect(normalBars.length).toBeGreaterThanOrEqual(2);
+    const normalBarH = normalBars[0].rect![3];
+    expect(normalBarH).toBe(34);
+
+    internal.atmosphereFrame.calm = true;
+    canvas.ctx.ops.length = 0;
+    internal.drawSuperCutInBanner(canvas.ctx as unknown as CanvasRenderingContext2D, state);
+    const calmBars = canvas.ctx.ops.filter(
+      (o) =>
+        o.op === 'fillRect' &&
+        o.fillStyle === '#04060e' &&
+        o.rect !== undefined &&
+        o.rect[2] === STAGE_WIDTH,
+    );
+    expect(calmBars.length).toBeGreaterThanOrEqual(2);
+    expect(calmBars[0].rect![3]).toBeLessThan(normalBarH);
+    expect(calmBars[0].alpha).toBeLessThan(normalBars[0].alpha);
+
+    // 3. Stage-tinted polish overlay + chromatic edge prism skips on compact/calm
+    state.superFlashFrames = 0;
+    internal.chromaticAccentFrames = 2;
+    internal.atmosphereFrame.calm = false;
+    internal.compactViewport = false;
+    canvas.ctx.ops.length = 0;
+    internal.drawArenaPolishOverlay(canvas.ctx as unknown as CanvasRenderingContext2D, state);
+    expect(canvas.ctx.ops.some((o) => o.fillStyle === '#00f5ff')).toBe(true);
+    expect(canvas.ctx.ops.some((o) => o.fillStyle === '#ff2a55')).toBe(true);
+
+    internal.compactViewport = true;
+    canvas.ctx.ops.length = 0;
+    internal.drawArenaPolishOverlay(canvas.ctx as unknown as CanvasRenderingContext2D, state);
+    expect(canvas.ctx.ops.some((o) => o.fillStyle === '#00f5ff')).toBe(false);
+    expect(canvas.ctx.ops.some((o) => o.fillStyle === '#ff2a55')).toBe(false);
+    expect(canvas.ctx.shadowBlurWrites).toBe(0);
+    expect(canvas.ctx.filterWrites).toBe(0);
+  });
+
+  it('bounds ground impact decals to MAX_GROUND_DECALS = 4, renders all decal kinds cleanly, and fades out over 55 frames', () => {
+    const { renderer, canvas } = setupRenderer();
+    const state = createGameState('kael', 'yumi', { skipIntro: true });
+    state.phase = 'fighting';
+
+    const internal = renderer as unknown as {
+      groundDecals: Array<{
+        active: boolean;
+        x: number;
+        y: number;
+        kind: 'scorch' | 'crack' | 'frost' | 'ripple';
+        age: number;
+        maxAge: number;
+      }>;
+      spawnGroundDecal(
+        x: number,
+        kind: 'scorch' | 'crack' | 'frost' | 'ripple',
+        color: string,
+        accentColor: string,
+        radiusX?: number,
+        maxAge?: number,
+      ): void;
+      drawGroundDecals(ctx: CanvasRenderingContext2D): void;
+    };
+
+    expect(MAX_GROUND_DECALS).toBe(4);
+    expect(internal.groundDecals).toHaveLength(4);
+
+    // Spawn 7 decals (exceeding pool capacity) — pool length stays strictly 4 with zero extra slots
+    const kinds = ['scorch', 'crack', 'frost', 'ripple'] as const;
+    for (let i = 0; i < 7; i++) {
+      internal.spawnGroundDecal(240 + i * 70, kinds[i % 4], '#ff7a24', '#ffd890', 58, 55);
+      // Advance 1 tick so oldest eviction is deterministic
+      for (const d of internal.groundDecals) {
+        if (d.active) d.age += 1;
+      }
+    }
+    expect(internal.groundDecals).toHaveLength(4);
+    expect(internal.groundDecals.filter((d) => d.active)).toHaveLength(4);
+
+    // Draw all 4 active decal kinds cleanly with zero shadowBlur/ctx.filter
+    canvas.ctx.ops.length = 0;
+    canvas.ctx.saveCount = 0;
+    canvas.ctx.restoreCount = 0;
+    internal.drawGroundDecals(canvas.ctx as unknown as CanvasRenderingContext2D);
+    expect(canvas.ctx.ops.length).toBeGreaterThan(0);
+    expect(canvas.ctx.saveCount).toBe(canvas.ctx.restoreCount);
+    expect(canvas.ctx.shadowBlurWrites).toBe(0);
+    expect(canvas.ctx.filterWrites).toBe(0);
+
+    // Advance 55 frames via renderer.ingestSimulationTick — every decal fades out and deactivates cleanly
+    for (let f = 0; f < 56; f++) {
+      renderer.ingestSimulationTick(state);
+    }
+    expect(internal.groundDecals.filter((d) => d.active)).toHaveLength(0);
+    canvas.ctx.ops.length = 0;
+    internal.drawGroundDecals(canvas.ctx as unknown as CanvasRenderingContext2D);
+    expect(canvas.ctx.ops).toHaveLength(0);
+  });
+
+  it('draws dual-tone translucent kinetic afterimages preserving applyBodyScale and using lighter composite on EX/burst-dash echoes', () => {
+    const { renderer, canvas } = setupRenderer();
+    const state = createGameState('kael', 'yumi', { skipIntro: true });
+    state.phase = 'fighting';
+
+    const internal = renderer as unknown as {
+      sheets: Record<FighterId, Record<string, unknown>>;
+      applyBodyScale(
+        ctx: CanvasRenderingContext2D,
+        fighterId: FighterId,
+        sheet: string,
+        frameIndex: number,
+      ): number;
+      createTintedFrame(
+        img: unknown,
+        frameIndex: number,
+        tintColor: string,
+        tintAlpha: number,
+      ): HTMLCanvasElement;
+      drawAfterimage(
+        ctx: CanvasRenderingContext2D,
+        entry: {
+          active: boolean;
+          owner: 0 | 1;
+          fighterId: FighterId;
+          sheet: 'attacks' | 'specials' | 'idle';
+          frameIndex: number;
+          x: number;
+          y: number;
+          facing: 1 | -1;
+          color: string;
+          trailColor: string;
+          isLuminous: boolean;
+          speedStretch: number;
+          alpha: number;
+          age: number;
+          maxAge: number;
+          skewX: number;
+          scaleX: number;
+          scaleY: number;
+          offsetY: number;
+          rotate: number;
+        },
+      ): void;
+      drawStateAfterimage(
+        ctx: CanvasRenderingContext2D,
+        ghost: AfterimageGhost,
+        s: typeof state,
+      ): void;
+    };
+
+    internal.sheets.kael.attacks = createMockCanvas(512, 128);
+    internal.sheets.kael.specials = createMockCanvas(512, 128);
+
+    const bodyScaleSpy = vi.spyOn(internal, 'applyBodyScale');
+    const tintSpy = vi.spyOn(internal, 'createTintedFrame');
+
+    // Leading ghost uses secondaryColor (#ffd166), translucent tint alpha in [0.52..0.68]
+    canvas.ctx.ops.length = 0;
+    internal.drawAfterimage(canvas.ctx as unknown as CanvasRenderingContext2D, {
+      active: true,
+      owner: 0,
+      fighterId: 'kael',
+      sheet: 'attacks',
+      frameIndex: 1,
+      x: 420,
+      y: GROUND_Y,
+      facing: 1,
+      color: '#ffd166',
+      trailColor: '#ff5a1f',
+      isLuminous: false,
+      speedStretch: 1.06,
+      alpha: 0.65,
+      age: 1,
+      maxAge: 10,
+      skewX: -0.1,
+      scaleX: 1,
+      scaleY: 1,
+      offsetY: 0,
+      rotate: 0,
+    });
+    expect(bodyScaleSpy).toHaveBeenCalledWith(expect.anything(), 'kael', 'attacks', 1);
+    expect(tintSpy).toHaveBeenLastCalledWith(expect.anything(), 1, '#ffd166', expect.any(Number));
+    const leadTintAlpha = tintSpy.mock.calls[0][3];
+    expect(leadTintAlpha).toBeGreaterThanOrEqual(0.52);
+    expect(leadTintAlpha).toBeLessThanOrEqual(0.68);
+    expect(canvas.ctx.ops[0]?.composite).toBe('source-over');
+
+    // Trailing luminous EX/burst-dash ghost shifts to trailColor (#ff5a1f) with 'lighter' composite
+    canvas.ctx.ops.length = 0;
+    internal.drawAfterimage(canvas.ctx as unknown as CanvasRenderingContext2D, {
+      active: true,
+      owner: 0,
+      fighterId: 'kael',
+      sheet: 'specials',
+      frameIndex: 0,
+      x: 390,
+      y: GROUND_Y,
+      facing: 1,
+      color: '#00f5ff',
+      trailColor: '#ffd700',
+      isLuminous: true,
+      speedStretch: 1.08,
+      alpha: 0.72,
+      age: 6,
+      maxAge: 10,
+      skewX: -0.14,
+      scaleX: 1,
+      scaleY: 1,
+      offsetY: 0,
+      rotate: 0,
+    });
+    expect(bodyScaleSpy).toHaveBeenCalledWith(expect.anything(), 'kael', 'specials', 0);
+    expect(tintSpy).toHaveBeenLastCalledWith(expect.anything(), 0, '#ffd700', expect.any(Number));
+    expect(canvas.ctx.ops[0]?.composite).toBe('lighter');
+
+    // State afterimage also preserves applyBodyScale and stays translucent (< 0.7 tint alpha)
+    bodyScaleSpy.mockClear();
+    tintSpy.mockClear();
+    internal.drawStateAfterimage(
+      canvas.ctx as unknown as CanvasRenderingContext2D,
+      {
+        fighterId: 'kael',
+        sheet: 'attacks',
+        frameIndex: 2,
+        x: 410,
+        y: GROUND_Y,
+        facing: 1,
+        alpha: 0.5,
+        color: '#ff5a1f',
+      },
+      state,
+    );
+    expect(bodyScaleSpy).toHaveBeenCalledWith(expect.anything(), 'kael', 'attacks', 2);
+    expect(tintSpy.mock.calls[0][3]).toBeGreaterThanOrEqual(0.52);
+    expect(tintSpy.mock.calls[0][3]).toBeLessThanOrEqual(0.68);
+  });
+
+  it('renders stage-reactive dust across all 10 stages, ground slip rings, and refined hasFullMeter rings hidden on ko/victory', () => {
+    const { renderer, canvas } = setupRenderer();
+    const state = createGameState('kael', 'yumi', { skipIntro: true });
+    state.phase = 'fighting';
+    state.fighters[0].superMeter = MAX_SUPER_METER;
+    state.fighters[0].state = 'idle';
+
+    const internal = renderer as unknown as {
+      drawDustPuffs(ctx: CanvasRenderingContext2D, puffs: DustPuff[], stageId?: StageId): void;
+      spawnSlipRing(
+        x: number,
+        facing: 1 | -1,
+        color: string,
+        accentColor: string,
+        maxRadiusX?: number,
+        maxAge?: number,
+        isDirectional?: boolean,
+      ): void;
+      drawSlipRings(ctx: CanvasRenderingContext2D): void;
+      drawFighterShadowAndReflection(
+        ctx: CanvasRenderingContext2D,
+        fighter: (typeof state.fighters)[0],
+        s: typeof state,
+        stageId: StageId,
+      ): void;
+    };
+
+    // 1. Stage-reactive dust across all 10 stages
+    for (const stageId of STAGE_ORDER) {
+      canvas.ctx.ops.length = 0;
+      internal.drawDustPuffs(
+        canvas.ctx as unknown as CanvasRenderingContext2D,
+        [{ id: 3, x: 440, y: GROUND_Y - 3, vx: -1, vy: -0.5, radius: 9, alpha: 0.7, life: 9, maxLife: 12 }],
+        stageId,
+      );
+      expect(canvas.ctx.ops.length, `${stageId} dust ops`).toBeGreaterThan(4);
+      expect(canvas.ctx.shadowBlurWrites).toBe(0);
+      expect(canvas.ctx.filterWrites).toBe(0);
+    }
+
+    // 2. Ground landing/dash slip ring draws crisp perspective ellipses
+    canvas.ctx.ops.length = 0;
+    canvas.ctx.ellipseCount = 0;
+    internal.spawnSlipRing(480, 1, '#00f5ff', '#ffd700', 58, 14, true);
+    internal.drawSlipRings(canvas.ctx as unknown as CanvasRenderingContext2D);
+    expect(canvas.ctx.ellipseCount).toBeGreaterThanOrEqual(2);
+
+    // 3. Idle hasFullMeter draws dashed energy ring; hidden during ko and victory
+    canvas.ctx.ops.length = 0;
+    canvas.ctx.lineDashCalls.length = 0;
+    internal.drawFighterShadowAndReflection(
+      canvas.ctx as unknown as CanvasRenderingContext2D,
+      state.fighters[0],
+      state,
+      'neon_rooftop',
+    );
+    const idleStrokes = canvas.ctx.ops.filter((o) => o.op === 'stroke');
+    expect(idleStrokes.length).toBeGreaterThanOrEqual(2);
+    expect(canvas.ctx.lineDashCalls.some((d) => d.length > 0)).toBe(true);
+    // Must reset dash to [] after drawing
+    expect(canvas.ctx.lineDashCalls[canvas.ctx.lineDashCalls.length - 1]).toEqual([]);
+
+    for (const endState of ['ko', 'victory'] as const) {
+      state.fighters[0].state = endState;
+      canvas.ctx.ops.length = 0;
+      internal.drawFighterShadowAndReflection(
+        canvas.ctx as unknown as CanvasRenderingContext2D,
+        state.fighters[0],
+        state,
+        'neon_rooftop',
+      );
+      const endStrokes = canvas.ctx.ops.filter((o) => o.op === 'stroke');
+      expect(endStrokes.length, `hasFullMeter ring hidden during ${endState}`).toBe(0);
+    }
   });
 });

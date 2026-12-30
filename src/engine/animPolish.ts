@@ -31,6 +31,8 @@ export type StageParticleMode =
   | 'voltaic_sparks'
   | 'glacier_snow';
 
+export type StageDustStyle = 'wet' | 'ember' | 'ice' | 'electric';
+
 export interface StageAtmosphereProfile {
   /** Floor reflection sprite tint hex color (applied via offscreen source-atop). */
   reflectionTint: string;
@@ -50,6 +52,14 @@ export interface StageAtmosphereProfile {
   rimAlpha: number;
   /** Deep atmospheric tint used for subtle mid-ground fighter separation. */
   shadeTint: string;
+  /** Stage-reactive ground dust cloud base fill hex color. */
+  dustBaseColor: string;
+  /** Stage-reactive ground dust underside shade hex color. */
+  dustShadeColor: string;
+  /** Stage-reactive ground dust highlight & spray/ember accent hex color. */
+  dustAccentColor: string;
+  /** Stage-reactive ground dust visual behavior (wet spray, ember ash, ice powder, electric). */
+  dustStyle: StageDustStyle;
   /** Atmospheric particle motion mode. */
   particleMode: StageParticleMode;
   /** Horizontal drift multiplier for ambient particles. */
@@ -504,6 +514,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     rimColor: '#5ceeff',
     rimAlpha: 0.22,
     shadeTint: '#0b1938',
+    dustBaseColor: '#88d8f8',
+    dustShadeColor: '#141c30',
+    dustAccentColor: '#d8f6ff',
+    dustStyle: 'wet',
     particleMode: 'rain',
     driftVx: -1.8,
     driftVy: 1,
@@ -519,6 +533,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     rimColor: '#ffc06b',
     rimAlpha: 0.24,
     shadeTint: '#261430',
+    dustBaseColor: '#e8b882',
+    dustShadeColor: '#24162c',
+    dustAccentColor: '#ffe6b8',
+    dustStyle: 'electric',
     particleMode: 'sunset_drift',
     driftVx: -0.65,
     driftVy: -0.45,
@@ -534,6 +552,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     rimColor: '#ffa84c',
     rimAlpha: 0.24,
     shadeTint: '#1f0c08',
+    dustBaseColor: '#d98856',
+    dustShadeColor: '#26120c',
+    dustAccentColor: '#ffd27a',
+    dustStyle: 'ember',
     particleMode: 'foundry_rise',
     driftVx: 0.12,
     driftVy: -1.15,
@@ -549,6 +571,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     rimColor: '#a6e9ff',
     rimAlpha: 0.22,
     shadeTint: '#111033',
+    dustBaseColor: '#b4c8ff',
+    dustShadeColor: '#16163a',
+    dustAccentColor: '#e6f4ff',
+    dustStyle: 'ice',
     particleMode: 'astral_drift',
     driftVx: 0.18,
     driftVy: -0.22,
@@ -564,6 +590,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     rimColor: '#6ef5c2',
     rimAlpha: 0.2,
     shadeTint: '#061a1c',
+    dustBaseColor: '#7be0be',
+    dustShadeColor: '#0e201e',
+    dustAccentColor: '#d4fff0',
+    dustStyle: 'wet',
     particleMode: 'rain',
     driftVx: -1.4,
     driftVy: 0.9,
@@ -579,6 +609,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     rimColor: '#ffd97d',
     rimAlpha: 0.23,
     shadeTint: '#1a0d24',
+    dustBaseColor: '#e6c086',
+    dustShadeColor: '#211328',
+    dustAccentColor: '#fff0c4',
+    dustStyle: 'electric',
     particleMode: 'bangkok_sparks',
     driftVx: -0.25,
     driftVy: -0.78,
@@ -594,6 +628,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     rimColor: '#ff526d',
     rimAlpha: 0.24,
     shadeTint: '#240710',
+    dustBaseColor: '#c96874',
+    dustShadeColor: '#260b14',
+    dustAccentColor: '#ff96a8',
+    dustStyle: 'ember',
     particleMode: 'citadel_ash',
     driftVx: -0.55,
     driftVy: 0.38,
@@ -609,6 +647,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     rimColor: '#48ffea',
     rimAlpha: 0.23,
     shadeTint: '#061c24',
+    dustBaseColor: '#66edd8',
+    dustShadeColor: '#0b2228',
+    dustAccentColor: '#c8fff5',
+    dustStyle: 'electric',
     particleMode: 'voltaic_sparks',
     driftVx: 0.15,
     driftVy: -0.95,
@@ -624,6 +666,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     rimColor: '#a5e4ff',
     rimAlpha: 0.22,
     shadeTint: '#0b1d38',
+    dustBaseColor: '#bae6fd',
+    dustShadeColor: '#112640',
+    dustAccentColor: '#eff9ff',
+    dustStyle: 'ice',
     particleMode: 'glacier_snow',
     driftVx: -0.42,
     driftVy: 0.55,
@@ -639,6 +685,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     rimColor: '#ffa864',
     rimAlpha: 0.22,
     shadeTint: '#1e101c',
+    dustBaseColor: '#e8b48c',
+    dustShadeColor: '#24141c',
+    dustAccentColor: '#ffe6c8',
+    dustStyle: 'wet',
     particleMode: 'rain',
     driftVx: -1.5,
     driftVy: 0.95,

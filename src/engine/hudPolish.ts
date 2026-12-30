@@ -135,3 +135,52 @@ export function clampLabelX(x: number, halfWidth: number, canvasWidth: number, m
   if (min > max) return canvasWidth / 2;
   return x < min ? min : x > max ? max : x;
 }
+
+export interface FrameTimelineSegments {
+  startupPct: number;
+  activePct: number;
+  recoveryPct: number;
+}
+
+/**
+ * Computes proportional Startup / Active / Recovery bar percentages for the Training Frame Data
+ * timeline. Always returns finite, non-negative percentages that never produce NaN.
+ */
+export function computeFrameTimelineSegments(
+  startup: number,
+  active: number,
+  recovery: number,
+): FrameTimelineSegments {
+  const s = Number.isFinite(startup) && startup > 0 ? startup : 0;
+  const a = Number.isFinite(active) && active > 0 ? active : 0;
+  const r = Number.isFinite(recovery) && recovery > 0 ? recovery : 0;
+  const total = s + a + r;
+  if (total <= 0) {
+    return { startupPct: 0, activePct: 0, recoveryPct: 0 };
+  }
+  const startupPct = Math.round((s / total) * 10000) / 100;
+  const activePct = Math.round((a / total) * 10000) / 100;
+  const recoveryPct = Math.max(0, Math.round((100 - startupPct - activePct) * 100) / 100);
+  return { startupPct, activePct, recoveryPct };
+}
+
+/** Clamps a 0..100 slider percentage into a clean CSS percentage string (e.g. "65%"). */
+export function formatSliderPct(pct: number): string {
+  if (!Number.isFinite(pct)) return '0%';
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  return `${clamped}%`;
+}
+
+export interface SliderStyleTarget {
+  value: string;
+  style: { setProperty(name: string, value: string): void };
+}
+
+/** Syncs both an input slider's numeric value and its `--slider-pct` CSS custom property. */
+export function syncVolumeSliderVisual(slider: SliderStyleTarget, pct: number): string {
+  const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(100, Math.round(pct))) : 0;
+  const formatted = `${clamped}%`;
+  slider.value = String(clamped);
+  slider.style.setProperty('--slider-pct', formatted);
+  return formatted;
+}

@@ -1,15 +1,28 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ROSTER_ORDER } from './fighters';
 import {
   calloutPopScale,
   canvasTextScale,
   clampLabelX,
   COMBO_PUNCH_FRAMES,
   comboPunchScale,
+  computeFrameTimelineSegments,
   createDamageTrail,
+  formatSliderPct,
   isEmphasizedCallout,
   resetDamageTrail,
   stepDamageTrail,
+  syncVolumeSliderVisual,
 } from './hudPolish';
+import { computeMoveFrameData } from './trainingData';
+import type { MoveId } from './types';
+import {
+  formatComboTrialInputHint,
+  renderAudioSettingsMarkup,
+  renderFrameDataStripMarkup,
+} from '../ui/hud';
 
 function drain(hz: number, seconds: number): number {
   const trail = createDamageTrail();
@@ -103,5 +116,165 @@ describe('text layout', () => {
     expect(clampLabelX(955, 90, 960)).toBe(860);
     expect(clampLabelX(480, 90, 960)).toBe(480);
     expect(clampLabelX(10, 600, 960)).toBe(480);
+  });
+});
+
+describe('Unit 3 HUD polish: frame timeline, hidden overlay rules, sliders & trials', () => {
+  it('computes finite, non-negative Startup/Active/Recovery timeline percentages for all moves and edge cases', () => {
+    const sampleMoves: MoveId[] = ['light', 'heavy', 'sweep', 'special1', 'special2', 'throw', 'super'];
+    for (const fighterId of ROSTER_ORDER) {
+      for (const moveId of sampleMoves) {
+        const fd = computeMoveFrameData(fighterId, moveId, 'hit');
+        const seg = computeFrameTimelineSegments(fd.startup, fd.active, fd.recovery);
+        expect(Number.isFinite(seg.startupPct)).toBe(true);
+        expect(Number.isFinite(seg.activePct)).toBe(true);
+        expect(Number.isFinite(seg.recoveryPct)).toBe(true);
+        expect(seg.startupPct).toBeGreaterThanOrEqual(0);
+        expect(seg.activePct).toBeGreaterThanOrEqual(0);
+        expect(seg.recoveryPct).toBeGreaterThanOrEqual(0);
+        expect(seg.startupPct + seg.activePct + seg.recoveryPct).toBeCloseTo(100, 1);
+
+        const html = renderFrameDataStripMarkup(fd);
+        expect(html).toContain('fd-timeline');
+        expect(html).toContain('fd-seg-st');
+        expect(html).toContain('fd-seg-act');
+        expect(html).toContain('fd-seg-rec');
+        expect(html).not.toContain('NaN');
+        expect(html).not.toMatch(/width:\s*-/);
+      }
+    }
+
+    // Degenerate / invalid frame counts never yield NaN or negative percentages
+    expect(computeFrameTimelineSegments(0, 0, 0)).toEqual({
+      startupPct: 0,
+      activePct: 0,
+      recoveryPct: 0,
+    });
+    expect(computeFrameTimelineSegments(-5, Number.NaN, Number.POSITIVE_INFINITY)).toEqual({
+      startupPct: 0,
+      activePct: 0,
+      recoveryPct: 0,
+    });
+
+    const standbyHtml = renderFrameDataStripMarkup(null);
+    expect(standbyHtml).toContain('FRAME DATA');
+    expect(standbyHtml).not.toContain('fd-timeline');
+  });
+
+  it('keeps .hud-tutorial-banner.hidden and all training HUD overlay .hidden rules displaying none in src/style.css', () => {
+    const cssPath = resolve(process.cwd(), 'src/style.css');
+    const css = readFileSync(cssPath, 'utf8');
+
+    const requiredHiddenSelectors = [
+      '.hud-tutorial-banner.hidden',
+      '.hud-training-bar.hidden',
+      '.training-input-tape.hidden',
+      '.training-trials-panel.hidden',
+      '.training-frame-data.hidden',
+    ];
+
+    for (const sel of requiredHiddenSelectors) {
+      const escaped = sel.replace(/\./g, '\\.');
+      const re = new RegExp(`${escaped}\\s*\\{[^}]*display:\\s*none`, 's');
+      expect(css, `${sel} must set display: none`).toMatch(re);
+    }
+
+    // Fight HUD overlays must never use backdrop-filter: blur(...)
+    const hudOverlayRules = [
+      '.hud-tutorial-banner',
+      '.hud-training-bar',
+      '.training-input-tape',
+      '.training-trials-panel',
+      '.training-frame-data',
+    ];
+    for (const sel of hudOverlayRules) {
+      const escaped = sel.replace(/\./g, '\\.');
+      const re = new RegExp(`${escaped}\\s*\\{[^}]*backdrop-filter`, 's');
+      expect(css, `${sel} must not use backdrop-filter`).not.toMatch(re);
+    }
+  });
+
+  it('formats and syncs volume slider --slider-pct cleanly across renders and updates', () => {
+    expect(formatSliderPct(0)).toBe('0%');
+    expect(formatSliderPct(65.4)).toBe('65%');
+    expect(formatSliderPct(100)).toBe('100%');
+    expect(formatSliderPct(-15)).toBe('0%');
+    expect(formatSliderPct(150)).toBe('100%');
+    expect(formatSliderPct(Number.NaN)).toBe('0%');
+
+    const props = new Map<string, string>();
+    const fakeSlider = {
+      value: '100',
+      style: {
+        setProperty: (name: string, value: string) => {
+          props.set(name, value);
+        },
+      },
+    };
+
+    expect(syncVolumeSliderVisual(fakeSlider, 45)).toBe('45%');
+    expect(fakeSlider.value).toBe('45');
+    expect(props.get('--slider-pct')).toBe('45%');
+
+    expect(syncVolumeSliderVisual(fakeSlider, 130)).toBe('100%');
+    expect(fakeSlider.value).toBe('100');
+    expect(props.get('--slider-pct')).toBe('100%');
+
+    expect(syncVolumeSliderVisual(fakeSlider, -10)).toBe('0%');
+    expect(fakeSlider.value).toBe('0');
+    expect(props.get('--slider-pct')).toBe('0%');
+
+    const html = renderAudioSettingsMarkup(
+      {
+        bgmEnabled: true,
+        sfxEnabled: false,
+        musicVolume: 0.8,
+        sfxVolume: 0.35,
+        layout: 'standard',
+      },
+      { showLayout: true },
+    );
+    expect(html).toContain('AUDIO MIXER');
+    expect(html).toContain('CONTROLS');
+    expect(html).toContain('--slider-pct: 80%');
+    expect(html).toContain('--slider-pct: 35%');
+    expect(html).toContain('vol-slider is-muted');
+    expect(html).toContain('<kbd>WASD</kbd>');
+  });
+
+  it('maps Combo Trial input hints cleanly per active device without em/en dashes', () => {
+    const dashRe = /[\u2013\u2014]/;
+    const kbStd = formatComboTrialInputHint('special1', 'B', {
+      device: 'keyboard',
+      layout: 'standard',
+      mode: 'training',
+      player: 0,
+    });
+    const kbCls = formatComboTrialInputHint('super', 'RT', {
+      device: 'keyboard',
+      layout: 'classic',
+      mode: 'training',
+      player: 0,
+    });
+    const pad = formatComboTrialInputHint('special2', 'RB', {
+      device: 'gamepad',
+      layout: 'standard',
+      mode: 'training',
+      player: 0,
+    });
+    const touch = formatComboTrialInputHint('exFollowup', 'LT', {
+      device: 'touch',
+      layout: 'standard',
+      mode: 'training',
+      player: 0,
+    });
+
+    expect(kbStd).toBe('U');
+    expect(kbCls).toBe('D');
+    expect(pad).toBe('RB');
+    expect(touch).toBe('Y+B');
+    for (const s of [kbStd, kbCls, pad, touch]) {
+      expect(s).not.toMatch(dashRe);
+    }
   });
 });
