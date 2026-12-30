@@ -103,6 +103,29 @@ describe('victoryEmote - 10 unique fighter celebrations & knockdown frame mappin
     expect(sampleVictoryEmote('nyx', 45).offsetY).toBeLessThan(-10);
   });
 
+  it('renders all 10 victory emotes across frames 0..60 without hard rectangular pillar blits for kael, volt, or hana', () => {
+    for (const fighterId of ROSTER_ORDER) {
+      const ctx = createMockCtx();
+      const fillRectSpy = ctx.fillRect as unknown as ReturnType<typeof vi.fn>;
+      for (let frame = 0; frame <= 60; frame += 2) {
+        const sample = sampleVictoryEmote(fighterId, frame);
+        drawVictoryEmoteVfx(ctx, fighterId, frame, 'back', sample);
+        drawVictoryEmoteVfx(ctx, fighterId, frame, 'front', sample);
+      }
+      if (fighterId === 'kael' || fighterId === 'volt' || fighterId === 'hana') {
+        const hardPillarRect = fillRectSpy.mock.calls.some((args) => {
+          const w = Number(args[2]);
+          const h = Number(args[3]);
+          return w >= 40 || h >= 40;
+        });
+        expect(
+          hardPillarRect,
+          `${fighterId} victory back VFX must use feathered plasma plumes rather than hard rectangular pillar blits`,
+        ).toBe(false);
+      }
+    }
+  });
+
   it('hides the duplicate background match-end announcer banner when the match-end modal is open', () => {
     const state = createGameState('kael', 'yumi', { skipIntro: true });
     state.phase = 'matchEnd';

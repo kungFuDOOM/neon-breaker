@@ -195,7 +195,9 @@ describe('animPolish', () => {
   });
 
   describe('STAGE_ATMOSPHERE_PROFILES', () => {
-    it('covers all 10 stages with valid reflection tints, directional key lighting, and particle modes', () => {
+    it('covers all 10 stages with valid reflection tints, directional key lighting, dust palettes, and particle modes', () => {
+      const hexRe = /^#[0-9a-fA-F]{6}$/;
+      const validDustStyles = ['wet', 'ember', 'ice', 'electric'];
       expect(STAGE_ORDER.length).toBe(10);
       for (const stageId of STAGE_ORDER) {
         const profile = getStageAtmosphereProfile(stageId);
@@ -209,6 +211,10 @@ describe('animPolish', () => {
         expect(profile.rimAlpha).toBeGreaterThanOrEqual(0.16);
         expect(profile.rimAlpha).toBeLessThanOrEqual(0.28);
         expect(profile.shadeTint.startsWith('#')).toBe(true);
+        expect(profile.dustBaseColor).toMatch(hexRe);
+        expect(profile.dustShadeColor).toMatch(hexRe);
+        expect(profile.dustAccentColor).toMatch(hexRe);
+        expect(validDustStyles).toContain(profile.dustStyle);
       }
     });
   });

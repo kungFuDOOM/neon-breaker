@@ -44,6 +44,35 @@ const KYOTO_ALLEY_SIGNS: ReadonlyArray<readonly [number, number, number, number,
   [282, 198, 26, 44, '#6ad8ff'],
   [766, 308, 22, 42, '#d8a6ff'],
 ];
+const ROOFTOP_RIPPLE_COLORS: readonly string[] = ['#00e5ff', '#d14dff', '#ff4fb0'];
+const ASTRAL_PILLARS: ReadonlyArray<readonly [number, number]> = [
+  [165, 290],
+  [1122, 290],
+];
+const SHRINE_LANTERN_HALOS: ReadonlyArray<readonly [number, number, string]> = [
+  [76, 366, '#3cf0a0'],
+  [376, 366, '#ff9a4a'],
+  [901, 366, '#3cf0a0'],
+  [1205, 366, '#ff9a4a'],
+];
+const BANGKOK_OUTER_LANTERNS: ReadonlyArray<readonly [number, number]> = [
+  [98, 247],
+  [229, 287],
+  [1047, 287],
+  [1183, 247],
+];
+const CITADEL_SPIRES: ReadonlyArray<readonly [number, number]> = [
+  [147, 224],
+  [286, 182],
+  [994, 182],
+  [1128, 198],
+];
+const KYOTO_OUTER_LANTERNS: ReadonlyArray<readonly [number, number]> = [
+  [170, 278],
+  [280, 290],
+  [1046, 304],
+  [1186, 272],
+];
 
 /** Where the backdrop art landed in world space this frame (uniform scale). */
 export interface ArtTransform {
@@ -67,6 +96,8 @@ export interface AtmosphereFrame {
   lightning: number;
   /** Reduced-motion mode: no strobes, fewer particles. */
   calm: boolean;
+  /** Compact/mobile lite mode: trims heavier foreground glints and landmarks to sustain 60fps. */
+  lite?: boolean;
 }
 
 /** A glow over a lamp, sign, moon or furnace painted in the art. */
@@ -605,6 +636,7 @@ export class StageAtmosphere {
     const span = width + 360;
     const leftEdge = f.left - 180;
     const sway = Math.sin(f.tick * (f.calm ? 0.012 : 0.024));
+    const lite = Boolean(f.calm || f.lite);
 
     ctx.save();
     switch (stageId) {
@@ -614,14 +646,15 @@ export class StageAtmosphere {
         ctx.globalCompositeOperation = 'lighter';
         const colors =
           stageId === 'neon_rooftop' ? ROOFTOP_BOKEH_COLORS : KYOTO_BOKEH_COLORS;
-        for (let i = 0; i < 6; i++) {
+        const bokehCount = lite ? 3 : 6;
+        for (let i = 0; i < bokehCount; i++) {
           const bx = wrapX(leftEdge + hash01(i * 11 + 3) * span + shift, leftEdge, leftEdge + span);
           const by = GROUND_Y + 42 + (i % 3) * 8;
           const pulse = 0.72 + 0.28 * Math.sin(f.tick * 0.04 + i * 1.9);
           drawGlow(ctx, this.glows.soft(colors[i % colors.length]), bx, by, 44 + (i % 2) * 18, 14, 0.11 * pulse);
         }
         // Subtle foreground rain splash glints along the very front stone kerb
-        if (!f.calm) {
+        if (!lite) {
           ctx.fillStyle = stageId === 'neon_rooftop' ? '#9be8ff' : '#ffd4a6';
           for (let i = 0; i < 4; i++) {
             const phase = (f.tick + i * 19) % 44;
@@ -632,6 +665,16 @@ export class StageAtmosphere {
             ctx.globalAlpha = (1 - phase / 6) * 0.34;
             ctx.fillRect(sx - 2 - phase, sy - phase, 2, 2);
             ctx.fillRect(sx + 1 + phase, sy - phase, 2, 2);
+          }
+          // Crisp wet-cobble horizontal neon shimmer streaks along the bottom kerb
+          for (let i = 0; i < 4; i++) {
+            const rx = Math.round(wrapX(leftEdge + hash01(i * 23 + 5) * span + shift * 0.85, leftEdge, leftEdge + span));
+            const ry = GROUND_Y + 38 + (i % 3) * 6;
+            const rw = 22 + (i % 2) * 14;
+            const sh = 0.5 + 0.5 * Math.sin(f.tick * 0.08 + i * 2.1);
+            ctx.fillStyle = colors[i % colors.length];
+            ctx.globalAlpha = 0.16 + sh * 0.14;
+            ctx.fillRect(rx, ry, rw, 2);
           }
         }
         break;
@@ -652,11 +695,22 @@ export class StageAtmosphere {
           const gx = wrapX(leftEdge + (i * 0.34 + 0.12) * span + shift, leftEdge, leftEdge + span);
           drawGlow(ctx, this.glows.soft('#ffb347'), gx, GROUND_Y + 52, 92, 16, 0.11);
         }
+        // Subtle safety-strip amber chevron glints strictly below the feet
+        if (!lite) {
+          ctx.fillStyle = '#ffbe55';
+          for (let i = 0; i < 5; i++) {
+            const cx = Math.round(wrapX(i * 210 + shift * 0.75 + f.tick * 0.8, leftEdge, leftEdge + span));
+            const pulse = 0.5 + 0.5 * Math.sin(f.tick * 0.07 - i * 1.1);
+            ctx.globalAlpha = 0.14 + pulse * 0.14;
+            ctx.fillRect(cx, GROUND_Y + 44, 14, 2);
+            ctx.fillRect(cx + 4, GROUND_Y + 47, 10, 2);
+          }
+        }
         break;
       }
 
       case 'ironclad_foundry': {
-        // Dark steel girder brackets tucked in extreme top corners + forge heat bokeh along bottom edge
+        // Dark steel girder brackets tucked in extreme top corners + gentle swaying overhead chains/hooks
         ctx.fillStyle = '#080506';
         ctx.globalAlpha = 0.36;
         ctx.beginPath();
@@ -672,8 +726,34 @@ export class StageAtmosphere {
         ctx.closePath();
         ctx.fill();
 
+        // Gentle swaying overhead chain & hook silhouettes in upper outer corners (strictly outside combat band)
+        ctx.strokeStyle = '#0a0607';
+        ctx.lineWidth = 3;
+        ctx.globalAlpha = 0.42;
+        for (let side = -1; side <= 1; side += 2) {
+          const anchorX = side < 0 ? f.left + 44 + shift * 0.2 : f.right - 44 + shift * 0.2;
+          const chainLen = side < 0 ? 84 : 74;
+          const tipX = anchorX + sway * (side < 0 ? 7 : -6);
+          ctx.beginPath();
+          ctx.moveTo(Math.round(anchorX), -6);
+          ctx.lineTo(Math.round(tipX), chainLen);
+          ctx.stroke();
+          // Compact industrial link ticks & J-hook silhouette
+          const links = lite ? 3 : 5;
+          for (let l = 1; l <= links; l++) {
+            const t = l / (links + 1);
+            const lx = Math.round(anchorX + (tipX - anchorX) * t);
+            const ly = Math.round(-6 + (chainLen + 6) * t);
+            ctx.fillRect(lx - 3, ly - 1, 6, 3);
+          }
+          ctx.beginPath();
+          ctx.arc(Math.round(tipX), chainLen + 7, 7, -Math.PI * 0.4, Math.PI * 1.15);
+          ctx.stroke();
+        }
+
         ctx.globalCompositeOperation = 'lighter';
-        for (let i = 0; i < 5; i++) {
+        const heatCount = lite ? 3 : 5;
+        for (let i = 0; i < heatCount; i++) {
           const bx = wrapX(leftEdge + hash01(i * 19 + 7) * span + shift, leftEdge, leftEdge + span);
           const pulse = 0.7 + 0.3 * Math.sin(f.tick * 0.06 + i * 2.3);
           drawGlow(ctx, this.glows.soft(i % 2 === 0 ? '#ff7a1e' : '#ffc04a'), bx, GROUND_Y + 50, 58, 16, 0.12 * pulse);
@@ -687,12 +767,25 @@ export class StageAtmosphere {
         ctx.globalCompositeOperation = 'lighter';
         const cA = stageId === 'astral_observatory' ? '#9ae8ff' : '#bae6fd';
         const cB = stageId === 'astral_observatory' ? '#c084fc' : '#a78bfa';
-        for (let i = 0; i < 6; i++) {
+        const count = lite ? 3 : 6;
+        for (let i = 0; i < count; i++) {
           const bx = wrapX(leftEdge + hash01(i * 13 + 9) * span + shift, leftEdge, leftEdge + span);
           const isTop = i < 2;
           const by = isTop ? 26 + i * 22 : GROUND_Y + 46 + (i % 2) * 8;
           const tw = 0.55 + 0.45 * Math.sin(f.tick * 0.05 + i * 2.1);
           drawGlow(ctx, this.glows.soft(i % 2 === 0 ? cA : cB), bx, by, isTop ? 30 : 48, isTop ? 14 : 13, 0.12 * tw);
+        }
+        // Frosted / astral crystalline facet glints tucked along extreme bottom apron
+        if (!lite) {
+          for (let i = 0; i < 4; i++) {
+            const fx = Math.round(wrapX(leftEdge + hash01(i * 29 + 4) * span + shift * 0.8, leftEdge, leftEdge + span));
+            const fy = GROUND_Y + 40 + (i % 2) * 10;
+            const tw = 0.5 + 0.5 * Math.sin(f.tick * 0.08 + i * 1.8);
+            ctx.fillStyle = i % 2 === 0 ? '#ffffff' : cA;
+            ctx.globalAlpha = 0.24 * tw;
+            ctx.fillRect(fx - 3, fy, 7, 1);
+            ctx.fillRect(fx, fy - 3, 1, 7);
+          }
         }
         break;
       }
@@ -721,6 +814,17 @@ export class StageAtmosphere {
           const gx = wrapX(leftEdge + (i * 0.26 + 0.1) * span + shift, leftEdge, leftEdge + span);
           drawGlow(ctx, this.glows.soft(i % 2 === 0 ? '#3cf0a0' : '#ff9a4a'), gx, GROUND_Y + 50, 56, 14, 0.09);
         }
+        // Subtle drifting shrine firefly glints strictly along bottom apron
+        if (!lite) {
+          for (let i = 0; i < 3; i++) {
+            const fx = Math.round(wrapX(leftEdge + (i * 0.31 + 0.15) * span + shift + Math.sin(f.tick * 0.03 + i * 2) * 18, leftEdge, leftEdge + span));
+            const fy = Math.round(GROUND_Y + 42 + Math.cos(f.tick * 0.04 + i * 1.7) * 6);
+            const blink = 0.5 + 0.5 * Math.sin(f.tick * 0.09 + i * 2.4);
+            ctx.fillStyle = i % 2 === 0 ? '#8affcf' : '#ffd494';
+            ctx.globalAlpha = 0.38 * blink;
+            ctx.fillRect(fx - 1, fy - 1, 3, 3);
+          }
+        }
         break;
       }
 
@@ -732,6 +836,16 @@ export class StageAtmosphere {
           const by = i < 2 ? 26 + i * 16 : GROUND_Y + 48 + (i % 2) * 8;
           const pulse = 0.72 + 0.28 * Math.sin(f.tick * 0.045 + i * 1.7);
           drawGlow(ctx, this.glows.soft(i % 2 === 0 ? '#ffe0a0' : '#ff4d6d'), bx, by, 54, 15, 0.11 * pulse);
+        }
+        // Crisp ring-apron marquee bulb chasers strictly along the bottom edge
+        if (!lite) {
+          for (let i = 0; i < 6; i++) {
+            const mx = Math.round(wrapX(i * 190 + shift * 0.8, leftEdge, leftEdge + span));
+            const wave = 0.5 + 0.5 * Math.sin(f.tick * 0.09 - i * 1.05);
+            ctx.fillStyle = i % 2 === 0 ? '#ffe0a0' : '#ff5272';
+            ctx.globalAlpha = 0.18 + wave * 0.22;
+            ctx.fillRect(mx - 4, GROUND_Y + 44, 8, 2);
+          }
         }
         break;
       }
@@ -756,16 +870,37 @@ export class StageAtmosphere {
           const gx = wrapX(leftEdge + (i * 0.27 + 0.1) * span + shift, leftEdge, leftEdge + span);
           drawGlow(ctx, this.glows.soft(i % 2 === 0 ? '#ff2a4d' : '#ff6a34'), gx, GROUND_Y + 50, 62, 15, 0.11);
         }
+        // Pulsing floor rune embers along extreme bottom rim
+        if (!lite) {
+          for (let i = 0; i < 4; i++) {
+            const rx = Math.round(wrapX(leftEdge + (i * 0.25 + 0.14) * span + shift * 0.85, leftEdge, leftEdge + span));
+            const pulse = 0.5 + 0.5 * Math.sin(f.tick * 0.065 + i * 1.9);
+            ctx.fillStyle = i % 2 === 0 ? '#ff4d6a' : '#ff9a52';
+            ctx.globalAlpha = 0.2 * pulse;
+            ctx.fillRect(rx - 6, GROUND_Y + 46, 12, 2);
+          }
+        }
         break;
       }
 
       case 'voltaic_turbine': {
-        // Cyan-emerald generator floor grate glow accents along the bottom edge
+        // Cyan-emerald generator floor-grate plasma vents pulsing subtly along the front apron
         ctx.globalCompositeOperation = 'lighter';
-        for (let i = 0; i < 5; i++) {
+        const ventCount = lite ? 3 : 5;
+        for (let i = 0; i < ventCount; i++) {
           const gx = wrapX(leftEdge + (i * 0.21 + 0.06) * span + shift, leftEdge, leftEdge + span);
           const pulse = 0.7 + 0.3 * Math.sin(f.tick * 0.06 + i * 1.6);
-          drawGlow(ctx, this.glows.soft(i % 2 === 0 ? '#00f5d4' : '#39ff14'), gx, GROUND_Y + 48, 56, 14, 0.11 * pulse);
+          const color = i % 2 === 0 ? '#00f5d4' : '#39ff14';
+          drawGlow(ctx, this.glows.soft(color), gx, GROUND_Y + 48, 56, 14, 0.11 * pulse);
+          // Crisp plasma floor-grate vent slats strictly below GROUND_Y + 34
+          ctx.fillStyle = color;
+          ctx.globalAlpha = (0.14 + pulse * 0.14) * (lite ? 0.7 : 1);
+          const vx = Math.round(gx - 18);
+          ctx.fillRect(vx, GROUND_Y + 38, 36, 2);
+          if (!lite) {
+            ctx.fillRect(vx + 4, GROUND_Y + 43, 28, 2);
+            ctx.fillRect(vx + 8, GROUND_Y + 48, 20, 2);
+          }
         }
         break;
       }
@@ -828,11 +963,28 @@ export class StageAtmosphere {
     const pulse = 0.5 + 0.5 * Math.sin(f.tick * 0.045);
     const sway = Math.sin(f.tick * 0.018);
     const cx = x + 640 * scale;
+    const lite = Boolean(f.calm || f.lite);
 
     switch (stageId) {
       case 'neon_rooftop': {
         // City light trapped in the rain haze over the skyline.
         drawGlow(ctx, this.glows.soft('#5a5cff'), cx, y + 330 * scale, 780 * scale, 110 * scale, 0.07 + pulse * 0.02);
+        // Distant gliding neon-lit skyline drone/blimp beacon cruising high above the combat corridor
+        const blimpU = (f.tick * (f.calm ? 0.0005 : 0.0014) + 0.18) % 1;
+        const blimpX = x + (80 + blimpU * 1120) * scale;
+        const blimpY = y + (78 + Math.sin(f.tick * 0.022) * 5) * scale;
+        drawGlow(ctx, this.glows.soft('#00e5ff'), blimpX, blimpY, 34 * scale, 12 * scale, 0.11 + pulse * 0.04);
+        ctx.fillStyle = '#0e1a36';
+        ctx.globalAlpha = 0.42;
+        ctx.fillRect(Math.round(blimpX - 15 * scale), Math.round(blimpY - 3 * scale), Math.max(8, Math.round(30 * scale)), Math.max(3, Math.round(6 * scale)));
+        const beaconOn = f.calm ? 0.6 : 0.35 + 0.65 * Math.max(0, Math.sin(f.tick * 0.14));
+        ctx.fillStyle = '#ff3b6b';
+        ctx.globalAlpha = 0.28 + beaconOn * 0.45;
+        ctx.fillRect(Math.round(blimpX + 12 * scale), Math.round(blimpY - 1 * scale), 3, 2);
+        ctx.fillStyle = '#7ef6ff';
+        ctx.globalAlpha = 0.24 + pulse * 0.22;
+        ctx.fillRect(Math.round(blimpX - 10 * scale), Math.round(blimpY), Math.max(4, Math.round(16 * scale)), 1);
+
         // Two distant rain-skyline searchlight cones sweeping slowly through the night clouds
         const sweepA = Math.sin(f.tick * (f.calm ? 0.005 : 0.011)) * 120 * scale;
         const sweepB = Math.cos(f.tick * (f.calm ? 0.004 : 0.009) + 1.2) * 110 * scale;
@@ -851,6 +1003,17 @@ export class StageAtmosphere {
           ctx.fillRect(Math.round(sx), Math.round(sy - 5 * scale), Math.round(sw), Math.max(2, Math.round(8 * scale)));
           ctx.globalAlpha = 0.18;
           ctx.fillRect(Math.round(sx), Math.round(sy), Math.round(sw), Math.max(1, Math.round(2 * scale)));
+        }
+        // Sharper wet-tile horizontal neon reflection ripples along the rain-slick rooftop tiles
+        const rippleCount = lite ? 3 : 6;
+        for (let i = 0; i < rippleCount; i++) {
+          const rx = x + (140 + i * 196 + Math.sin(f.tick * 0.045 + i * 1.7) * 14) * scale;
+          const ry = y + (522 + (i % 3) * 32) * scale;
+          const rw = (36 + (i % 2) * 20) * scale;
+          const shimmer = 0.5 + 0.5 * Math.sin(f.tick * 0.09 + i * 2.3);
+          ctx.fillStyle = ROOFTOP_RIPPLE_COLORS[i % ROOFTOP_RIPPLE_COLORS.length];
+          ctx.globalAlpha = 0.1 + shimmer * 0.1 + f.lightning * 0.08;
+          ctx.fillRect(Math.round(rx - rw * 0.5), Math.round(ry), Math.round(rw), 2);
         }
         break;
       }
@@ -875,12 +1038,26 @@ export class StageAtmosphere {
         ctx.fillStyle = '#e8ffff';
         ctx.globalAlpha = f.calm ? 0.18 : 0.42;
         ctx.fillRect(Math.round(wireX - 6 * scale), Math.round(wireY - 1), Math.round(12 * scale), 2);
-        // Synchronized platform edge safety beacon LED wave along the railing stanchions
+        // Secondary upper catenary cable glint streaking smoothly across the top skyrail span
+        if (!lite) {
+          const glintU = (1 - ((f.tick * 0.018 + 0.42) % 1));
+          const gx = x + (90 + glintU * 1100) * scale;
+          const gy = y + (128 + Math.sin(glintU * Math.PI * 2) * 3) * scale;
+          ctx.fillStyle = '#ffe6a8';
+          ctx.globalAlpha = 0.28 + pulse * 0.14;
+          ctx.fillRect(Math.round(gx - 12 * scale), Math.round(gy), Math.round(24 * scale), 2);
+        }
+        // Synchronized platform edge safety beacon LED wave + crisp safety-strip chevron pulse
         for (let i = 0; i < 8; i++) {
           const bx = x + (152 + i * 140) * scale;
           const by = y + 490 * scale;
           const wave = 0.5 + 0.5 * Math.sin(f.tick * 0.06 - i * 0.75);
           drawGlow(ctx, this.glows.soft('#ff4a3a'), bx, by, 16 * scale, 10 * scale, 0.08 + wave * 0.1);
+          if (!lite) {
+            ctx.fillStyle = '#ffd166';
+            ctx.globalAlpha = 0.12 + wave * 0.16;
+            ctx.fillRect(Math.round(bx - 10 * scale), Math.round(by + 16 * scale), Math.max(6, Math.round(18 * scale)), 2);
+          }
         }
         break;
       }
@@ -914,6 +1091,16 @@ export class StageAtmosphere {
           const splashPulse = 0.5 + 0.5 * Math.sin(f.tick * 0.1 + i * 2.2);
           drawGlow(ctx, this.glows.soft('#ffd066'), px, y + botArtY * scale, 42 * scale, 18 * scale, 0.14 + splashPulse * 0.08 + f.reactive * 0.05);
         }
+        // Rising forge heat-wave sparks curling upward along the back furnace lip
+        const lipSparks = lite ? 3 : 6;
+        for (let i = 0; i < lipSparks; i++) {
+          const u = (f.tick * (f.calm ? 0.005 : 0.015) + i * 0.17) % 1;
+          const sx = x + (170 + i * 184 + Math.sin(u * 6 + i * 1.9) * 18) * scale;
+          const sy = y + (468 - u * 54) * scale;
+          ctx.fillStyle = i % 2 === 0 ? '#ffe08a' : '#ff7b29';
+          ctx.globalAlpha = Math.sin(u * Math.PI) * 0.44;
+          ctx.fillRect(Math.round(sx), Math.round(sy), 3, 2);
+        }
         break;
       }
 
@@ -925,11 +1112,12 @@ export class StageAtmosphere {
           const color = i === 1 ? '#3f7dff' : '#9a4dff';
           drawGlow(ctx, this.glows.soft(color), nx, y + (120 + i * 95) * scale, 330, 84, 0.1 + 0.03 * Math.sin(f.tick * 0.02 + i * 2));
         }
-        // Rotating concentric astrolabe rings and orbiting starlight nodes centered on the orrery
+        // Rotating concentric astrolabe rings, subtle rotating rune ticks, and orbiting starlight nodes
         const ox = x + 641 * scale;
         const oy = y + 177 * scale;
         const spin = f.tick * (f.calm ? 0.0025 : 0.0065);
         ctx.lineWidth = 1.4;
+        const tickCount = lite ? 4 : 8;
         for (let ring = 0; ring < 2; ring++) {
           const rx = (ring === 0 ? 196 : 292) * scale;
           const ry = (ring === 0 ? 58 : 88) * scale;
@@ -943,10 +1131,35 @@ export class StageAtmosphere {
           ctx.beginPath();
           ctx.ellipse(ox, oy, rx, ry, 0, startAng + Math.PI, startAng + Math.PI * 1.72);
           ctx.stroke();
+          // Subtle rotating rune ticks riding each astrolabe ellipse
+          ctx.fillStyle = ring === 0 ? '#bae6fd' : '#ffe8a8';
+          ctx.globalAlpha = 0.16 + pulse * 0.08;
+          for (let t = 0; t < tickCount; t++) {
+            const ang = startAng + (t * Math.PI * 2) / tickCount;
+            const tx = Math.round(ox + Math.cos(ang) * rx);
+            const ty = Math.round(oy + Math.sin(ang) * ry);
+            ctx.fillRect(tx - 1, ty - 1, 3, 2);
+          }
           // Orbiting celestial node bead
           const nx = ox + Math.cos(startAng) * rx;
           const ny = oy + Math.sin(startAng) * ry;
           drawGlow(ctx, this.glows.soft(ring === 0 ? '#a8ecff' : '#ffe6a8'), nx, ny, 14 * scale, 14 * scale, 0.24 + pulse * 0.08);
+        }
+        // Slow-orbiting crystalline prism motes flanking the outer left & right crystal pillars
+        const prismCount = lite ? 2 : 3;
+        for (let p = 0; p < ASTRAL_PILLARS.length; p++) {
+          const px = x + ASTRAL_PILLARS[p][0] * scale;
+          const py = y + ASTRAL_PILLARS[p][1] * scale;
+          for (let m = 0; m < prismCount; m++) {
+            const ang = f.tick * (f.calm ? 0.008 : 0.02) * (p === 0 ? 1 : -1) + m * ((Math.PI * 2) / prismCount);
+            const mx = px + Math.cos(ang) * 44 * scale;
+            const my = py + Math.sin(ang) * 26 * scale - m * 14 * scale;
+            const tw = 0.55 + 0.45 * Math.sin(f.tick * 0.06 + m * 2.1 + p);
+            drawGlow(ctx, this.glows.soft(m % 2 === 0 ? '#7dd3fc' : '#c084fc'), mx, my, 12 * scale, 12 * scale, 0.14 * tw);
+            ctx.fillStyle = '#e8f8ff';
+            ctx.globalAlpha = 0.34 * tw;
+            ctx.fillRect(Math.round(mx - 1), Math.round(my - 1), 3, 3);
+          }
         }
         for (let i = -1; i <= 1; i++) {
           fillShaft(ctx, cx + i * 110 + sway * 16, -10, 24, cx + i * 210 + sway * 26, GROUND_Y, 64, '#7dd3fc', 0.036 + pulse * 0.02 + f.reactive * 0.03);
@@ -968,6 +1181,13 @@ export class StageAtmosphere {
           const dir = i % 2 === 0 ? 1 : -1;
           const mx = wrapX(i * 290 + dir * f.tick * (0.18 + i * 0.03), f.left - 280, f.right + 280);
           drawGlow(ctx, mist, mx, y + (446 + (i % 3) * 16) * scale, 270, 36, 0.085);
+        }
+        // Drifting outer stone-lantern breathing glow halos + subtle spirit wisps
+        for (let i = 0; i < SHRINE_LANTERN_HALOS.length; i++) {
+          const [lx, ly, color] = SHRINE_LANTERN_HALOS[i];
+          const bob = Math.sin(f.tick * 0.035 + i * 1.9) * 3 * scale;
+          const haloPulse = 0.65 + 0.35 * Math.sin(f.tick * 0.055 + i * 2.1);
+          drawGlow(ctx, this.glows.soft(color), x + lx * scale, y + ly * scale + bob, 36 * scale, 28 * scale, 0.09 * haloPulse);
         }
         // Subtle drifting shrine spirit wisps near the stone lanterns
         for (let i = 0; i < 4; i++) {
@@ -992,6 +1212,13 @@ export class StageAtmosphere {
         }
         // Gentle full-moon atmospheric halo over center ring
         drawGlow(ctx, this.glows.soft('#fff2cc'), x + 672 * scale, y + 86 * scale, 92 * scale, 92 * scale, 0.075 + pulse * 0.025);
+        // Drifting warm halos on the outer overhead ring string lanterns
+        for (let i = 0; i < BANGKOK_OUTER_LANTERNS.length; i++) {
+          const [lx, ly] = BANGKOK_OUTER_LANTERNS[i];
+          const swingX = Math.sin(f.tick * 0.03 + i * 1.4) * 3 * scale;
+          const lp = 0.65 + 0.35 * Math.sin(f.tick * 0.06 + i * 2.1);
+          drawGlow(ctx, this.glows.soft('#ff5a42'), x + lx * scale + swingX, y + ly * scale, 32 * scale, 32 * scale, 0.09 * lp);
+        }
         // Animated neon scan pulses rippling down the left & right dragon/fighter billboards
         const scanSpeed = f.calm ? 0.005 : 0.013;
         for (let i = 0; i < BANGKOK_SIGNS.length; i++) {
@@ -1024,6 +1251,13 @@ export class StageAtmosphere {
         ctx.beginPath();
         ctx.arc(moonX, moonY, (112 + pulse * 10) * scale, 0, Math.PI * 2);
         ctx.stroke();
+        // Distant outer citadel spire crimson pulses
+        for (let s = 0; s < CITADEL_SPIRES.length; s++) {
+          const spx = x + CITADEL_SPIRES[s][0] * scale;
+          const spy = y + CITADEL_SPIRES[s][1] * scale;
+          const spPulse = 0.5 + 0.5 * Math.sin(f.tick * 0.055 + s * 1.7);
+          drawGlow(ctx, this.glows.soft('#ff3555'), spx, spy, 28 * scale, 22 * scale, 0.08 + spPulse * 0.07);
+        }
         // Erupting twin volcanic peak magma pulses & rising plume sparks
         for (let p = 0; p < CITADEL_PEAKS.length; p++) {
           const px = x + CITADEL_PEAKS[p][0] * scale;
@@ -1068,6 +1302,20 @@ export class StageAtmosphere {
         const rightAlpha = (f.calm ? 0.06 : 0.07 + rightPulse * 0.08) + f.reactive * 0.06;
         drawGlow(ctx, this.glows.soft('#00f5d4'), x + 260 * scale, y + 258 * scale, 165 * scale, 92 * scale, leftAlpha);
         drawGlow(ctx, this.glows.soft('#00f5d4'), x + 1020 * scale, y + 258 * scale, 165 * scale, 92 * scale, rightAlpha);
+        // Crisp coil capacitor charge rings pulsing around the twin outer Tesla coil heads
+        const ringU = (f.tick * (f.calm ? 0.008 : 0.022)) % 1;
+        const ringEnv = Math.sin(ringU * Math.PI);
+        ctx.strokeStyle = '#6bffec';
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = ringEnv * (f.calm ? 0.16 : 0.34) + f.reactive * 0.08;
+        const coilRx = (18 + ringU * 26) * scale;
+        const coilRy = (8 + ringU * 11) * scale;
+        ctx.beginPath();
+        ctx.ellipse(x + 176 * scale, y + 198 * scale, coilRx, coilRy, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(x + 1104 * scale, y + 198 * scale, coilRx, coilRy, 0, 0, Math.PI * 2);
+        ctx.stroke();
         // Deterministic jagged cyan-emerald arc filaments bridging twin Tesla coils (softened in calm mode)
         const arcStep = Math.floor(f.tick / (f.calm ? 24 : 5));
         this.drawTeslaArc(ctx, x + 176 * scale, y + 198 * scale, x + 344 * scale, y + 248 * scale, arcStep + 1, f.calm ? 0.12 : 0.24 + leftPulse * 0.16);
@@ -1109,6 +1357,18 @@ export class StageAtmosphere {
             0.09 + 0.03 * Math.sin(f.tick * 0.025 + i * 1.8) + f.reactive * 0.03,
           );
         }
+        // Subtle aurora shimmer glints sparkling along the upper cavern ice arches
+        const glintCount = lite ? 3 : 6;
+        for (let i = 0; i < glintCount; i++) {
+          const gx = Math.round(x + (180 + i * 184 + hash01(i * 17 + 3) * 42) * scale);
+          const gy = Math.round(y + (62 + (i % 3) * 20) * scale);
+          const tw = Math.max(0, Math.sin(f.tick * 0.07 + i * 2.1));
+          if (tw < 0.2) continue;
+          ctx.fillStyle = i % 2 === 0 ? '#e0f7ff' : '#a7f3d0';
+          ctx.globalAlpha = tw * 0.36;
+          ctx.fillRect(gx - 3, gy, 7, 1);
+          ctx.fillRect(gx, gy - 3, 1, 7);
+        }
         for (let i = -1; i <= 1; i++) {
           fillShaft(
             ctx,
@@ -1137,9 +1397,25 @@ export class StageAtmosphere {
       case 'kyoto_night_market': {
         // Warm lantern-street atmospheric bloom and low rain mist drifting along the alley.
         drawGlow(ctx, this.glows.soft('#ff7a34'), cx, y + 324 * scale, 760 * scale, 118 * scale, 0.08 + pulse * 0.025 + f.reactive * 0.05);
-        // Pulsing cyan-emerald pagoda spire beacon atop the distant five-tier temple finial
+        // Pulsing cyan-emerald pagoda spire beacon + subtle expanding spire pulse ring atop the distant temple finial
         const spirePulse = 0.5 + 0.5 * Math.sin(f.tick * 0.055);
-        drawGlow(ctx, this.glows.soft('#5ef2e8'), x + 934 * scale, y + 84 * scale, 48 * scale, 48 * scale, 0.13 + spirePulse * 0.08);
+        const spireX = x + 934 * scale;
+        const spireY = y + 84 * scale;
+        drawGlow(ctx, this.glows.soft('#5ef2e8'), spireX, spireY, 48 * scale, 48 * scale, 0.13 + spirePulse * 0.08);
+        const spireRingU = (f.tick * (f.calm ? 0.006 : 0.016)) % 1;
+        ctx.strokeStyle = '#7bf5ee';
+        ctx.lineWidth = 1.2;
+        ctx.globalAlpha = Math.sin(spireRingU * Math.PI) * 0.22;
+        ctx.beginPath();
+        ctx.arc(spireX, spireY, (10 + spireRingU * 20) * scale, 0, Math.PI * 2);
+        ctx.stroke();
+        // Drifting warm paper-lantern glow halos along the outer market eaves
+        for (let i = 0; i < KYOTO_OUTER_LANTERNS.length; i++) {
+          const [lx, ly] = KYOTO_OUTER_LANTERNS[i];
+          const bob = Math.sin(f.tick * 0.036 + i * 1.6) * 2.5 * scale;
+          const lp = 0.65 + 0.35 * Math.sin(f.tick * 0.06 + i * 2.2);
+          drawGlow(ctx, this.glows.soft('#ff863d'), x + lx * scale, y + ly * scale + bob, 34 * scale, 26 * scale, 0.09 * lp);
+        }
         // Curling warm ramen-stall steam wisps rising lazily from both street food carts
         const steam = this.glows.soft('#ffebd6');
         const riseRate = f.calm ? 0.003 : 0.007;
