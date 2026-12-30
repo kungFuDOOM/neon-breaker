@@ -12,6 +12,8 @@ export interface FightConfig {
   tick: () => void;
   /** Esc / back pressed during the fight. */
   onEscape: () => void;
+  /** Latest measured WebSocket round-trip latency in milliseconds, or null if pending. */
+  getPingMs?: () => number | null;
 }
 
 export interface OnlineHost {

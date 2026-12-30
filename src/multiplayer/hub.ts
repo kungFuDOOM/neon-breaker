@@ -1,11 +1,12 @@
 // Online screen: MAKE A ROOM / JOIN WITH CODE / FIND A MATCH. Casual 1v1 only, no accounts, no ratings.
 
+import type { GamepadMenuAction } from '../engine/input';
 import { Conn } from './conn';
 import type { OnlineHost } from './host';
 import { OnlineMatch, type MatchedInfo } from './match';
 import type { ServerUrls } from './config';
 import { parseRoomCode } from './shared/roomCode';
-import { canShare, copyText, esc, shareText } from './ui';
+import { canShare, copyText, esc, OnlineGamepadNav, shareText } from './ui';
 
 type Screen = 'connecting' | 'unavailable' | 'blocked' | 'menu' | 'join' | 'searching' | 'room';
 type Msg = { t: string } & Record<string, unknown>;
@@ -20,6 +21,7 @@ export class OnlineHub {
   private searchTimer: ReturnType<typeof setInterval> | null = null;
   private roomCode = '';
   private match: OnlineMatch | null = null;
+  private gpNav = new OnlineGamepadNav();
   private disposed = false;
   private onKey = (e: KeyboardEvent) => e.stopPropagation();
 
@@ -121,7 +123,18 @@ export class OnlineHub {
   // ---------- navigation ----------
   private go(s: Screen): void {
     this.screen = s;
+    this.gpNav.reset();
     this.render();
+  }
+
+  handleGamepadAction(action: GamepadMenuAction): boolean {
+    if (this.disposed) return false;
+    if (this.match) {
+      return this.match.handleGamepadAction(action);
+    }
+    return this.gpNav.handleAction(this.el, action, {
+      onSelectSound: () => this.host.audio.playUiSelect(),
+    });
   }
 
   private close(): void {
@@ -160,6 +173,7 @@ export class OnlineHub {
       ${this.notice ? `<p class="nbo-notice" role="status">${esc(this.notice)}</p>` : ''}
       ${this.body()}</div></div>`;
     this.bind();
+    this.gpNav.syncFocus(this.el);
   }
 
   private tagline(): string {
@@ -175,38 +189,38 @@ export class OnlineHub {
     switch (this.screen) {
       case 'connecting':
         return `<div class="nbo-spinner"></div><p class="nbo-sub">Connecting to the multiplayer server…</p>
-          <div class="nbo-row"><button class="nbo-btn nbo-ghost" data-act="exit">BACK TO MENU</button></div>`;
+          <div class="nbo-row"><button class="nbo-btn nbo-ghost" data-act="exit" data-gp-back>BACK TO MENU</button></div>`;
       case 'unavailable':
         return `<h2 class="nbo-h2">ONLINE IS UNAVAILABLE RIGHT NOW</h2>
           <p class="nbo-sub">${this.server ? 'The multiplayer server could not be reached. Check your connection and try again.' : 'Online multiplayer is not set up in this build.'}
           <br/>All offline modes still work.</p>
-          <div class="nbo-row">${this.server ? '<button class="nbo-btn nbo-primary" data-act="retry">TRY AGAIN</button>' : ''}<button class="nbo-btn" data-act="exit">BACK TO MENU</button></div>`;
+          <div class="nbo-row">${this.server ? '<button class="nbo-btn nbo-primary" data-act="retry">TRY AGAIN</button>' : ''}<button class="nbo-btn" data-act="exit" data-gp-back>BACK TO MENU</button></div>`;
       case 'blocked':
         return `<h2 class="nbo-h2">ONLINE PLAY IS RESTRICTED</h2>
           <p class="nbo-sub">Online play isn\u2019t available for your connection right now.<br/>All offline modes still work.</p>
-          <div class="nbo-row"><button class="nbo-btn" data-act="exit">BACK TO MENU</button></div>`;
+          <div class="nbo-row"><button class="nbo-btn" data-act="exit" data-gp-back>BACK TO MENU</button></div>`;
       case 'menu':
         return `<div class="nbo-modes">
             <button class="nbo-mode" data-act="create"><b>MAKE A ROOM</b><span>Get a code to share with a friend.</span></button>
             <button class="nbo-mode" data-act="joinscreen"><b>JOIN WITH CODE</b><span>Enter the code your friend sent you.</span></button>
             <button class="nbo-mode" data-act="quick"><b>FIND A MATCH</b><span>Jump into a fight with the next player.</span></button>
           </div>
-          <div class="nbo-row"><button class="nbo-btn nbo-ghost" data-act="exit">BACK TO MENU</button></div>`;
+          <div class="nbo-row"><button class="nbo-btn nbo-ghost" data-act="exit" data-gp-back>BACK TO MENU</button></div>`;
       case 'join':
         return `<label class="nbo-label" for="nbo-code">ROOM CODE</label>
           <div class="nbo-row nbo-nowrap"><input id="nbo-code" class="nbo-input nbo-code" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC23" />
           <button class="nbo-btn nbo-primary" data-act="join">JOIN</button></div>
-          <div class="nbo-row"><button class="nbo-btn nbo-ghost" data-act="menu">BACK</button></div>`;
+          <div class="nbo-row"><button class="nbo-btn nbo-ghost" data-act="menu" data-gp-back>BACK</button></div>`;
       case 'searching':
         return `<div class="nbo-spinner"></div><h2 class="nbo-h2">SEARCHING… <span id="nbo-elapsed">0s</span></h2>
           <p class="nbo-sub">Waiting for another player.</p>
-          <div class="nbo-row"><button class="nbo-btn nbo-ghost" data-act="cancelq">CANCEL</button></div>`;
+          <div class="nbo-row"><button class="nbo-btn nbo-ghost" data-act="cancelq" data-gp-back>CANCEL</button></div>`;
       case 'room':
         return `<p class="nbo-sub">Share this code with your friend:</p>
           <div class="nbo-roomcode" aria-label="Room code">${esc(this.roomCode.split('').join(' '))}</div>
           <div class="nbo-row"><button class="nbo-btn" data-act="copy">COPY CODE</button>${canShare() ? '<button class="nbo-btn" data-act="share">SHARE</button>' : ''}</div>
           <div class="nbo-spinner"></div><p class="nbo-sub">Waiting for your friend to join…</p>
-          <div class="nbo-row"><button class="nbo-btn nbo-ghost" data-act="cancelroom">CANCEL ROOM</button></div>`;
+          <div class="nbo-row"><button class="nbo-btn nbo-ghost" data-act="cancelroom" data-gp-back>CANCEL ROOM</button></div>`;
     }
   }
 

@@ -285,6 +285,7 @@ describe('sampleSuperAnim: active multi-phase progression', () => {
       ['volt', 'volt-barrage'],
       ['hana', 'lotus-flurry'],
       ['rexx', 'sunflare-cuts'],
+      ['nyx', 'starblade-waltz'],
     ];
     for (const [id, name] of rushPhases) {
       const p = getSuperChoreography(id).phases.find((ph) => ph.name === name)!;
@@ -303,8 +304,8 @@ describe('sampleSuperAnim: active multi-phase progression', () => {
     expect(minY('gaius')).toBeLessThanOrEqual(-20);
     expect(minY('kurogane')).toBeLessThanOrEqual(-30);
     expect(minY('raja')).toBeLessThanOrEqual(-12);
-    // Nyx floats for the whole flash + beam
-    for (let tl = -12; tl < 24; tl++) expect(sampleAt('nyx', tl).offsetY).toBeLessThan(-10);
+    // Nyx glides above the floor through the climax, the slash flurry and the final wind-up
+    for (let tl = -12; tl < 36; tl++) expect(sampleAt('nyx', tl).offsetY).toBeLessThan(-10);
   });
 });
 

@@ -1,11 +1,13 @@
+import type { ActiveInputDevice } from './controlLabels';
 import { pulseHaptic } from './haptics';
 import { createEmptyInput, GameMode, InputState } from './types';
 
-export type { GameMode };
+export type { ActiveInputDevice, GameMode };
 export type SinglePlayerLayout = 'standard' | 'classic';
 /**
  * On-screen touch deck actions: the 4-button Xbox diamond (Y/X/B/A) plus the contextual SUPER.
- * Throw (X + A), Special 2 (Back/Down + B) and EX Follow-up (Y + B) are chords resolved in combat.
+ * Throw (X + A), Special 2 (Back/Down + B, ground or air), EX Special 1 (Y + B),
+ * EX Special 2 (Back/Down + Y + B), and EX Follow-up (Y + B on Special hit) are chords resolved in combat.
  */
 type TouchButtonAction = 'light' | 'heavy' | 'kick' | 'special1' | 'super';
 
@@ -72,6 +74,7 @@ export interface InputCallbacks {
   onTouchVisibilityChange?: (visible: boolean) => void;
   onGamepadConnectionChange?: (connectedCount: number) => void;
   onGamepadMenuAction?: (action: GamepadMenuAction) => boolean;
+  onActiveDeviceChange?: (device: ActiveInputDevice) => void;
 }
 
 function isGamepadBtnPressed(pad: Gamepad, index: number, analog = false): boolean {
@@ -182,6 +185,7 @@ export class InputManager {
   // Standard Web Gamepad API state (Bluetooth Xbox / PlayStation / Nintendo / iOS controllers)
   private connectedGamepadCount = 0;
   private gamepadAutoHideTouch = false;
+  private activeInputDevice: ActiveInputDevice = 'keyboard';
   private prevPadStartPressed: [boolean, boolean] = [false, false];
   private prevMenuBtns = { confirm: false, back: false, lb: false, rb: false };
   private menuDirHoldFrames = { up: 0, down: 0, left: 0, right: 0 };
@@ -192,6 +196,7 @@ export class InputManager {
   private onTouchVisibilityChange?: (visible: boolean) => void;
   private onGamepadConnectionChange?: (connectedCount: number) => void;
   private onGamepadMenuAction?: (action: GamepadMenuAction) => boolean;
+  private onActiveDeviceChange?: (device: ActiveInputDevice) => void;
 
   constructor(els: TouchElements, callbacks: InputCallbacks = {}) {
     this.els = els;
@@ -200,6 +205,7 @@ export class InputManager {
     this.onTouchVisibilityChange = callbacks.onTouchVisibilityChange;
     this.onGamepadConnectionChange = callbacks.onGamepadConnectionChange;
     this.onGamepadMenuAction = callbacks.onGamepadMenuAction;
+    this.onActiveDeviceChange = callbacks.onActiveDeviceChange;
     this.superBtnEl = els.buttonsZoneEl.querySelector<HTMLElement>('[data-action="super"]');
     this.superBtnEl?.setAttribute('aria-hidden', 'true');
 
@@ -207,14 +213,36 @@ export class InputManager {
     this.bindTouchControls();
     this.bindGamepadEvents();
     window.addEventListener('pointerdown', (e: PointerEvent) => {
-      if (e.pointerType === 'touch' && this.gamepadAutoHideTouch) {
-        this.gamepadAutoHideTouch = false;
-        this.updateAutoTouchVisibility();
+      if (e.pointerType === 'touch') {
+        if (this.gamepadAutoHideTouch) {
+          this.gamepadAutoHideTouch = false;
+          this.updateAutoTouchVisibility();
+        }
+        this.setActiveInputDevice('touch');
       }
     }, { passive: true });
     this.updateAutoTouchVisibility();
+    this.activeInputDevice = this.resolveInitialInputDevice();
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleResize);
+  }
+
+  private resolveInitialInputDevice(): ActiveInputDevice {
+    if (this.connectedGamepadCount > 0) return 'gamepad';
+    if (this.touchActive) return 'touch';
+    return 'keyboard';
+  }
+
+  private setActiveInputDevice(next: ActiveInputDevice): void {
+    if (next === this.activeInputDevice) return;
+    this.activeInputDevice = next;
+    if (this.onActiveDeviceChange) {
+      this.onActiveDeviceChange(next);
+    }
+  }
+
+  public getActiveInputDevice(): ActiveInputDevice {
+    return this.activeInputDevice;
   }
 
   public setMode(mode: GameMode): void {
@@ -258,6 +286,11 @@ export class InputManager {
   public toggleTouchUi(): boolean {
     this.touchOverride = !this.touchActive;
     this.updateAutoTouchVisibility();
+    if (this.touchActive) {
+      this.setActiveInputDevice('touch');
+    } else if (this.activeInputDevice === 'touch') {
+      this.setActiveInputDevice(this.connectedGamepadCount > 0 ? 'gamepad' : 'keyboard');
+    }
     return this.touchActive;
   }
 
@@ -300,9 +333,14 @@ export class InputManager {
     const count = pads.length;
     if (count !== this.connectedGamepadCount) {
       this.connectedGamepadCount = count;
-      if (count === 0 && this.gamepadAutoHideTouch) {
-        this.gamepadAutoHideTouch = false;
-        this.updateAutoTouchVisibility();
+      if (count === 0) {
+        if (this.gamepadAutoHideTouch) {
+          this.gamepadAutoHideTouch = false;
+          this.updateAutoTouchVisibility();
+        }
+        if (this.activeInputDevice === 'gamepad') {
+          this.setActiveInputDevice(this.touchActive ? 'touch' : 'keyboard');
+        }
       }
       if (this.onGamepadConnectionChange) {
         this.onGamepadConnectionChange(count);
@@ -332,6 +370,7 @@ export class InputManager {
 
     if (anyActivity) {
       if (this.onFirstGesture) this.onFirstGesture();
+      this.setActiveInputDevice('gamepad');
       if (this.touchOverride === null && !this.gamepadAutoHideTouch) {
         this.gamepadAutoHideTouch = true;
         this.updateAutoTouchVisibility();
@@ -403,7 +442,13 @@ export class InputManager {
     const syncCount = () => {
       const count = this.getConnectedGamepads().length;
       if (count !== this.connectedGamepadCount) {
+        const prev = this.connectedGamepadCount;
         this.connectedGamepadCount = count;
+        if (count > prev) {
+          this.setActiveInputDevice('gamepad');
+        } else if (count === 0 && this.activeInputDevice === 'gamepad') {
+          this.setActiveInputDevice(this.touchActive ? 'touch' : 'keyboard');
+        }
         if (this.onGamepadConnectionChange) {
           this.onGamepadConnectionChange(count);
         }
@@ -468,6 +513,9 @@ export class InputManager {
   private bindKeyboard(): void {
     window.addEventListener('keydown', (e: KeyboardEvent) => {
       if (this.onFirstGesture) this.onFirstGesture();
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        this.setActiveInputDevice('keyboard');
+      }
 
       if (e.code === 'Escape' && !e.repeat) {
         if (this.onPauseToggle) this.onPauseToggle();
@@ -509,6 +557,7 @@ export class InputManager {
     stickZoneEl.addEventListener('pointerdown', (e: PointerEvent) => {
       e.preventDefault();
       if (this.onFirstGesture) this.onFirstGesture();
+      this.setActiveInputDevice('touch');
       if (this.stickPointerId !== null) return;
 
       this.stickPointerId = e.pointerId;
@@ -570,6 +619,7 @@ export class InputManager {
         e.preventDefault();
         e.stopPropagation();
         if (this.onFirstGesture) this.onFirstGesture();
+        this.setActiveInputDevice('touch');
         try {
           btn.setPointerCapture(e.pointerId);
         } catch {

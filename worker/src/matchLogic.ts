@@ -6,7 +6,7 @@ import { ONLINE_FIGHTERS, ONLINE_STAGES } from '../../src/multiplayer/shared/ros
 
 export const JOIN_TIMEOUT_MS = 30_000;
 export const SELECT_MS = 30_000;
-export const COUNTDOWN_MS = 3_500;
+export const COUNTDOWN_MS = 0;
 export const DISCONNECT_GRACE_MS = 20_000;
 export const REMATCH_MS = 20_000;
 export const RESULT_WAIT_MS = 10_000;

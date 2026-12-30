@@ -46,7 +46,9 @@ import {
   ROUND_TIME_SECONDS,
   STAGE_LEFT_BOUND,
   STAGE_RIGHT_BOUND,
+  VfxEventType,
 } from './types';
+import { getThrowChoreography, THROW_TECH_WINDOW_CANONICAL } from './throwAnim';
 
 function makeInput(partial: Partial<InputState> = {}): InputState {
   return { ...createEmptyInput(), ...partial };
@@ -805,7 +807,7 @@ describe('NEON BREAKER v2 Core Combat Mechanics', () => {
     stepGame(throwState, [makeInput({ throwBtn: true }), makeInput({ right: true })]);
     expect(throwState.fighters[0].state).toBe('throwAttempt');
 
-    runFrames(throwState, 20, {}, { right: true });
+    runFrames(throwState, 45, {}, { right: true });
     expect(throwState.fighters[1].health).toBe(MAX_HEALTH - KAEL_DEF.moves.throw.damage);
 
     // 2. Throw via light + kick simultaneous shortcut also works.
@@ -814,7 +816,7 @@ describe('NEON BREAKER v2 Core Combat Mechanics', () => {
     lkThrow.fighters[1].x = 470;
     stepGame(lkThrow, [makeInput({ light: true, kick: true }), makeInput({ right: true, down: true })]);
     expect(lkThrow.fighters[0].state).toBe('throwAttempt');
-    runFrames(lkThrow, 20, {}, { right: true, down: true });
+    runFrames(lkThrow, 45, {}, { right: true, down: true });
     expect(lkThrow.fighters[1].health).toBe(MAX_HEALTH - YUMI_DEF.moves.throw.damage);
 
     // 3. Throw Tech: defender presses throw 3 frames after grab connects -> TECH!, 0 damage, pushed apart!
@@ -983,13 +985,13 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
     expect(FIGHTERS.kage).toBe(KAGE_DEF);
 
     expect(NYX_DEF.title).toBe('NEON PULSE');
-    expect(NYX_DEF.archetype).toBe('ZONER');
+    expect(NYX_DEF.archetype).toBe('DUELIST');
     expect(NYX_DEF.accentColor).toBe('#c04dff');
     expect(NYX_DEF.secondaryColor).toBe('#00e5ff');
-    expect(NYX_DEF.stats).toEqual({ power: 4, speed: 3, range: 5 });
-    expect(NYX_DEF.maxHealth).toBe(940);
-    expect(NYX_DEF.walkForwardSpeed).toBe(5.8);
-    expect(NYX_DEF.walkBackwardSpeed).toBe(5.0);
+    expect(NYX_DEF.stats).toEqual({ power: 4, speed: 4, range: 4 });
+    expect(NYX_DEF.maxHealth).toBe(980);
+    expect(NYX_DEF.walkForwardSpeed).toBe(6.2);
+    expect(NYX_DEF.walkBackwardSpeed).toBe(4.6);
 
     expect(KAGE_DEF.title).toBe('SHADOW FANG');
     expect(KAGE_DEF.archetype).toBe('NINJA');
@@ -1016,76 +1018,6 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
     expect(kageDelta).toBeGreaterThan(nyxDelta);
     expect(KAEL_DEF.walkForwardSpeed).toBeGreaterThanOrEqual(6.0);
     expect(YUMI_DEF.walkForwardSpeed).toBeGreaterThanOrEqual(6.8);
-  });
-
-  it('fires NYX Plasma Railbeam projectile, deploys Arc Mine with proximity detonation, and executes Orbital Singularity', () => {
-    // 1. Plasma Railbeam (special1) fast horizontal laser bolt hits opponent.
-    const beamState = createGameState('nyx', 'kael', { skipIntro: true });
-    beamState.fighters[0].x = 240;
-    beamState.fighters[1].x = 640;
-
-    stepGame(beamState, [makeInput({ special1: true }), makeInput()]);
-    runFrames(beamState, 11);
-    expect(beamState.projectiles.length).toBe(1);
-    expect(beamState.projectiles[0].visualType).toBe('plasmaRailbeam');
-    expect(beamState.projectiles[0].vx).toBeGreaterThan(14);
-
-    runFrames(beamState, 35);
-    expect(beamState.fighters[1].health).toBe(MAX_HEALTH - NYX_DEF.moves.special1.damage);
-    expect(beamState.projectiles.length).toBe(0);
-
-    // 2. Arc Mine (special2) deploys a stationary cyber shock trap and detonates when opponent steps into proximity!
-    const mineState = createGameState('nyx', 'kael', { skipIntro: true });
-    mineState.fighters[0].x = 260;
-    mineState.fighters[1].x = 680;
-
-    stepGame(mineState, [makeInput({ special2: true }), makeInput()]);
-    runFrames(mineState, 15);
-    expect(mineState.projectiles.length).toBe(1);
-    const mine = mineState.projectiles[0];
-    expect(mine.visualType).toBe('arcMine');
-    expect(mine.isTrap).toBe(true);
-    expect(mine.triggerRadius).toBeGreaterThan(50);
-
-    // Opponent walks left toward the armed Arc Mine -> triggers proximity shock detonation!
-    let sawMineDetonate = false;
-    for (let i = 0; i < 60; i++) {
-      stepGame(mineState, [makeInput(), makeInput({ left: true })]);
-      if (mineState.vfxEvents.some((e) => e.type === 'mineDetonate')) {
-        sawMineDetonate = true;
-      }
-      if (sawMineDetonate) break;
-    }
-    expect(sawMineDetonate).toBe(true);
-    expect(mineState.projectiles.length).toBe(0);
-    expect(mineState.fighters[1].health).toBe(MAX_HEALTH - NYX_DEF.moves.special2.damage);
-
-    // 3. EX Dual Arc Mines spawns two staggered shock traps spending 50 meter.
-    const exMineState = createGameState('nyx', 'kael', { skipIntro: true });
-    exMineState.fighters[0].x = 240;
-    exMineState.fighters[1].x = 760;
-    exMineState.fighters[0].superMeter = EX_METER_COST;
-
-    stepGame(exMineState, [makeInput({ exBtn: true, special2: true }), makeInput()]);
-    expect(exMineState.fighters[0].currentMove).toBe('exSpecial2');
-    expect(exMineState.fighters[0].superMeter).toBe(0);
-    runFrames(exMineState, 11);
-    expect(exMineState.projectiles.length).toBe(2);
-    expect(exMineState.projectiles.every((p) => p.visualType === 'exArcMine' && p.isTrap)).toBe(
-      true,
-    );
-
-    // 4. Orbital Singularity Super flashes and blasts opponent with massive multi-hit damage.
-    const superState = createGameState('nyx', 'kael', { skipIntro: true });
-    superState.fighters[0].x = 300;
-    superState.fighters[1].x = 560;
-    superState.fighters[0].superMeter = MAX_SUPER_METER;
-
-    stepGame(superState, [makeInput({ super: true }), makeInput()]);
-    expect(superState.superFlashMoveName).toBe('ORBITAL SINGULARITY');
-    // Full ~1s load-up freeze, then the whole singularity beam plays out.
-    runFrames(superState, NYX_DEF.moves.super.superFlashFrames + 92);
-    expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 200);
   });
 
   it('teleports KAGE behind opponent with facing flip on Shadow Blink and lands Crescent Dive Kick & Phantom Mirage', () => {
@@ -1158,7 +1090,7 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
     expect(superState.fighters[1].health).toBeLessThan(NYX_DEF.maxHealth - 200);
   });
 
-  it('runs deterministic CPU AI match between NYX (zoner) and KAGE (ninja) within bounds', () => {
+  it('runs deterministic CPU AI match between NYX (duelist) and KAGE (ninja) within bounds', () => {
     const state = createGameState('nyx', 'kage', { skipIntro: true });
     const aiNyx = createAiState('hard', 44444);
     const aiKage = createAiState('hard', 55555);
@@ -2316,7 +2248,7 @@ describe('Clean 4-button touch shortcuts (X+A Throw, Back/Down+B SP2, Y+B EX Fol
     stepGame(state, [makeInput({ light: true, kick: true }), makeInput()]);
     expect(state.fighters[0].state).toBe('throwAttempt');
     expect(state.fighters[0].currentMove).toBe('throw');
-    runFrames(state, 30);
+    runFrames(state, 45);
     expect(state.fighters[1].health).toBe(MAX_HEALTH - KAEL_DEF.moves.throw.damage);
   });
 
@@ -2495,6 +2427,199 @@ describe('Clean 4-button touch shortcuts (X+A Throw, Back/Down+B SP2, Y+B EX Fol
     stepGame(broke, [makeInput({ heavy: true, special1: true }), makeInput()]);
     runFrames(broke, 12);
     expect(broke.fighters[0].currentMove).not.toBe('exFollowup');
+  });
+
+  it('Back/Down/Down-Back/Up + Y+B on ground triggers EX Special 2 with >= 50 meter and mirrors for P2', () => {
+    const p1Cases: Array<[string, Partial<InputState>]> = [
+      ['Back+Y+B', { left: true, heavy: true, special1: true }],
+      ['Down+Y+B', { down: true, heavy: true, special1: true }],
+      ['Down-Back+Y+B', { down: true, left: true, heavy: true, special1: true }],
+      ['Up+Y+B', { up: true, heavy: true, special1: true }],
+    ];
+    for (const [label, p1Input] of p1Cases) {
+      const state = createGameState('kael', 'yumi', { skipIntro: true });
+      state.fighters[0].superMeter = EX_METER_COST + 15;
+      stepGame(state, [makeInput(p1Input), makeInput()]);
+      expect(state.fighters[0].currentMove, `P1 ${label}`).toBe('exSpecial2');
+      expect(state.fighters[0].superMeter, `P1 ${label} meter`).toBe(15);
+    }
+
+    // P2 faces left, so Back = Right.
+    const p2Cases: Array<[string, Partial<InputState>]> = [
+      ['P2 Right+Y+B', { right: true, heavy: true, special1: true }],
+      ['P2 Down+Y+B', { down: true, heavy: true, special1: true }],
+      ['P2 Down-Right+Y+B', { down: true, right: true, heavy: true, special1: true }],
+      ['P2 Up+Y+B', { up: true, heavy: true, special1: true }],
+    ];
+    for (const [label, p2Input] of p2Cases) {
+      const state = createGameState('yumi', 'kael', { skipIntro: true, mode: 'local2p' });
+      expect(state.fighters[1].facing).toBe(-1);
+      state.fighters[1].superMeter = EX_METER_COST;
+      stepGame(state, [makeInput(), makeInput(p2Input)]);
+      expect(state.fighters[1].currentMove, label).toBe('exSpecial2');
+      expect(state.fighters[1].superMeter, `${label} meter`).toBe(0);
+    }
+  });
+
+  it('preserves existing EX Special 1, EX Follow-up, <50 meter fallback, and gamepad EX Special 2 chords', () => {
+    // Neutral Y+B, Forward + Y+B, and Down-Forward + Y+B remain EX Special 1.
+    const ex1Cases: Array<[string, Partial<InputState>]> = [
+      ['Neutral Y+B', { heavy: true, special1: true }],
+      ['Forward+Y+B', { right: true, heavy: true, special1: true }],
+      ['Down-Forward+Y+B', { down: true, right: true, heavy: true, special1: true }],
+    ];
+    for (const [label, p1Input] of ex1Cases) {
+      const state = createGameState('kael', 'yumi', { skipIntro: true });
+      state.fighters[0].superMeter = EX_METER_COST;
+      stepGame(state, [makeInput(p1Input), makeInput()]);
+      expect(state.fighters[0].currentMove, label).toBe('exSpecial1');
+      expect(state.fighters[0].superMeter, `${label} meter`).toBe(0);
+    }
+
+    // Back/Down + Y+B on a Special hit with >= 25 meter still prioritizes EX Follow-up.
+    const followup = createGameState('yumi', 'kael', { skipIntro: true });
+    followup.fighters[0].x = 360;
+    followup.fighters[1].x = 455;
+    followup.fighters[0].superMeter = EX_METER_COST;
+    stepGame(followup, [makeInput({ right: true, special1: true }), makeInput()]);
+    expect(waitForHit(followup, 'specialFwd', 20)).toBe(true);
+    const meterBefore = followup.fighters[0].superMeter;
+    stepGame(followup, [makeInput({ left: true, heavy: true, special1: true }), makeInput()]);
+    let sawFollowup = false;
+    for (let i = 0; i < 14 && !sawFollowup; i++) {
+      if (followup.fighters[0].currentMove === 'exFollowup') sawFollowup = true;
+      else stepGame(followup, [makeInput(), makeInput()]);
+    }
+    expect(sawFollowup).toBe(true);
+    expect(followup.fighters[0].superMeter).toBe(meterBefore - EX_FOLLOWUP_METER_COST);
+
+    // Back/Down + Y+B with < 50 meter falls back to regular special2 without spending meter.
+    for (const dir of [{ left: true }, { down: true }] as Array<Partial<InputState>>) {
+      const low = createGameState('kael', 'yumi', { skipIntro: true });
+      low.fighters[0].superMeter = EX_METER_COST - 1;
+      stepGame(low, [makeInput({ ...dir, heavy: true, special1: true }), makeInput()]);
+      expect(low.fighters[0].currentMove).toBe('special2');
+      expect(low.fighters[0].superMeter).toBeGreaterThanOrEqual(EX_METER_COST - 1);
+    }
+
+    // Gamepad/keyboard LT+RB and Y+RB still trigger EX Special 2.
+    for (const [label, padInput] of [
+      ['LT+RB', { exBtn: true, special2: true }],
+      ['Y+RB', { heavy: true, special2: true }],
+    ] as Array<[string, Partial<InputState>]>) {
+      const state = createGameState('kael', 'yumi', { skipIntro: true });
+      state.fighters[0].superMeter = EX_METER_COST;
+      stepGame(state, [makeInput(padInput), makeInput()]);
+      expect(state.fighters[0].currentMove, label).toBe('exSpecial2');
+      expect(state.fighters[0].superMeter, `${label} meter`).toBe(0);
+    }
+  });
+
+  it('airborne Down/Back/Up + Y+B triggers EX Special 2 for fighters whose exSpecial2 is not groundOnly (Kage)', () => {
+    expect(KAGE_DEF.moves.exSpecial2.groundOnly).toBe(false);
+
+    function makeAirborne(p1: 'kage' | 'yumi', p2: 'kage' | 'yumi', mode: 'cpu' | 'local2p' = 'cpu'): GameState {
+      const state = createGameState(p1, p2, { skipIntro: true, mode });
+      const idx = p1 === 'kage' ? 0 : 1;
+      state.fighters[idx].grounded = false;
+      state.fighters[idx].state = 'jump';
+      state.fighters[idx].y = GROUND_Y - 110;
+      state.fighters[idx].vy = -2;
+      state.fighters[idx].superMeter = EX_METER_COST;
+      return state;
+    }
+
+    const airEx2Cases: Array<[string, Partial<InputState>]> = [
+      ['Air Down+Y+B', { down: true, heavy: true, special1: true }],
+      ['Air Back+Y+B', { left: true, heavy: true, special1: true }],
+      ['Air Up+Y+B', { up: true, heavy: true, special1: true }],
+    ];
+    for (const [label, p1Input] of airEx2Cases) {
+      const state = makeAirborne('kage', 'yumi');
+      stepGame(state, [makeInput(p1Input), makeInput()]);
+      expect(state.fighters[0].currentMove, label).toBe('exSpecial2');
+      expect(state.fighters[0].superMeter, `${label} meter`).toBe(0);
+    }
+
+    // P2 facing left: Right + Y+B airborne triggers EX Special 2.
+    const p2Air = makeAirborne('yumi', 'kage', 'local2p');
+    expect(p2Air.fighters[1].facing).toBe(-1);
+    stepGame(p2Air, [makeInput(), makeInput({ right: true, heavy: true, special1: true })]);
+    expect(p2Air.fighters[1].currentMove).toBe('exSpecial2');
+    expect(p2Air.fighters[1].superMeter).toBe(0);
+
+    // Neutral Y+B and Forward + Y+B airborne do not trigger EX Special 2.
+    for (const [label, p1Input] of [
+      ['Air Neutral Y+B', { heavy: true, special1: true }],
+      ['Air Forward+Y+B', { right: true, heavy: true, special1: true }],
+    ] as Array<[string, Partial<InputState>]>) {
+      const state = makeAirborne('kage', 'yumi');
+      stepGame(state, [makeInput(p1Input), makeInput()]);
+      expect(state.fighters[0].currentMove, label).not.toBe('exSpecial2');
+      expect(state.fighters[0].superMeter, `${label} meter`).toBeGreaterThanOrEqual(EX_METER_COST);
+    }
+  });
+
+  it('airborne Down+B and Back+B trigger Air Special 2 across all 10 fighters while Neutral/Forward/Up+B remain Air Special 1', () => {
+    const airSp2Inputs: Array<[string, Partial<InputState>]> = [
+      ['Down+B', { down: true, special1: true }],
+      ['Back+B', { left: true, special1: true }],
+      ['Down-Back+B', { down: true, left: true, special1: true }],
+      ['Down-Forward+B', { down: true, right: true, special1: true }],
+    ];
+    const airSp1Inputs: Array<[string, Partial<InputState>]> = [
+      ['Neutral B', { special1: true }],
+      ['Forward+B', { right: true, special1: true }],
+      ['Up+B', { up: true, special1: true }],
+    ];
+
+    for (const def of FIGHTER_LIST) {
+      for (const [label, p1Input] of airSp2Inputs) {
+        const state = createGameState(def.id, 'kael', { skipIntro: true });
+        state.fighters[0].grounded = false;
+        state.fighters[0].state = 'jump';
+        state.fighters[0].y = GROUND_Y - 100;
+        state.fighters[0].vy = -2;
+        stepGame(state, [makeInput(p1Input), makeInput()]);
+        expect(state.fighters[0].currentMove, `${def.id} ${label}`).toBe('airSpecial2');
+      }
+
+      for (const [label, p1Input] of airSp1Inputs) {
+        const state = createGameState(def.id, 'kael', { skipIntro: true });
+        state.fighters[0].grounded = false;
+        state.fighters[0].state = 'jump';
+        state.fighters[0].y = GROUND_Y - 100;
+        state.fighters[0].vy = -2;
+        stepGame(state, [makeInput(p1Input), makeInput()]);
+        expect(state.fighters[0].currentMove, `${def.id} ${label}`).toBe('airSpecial1');
+      }
+    }
+
+    // P2 facing left: Right + B in the air triggers Air Special 2; Left + B triggers Air Special 1.
+    const p2Sp2 = createGameState('kael', 'yumi', { skipIntro: true, mode: 'local2p' });
+    p2Sp2.fighters[1].grounded = false;
+    p2Sp2.fighters[1].state = 'jump';
+    p2Sp2.fighters[1].y = GROUND_Y - 100;
+    p2Sp2.fighters[1].vy = -2;
+    stepGame(p2Sp2, [makeInput(), makeInput({ right: true, special1: true })]);
+    expect(p2Sp2.fighters[1].currentMove).toBe('airSpecial2');
+
+    const p2Sp1 = createGameState('kael', 'yumi', { skipIntro: true, mode: 'local2p' });
+    p2Sp1.fighters[1].grounded = false;
+    p2Sp1.fighters[1].state = 'jump';
+    p2Sp1.fighters[1].y = GROUND_Y - 100;
+    p2Sp1.fighters[1].vy = -2;
+    stepGame(p2Sp1, [makeInput(), makeInput({ left: true, special1: true })]);
+    expect(p2Sp1.fighters[1].currentMove).toBe('airSpecial1');
+
+    // Gamepad/keyboard Air RB (special2) still triggers Air Special 2.
+    const airRb = createGameState('kael', 'yumi', { skipIntro: true });
+    airRb.fighters[0].grounded = false;
+    airRb.fighters[0].state = 'jump';
+    airRb.fighters[0].y = GROUND_Y - 100;
+    airRb.fighters[0].vy = -2;
+    stepGame(airRb, [makeInput({ special2: true }), makeInput()]);
+    expect(airRb.fighters[0].currentMove).toBe('airSpecial2');
   });
 });
 
@@ -2697,6 +2822,180 @@ describe('Wave 3 Fighters: VOLT, HANA, and REXX', () => {
         state.fighters[0].health +
         (state.fighters[1].maxHealth - state.fighters[1].health);
       expect(totalDmg).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('10-Fighter Throw Choreography Timing, Tech Window & Beat Cues', () => {
+  function connectGrab(attackerId: (typeof ROSTER_ORDER)[number], defenderId: (typeof ROSTER_ORDER)[number] = 'kael'): GameState {
+    const state = createGameState(attackerId, defenderId, { skipIntro: true });
+    state.fighters[0].x = 400;
+    state.fighters[1].x = 468;
+    state.firstAttackAwarded = true;
+
+    stepGame(state, [makeInput({ throwBtn: true }), makeInput()]);
+    expect(state.fighters[0].state).toBe('throwAttempt');
+
+    const startup = FIGHTERS[attackerId].moves.throw.startup;
+    runFrames(state, startup);
+
+    expect(state.fighters[0].throwGrabConnected).toBe(true);
+    expect(state.fighters[0].stateFrame).toBe(0);
+    expect(state.fighters[1].state).toBe('thrown');
+    expect(state.fighters[1].stateFrame).toBe(0);
+    expect(state.fighters[1].throwTechWindowFrames).toBe(THROW_TECH_WINDOW_CANONICAL);
+    expect(state.fighters[1].thrownFrames).toBe(getThrowChoreography(attackerId).duration);
+    return state;
+  }
+
+  it('allows throw tech throughout the 7-frame clinch window (including frame 7) with 0 damage', () => {
+    for (const techFrame of [1, 4, THROW_TECH_WINDOW_CANONICAL]) {
+      const state = connectGrab('kael', 'yumi');
+      runFrames(state, techFrame - 1);
+      expect(state.fighters[1].state).toBe('thrown');
+
+      stepGame(state, [makeInput(), makeInput({ throwBtn: true })]);
+      expect(state.fighters[0].state, `tech at frame ${techFrame}`).toBe('throwTech');
+      expect(state.fighters[1].state, `tech at frame ${techFrame}`).toBe('throwTech');
+      expect(state.fighters[0].throwGrabConnected).toBe(false);
+      expect(state.vfxEvents.some((e) => e.type === 'throwTech')).toBe(true);
+      expect(state.callouts.some((c) => c.text === 'TECH!')).toBe(true);
+
+      runFrames(state, 20);
+      expect(state.fighters[0].health).toBe(MAX_HEALTH);
+      expect(state.fighters[1].health).toBe(MAX_HEALTH);
+    }
+  });
+
+  it('rejects late throw tech attempts after frame 7 and completes the throw to full damage', () => {
+    for (const lateAttempt of [
+      { frame: THROW_TECH_WINDOW_CANONICAL + 1, input: { throwBtn: true } },
+      { frame: 12, input: { light: true, kick: true } },
+    ]) {
+      const state = connectGrab('gaius', 'yumi');
+      const choreo = getThrowChoreography('gaius');
+
+      // Advance into the untechable cinematic phase past frame 7.
+      runFrames(state, lateAttempt.frame - 1);
+      expect(state.fighters[1].state).toBe('thrown');
+      expect(state.fighters[1].throwTechWindowFrames).toBe(0);
+
+      // Defender presses throw late -> rejected!
+      stepGame(state, [makeInput(), makeInput(lateAttempt.input)]);
+      expect(state.fighters[0].state).toBe('throwAttempt');
+      expect(state.fighters[0].throwGrabConnected).toBe(true);
+      expect(state.fighters[1].state).toBe('thrown');
+      expect(state.vfxEvents.some((e) => e.type === 'throwTech')).toBe(false);
+      expect(state.callouts.some((c) => c.text === 'TECH!')).toBe(false);
+
+      // Run remaining frames to slam completion.
+      runFrames(state, choreo.duration - lateAttempt.frame);
+      expect(state.fighters[1].state).toBe('knockdown');
+      expect(state.fighters[1].thrownFrames).toBe(0);
+      expect(state.fighters[1].health).toBe(MAX_HEALTH - GAIUS_DEF.moves.throw.damage);
+      expect(state.fighters[0].state).toBe('idle');
+      expect(state.fighters[0].throwGrabConnected).toBe(false);
+    }
+  });
+
+  it('completes full per-fighter throw duration, slam alignment, exact damage, meter, hitstop, and slam VFX for all 10 fighters', () => {
+    for (const fighterId of ROSTER_ORDER) {
+      const defenderId = fighterId === 'kael' ? 'yumi' : 'kael';
+      const state = connectGrab(fighterId, defenderId);
+      const def = FIGHTERS[fighterId];
+      const move = def.moves.throw;
+      const choreo = getThrowChoreography(fighterId);
+      const startHealth = state.fighters[1].health;
+      const attackerStartX = state.fighters[0].x;
+      const attackerStartMeter = state.fighters[0].superMeter;
+
+      // Advance through all frames prior to slam completion: victim remains thrown with 0 damage taken.
+      for (let f = 1; f < choreo.duration; f++) {
+        stepGame(state, [makeInput(), makeInput()]);
+        expect(state.fighters[0].stateFrame, `${fighterId}@${f} attacker sync`).toBe(f);
+        expect(state.fighters[1].stateFrame, `${fighterId}@${f} defender sync`).toBe(f);
+        expect(state.fighters[1].state, `${fighterId}@${f} still thrown`).toBe('thrown');
+        expect(state.fighters[1].thrownFrames, `${fighterId}@${f} countdown`).toBe(
+          choreo.duration - f,
+        );
+        expect(state.fighters[1].health, `${fighterId}@${f} no early damage`).toBe(startHealth);
+      }
+
+      // Final frame fires completeThrowSlam.
+      stepGame(state, [makeInput(), makeInput()]);
+      expect(state.fighters[1].state, `${fighterId} slam knockdown`).toBe('knockdown');
+      expect(state.fighters[1].thrownFrames, `${fighterId} thrownFrames cleared`).toBe(0);
+      expect(state.fighters[1].throwTechWindowFrames, `${fighterId} techWindow cleared`).toBe(0);
+      expect(state.fighters[1].knockdownFrames, `${fighterId} knockdown duration`).toBe(32);
+      expect(state.fighters[1].vx, `${fighterId} knockbackX`).toBe(move.knockbackX);
+      expect(state.fighters[1].vy, `${fighterId} knockbackY`).toBe(move.knockbackY);
+      expect(state.fighters[1].grounded, `${fighterId} launched`).toBe(false);
+      expect(state.fighters[1].x, `${fighterId} slamOffsetX alignment`).toBe(
+        attackerStartX + choreo.slamOffsetX,
+      );
+      expect(state.fighters[1].health, `${fighterId} exact damage`).toBe(
+        startHealth - move.damage,
+      );
+      expect(state.fighters[0].superMeter, `${fighterId} exact meter gain`).toBe(
+        attackerStartMeter + move.meterGainOnHit,
+      );
+      expect(state.fighters[1].superMeter, `${fighterId} defender meter gain`).toBe(6);
+      expect(state.fighters[0].state, `${fighterId} attacker idle`).toBe('idle');
+      expect(state.fighters[0].throwGrabConnected, `${fighterId} grab flag cleared`).toBe(false);
+      expect(state.hitstopFrames, `${fighterId} slam hitstop`).toBeGreaterThanOrEqual(
+        choreo.slamHitstop,
+      );
+      expect(state.screenShake.intensity, `${fighterId} slam shake`).toBeGreaterThanOrEqual(
+        choreo.slamShake,
+      );
+
+      const slamVfxTypes = state.vfxEvents.map((e) => e.type);
+      expect(slamVfxTypes, `${fighterId} slam hitSpark`).toContain('hitSpark');
+      expect(slamVfxTypes, `${fighterId} slam dust`).toContain('dust');
+      if (choreo.slamVfxType) {
+        expect(slamVfxTypes, `${fighterId} slam signature VFX`).toContain(choreo.slamVfxType);
+      }
+    }
+  });
+
+  it('fires mid-throw beat VFX, screen shake, defender flash, and afterimages on exact beat frames for all 10 fighters', () => {
+    for (const fighterId of ROSTER_ORDER) {
+      const defenderId = fighterId === 'yumi' ? 'kael' : 'yumi';
+      const state = connectGrab(fighterId, defenderId);
+      const choreo = getThrowChoreography(fighterId);
+      const firedBeats: Array<{ frame: number; type: VfxEventType }> = [];
+
+      for (let f = 1; f < choreo.duration; f++) {
+        const afterimagesBefore = state.afterimages.length;
+        stepGame(state, [makeInput(), makeInput()]);
+
+        if (f < THROW_TECH_WINDOW_CANONICAL) {
+          expect(state.vfxEvents.length, `${fighterId}@${f} no clinch beats`).toBe(0);
+        }
+
+        const expectedBeat = choreo.beats.find((b) => b.frame === f);
+        if (expectedBeat) {
+          const matching = state.vfxEvents.find((e) => e.type === expectedBeat.vfxType);
+          expect(matching, `${fighterId}@${f} missing ${expectedBeat.vfxType}`).toBeDefined();
+          expect(
+            state.screenShake.intensity,
+            `${fighterId}@${f} beat shake`,
+          ).toBeGreaterThanOrEqual(expectedBeat.shake);
+          expect(state.screenShake.frames, `${fighterId}@${f} beat shakeFrames`).toBeGreaterThan(0);
+          expect(state.fighters[1].flashTimer, `${fighterId}@${f} defender flash`).toBeGreaterThan(0);
+          if (expectedBeat.afterimage) {
+            expect(
+              state.afterimages.length,
+              `${fighterId}@${f} beat afterimage`,
+            ).toBeGreaterThan(afterimagesBefore);
+          }
+          firedBeats.push({ frame: f, type: expectedBeat.vfxType });
+        }
+      }
+
+      expect(firedBeats, `${fighterId} all beats fired`).toEqual(
+        choreo.beats.map((b) => ({ frame: b.frame, type: b.vfxType })),
+      );
     }
   });
 });

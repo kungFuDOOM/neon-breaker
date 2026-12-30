@@ -19,7 +19,8 @@ function playing(): MatchState {
 const start = (st: MatchState) => st.fightStart;
 
 describe('match flow', () => {
-  it('moves waiting -> select once both join, then starts when both pick', () => {
+  it('moves waiting -> select once both join, then starts immediately when both pick', () => {
+    expect(COUNTDOWN_MS).toBe(0);
     const st = initMatch('room1234', true, [seat('a'), seat('b')], 0);
     expect(kinds(onJoin(st, 0, 1))).toEqual(['welcome']);
     expect(kinds(onJoin(st, 1, 2))).toEqual(['welcome', 'opp_here', 'select']);
@@ -27,18 +28,25 @@ describe('match flow', () => {
     onPick(st, 0, 'kael', 'neon_rooftop', 3, rand);
     const fx = onPick(st, 1, 'yumi', 'shibuya_skyrail', 4, rand);
     expect(kinds(fx)).toContain('start');
+    const startMsg = fx.find((e) => e.k === 'send' && e.msg.t === 'start');
+    expect(startMsg).toMatchObject({ k: 'send', msg: { t: 'start', countdownMs: 0 } });
     expect(st.phase).toBe('playing');
     expect(st.fighters).toEqual(['kael', 'yumi']);
     expect(st.stage).toBe('neon_rooftop'); // rand 0.1 < 0.5 -> player 1's stage
-    expect(st.fightStart).toBe(4 + COUNTDOWN_MS);
+    expect(st.fightStart).toBe(4);
+    expect(st.stallCheck).toBe(4 + STALL_CHECK_MS);
   });
-  it('fills random picks on select timeout', () => {
-    const st = initMatch('room1234', false, [seat('a'), seat('b')], 0);
-    onJoin(st, 0, 1); onJoin(st, 1, 2);
-    onPick(st, 0, 'kael', 'neon_rooftop', 3, rand);
-    const fx = onAlarm(st, 2 + SELECT_MS, rand);
-    expect(kinds(fx)).toContain('start');
-    expect(st.seats[1].pick).not.toBeNull();
+  it('fills random picks on select timeout and never picks kurogane', () => {
+    for (let step = 0; step < 20; step++) {
+      const r = () => step / 20;
+      const st = initMatch('room1234', false, [seat('a'), seat('b')], 0);
+      onJoin(st, 0, 1); onJoin(st, 1, 2);
+      onPick(st, 0, 'kael', 'neon_rooftop', 3, r);
+      const fx = onAlarm(st, 2 + SELECT_MS, r);
+      expect(kinds(fx)).toContain('start');
+      expect(st.seats[1].pick).not.toBeNull();
+      expect(st.seats[1].pick!.fighter).not.toBe('kurogane');
+    }
   });
   it('closes as no_show if the opponent never joins', () => {
     const st = initMatch('room1234', false, [seat('a'), seat('b')], 0);
@@ -62,6 +70,22 @@ describe('results', () => {
     const t = start(st) + 30_000;
     onResult(st, 0, { w: 0, r: [2, 0], fr: 3000 }, t);
     expect(onResult(st, 1, { w: 1, r: [0, 2], fr: 3000 }, t)[0]).toMatchObject({ winner: -1, reason: 'void' });
+  });
+  it('enforces MIN_MATCH_MS cleanly with zero worker countdown', () => {
+    const st = playing();
+    expect(st.fightStart).toBe(4);
+    const tooEarly = st.fightStart + MIN_MATCH_MS - 1;
+    onResult(st, 0, { w: 0, r: [2, 0], fr: 400 }, tooEarly);
+    expect(onResult(st, 1, { w: 0, r: [2, 0], fr: 400 }, tooEarly)[0]).toMatchObject({ reason: 'void' });
+
+    const st2 = playing();
+    const justEnough = st2.fightStart + MIN_MATCH_MS;
+    onResult(st2, 0, { w: 1, r: [0, 2], fr: 480 }, justEnough);
+    expect(onResult(st2, 1, { w: 1, r: [0, 2], fr: 480 }, justEnough)[0]).toMatchObject({
+      k: 'finalize',
+      winner: 1,
+      reason: 'ko',
+    });
   });
   it('voids implausibly fast results', () => {
     const st = playing();

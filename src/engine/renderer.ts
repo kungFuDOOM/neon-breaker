@@ -6,7 +6,24 @@ import {
   localBoxToRect,
 } from './combat';
 import { SPRITE_ASSET_VERSION } from './assetVersion';
+import { SPRITE_ANCHOR_ROW, bodyScaleOffsetY, getSpriteBodyScale } from './spriteScale';
 import { getFighterDef, ROSTER_ORDER } from './fighters';
+import {
+  applyPalette,
+  getFighterPalette,
+  getPaletteVisualTier,
+  type PaletteId,
+  type PaletteVisualTier,
+} from './palettes';
+import {
+  KO_CALM_ZOOM,
+  KO_PEAK_ZOOM,
+  koCameraZoom,
+  koFrame,
+  koStepProgress,
+  sampleKoBurst,
+  type KoBurst,
+} from './koCinematic';
 import { resolveStageId as normalizeStageId, STAGE_LIST, STAGE_ORDER } from './stages';
 import {
   dashBackwardFrameIndex,
@@ -21,6 +38,7 @@ import {
   computeHitstopShake,
   computeKnockdownSettleTransform,
   computeSmearArcWindow,
+  sampleBlinkAlpha,
   computeSpecialStatePose,
   computeTurnaroundTransform,
   computeWakeupTransform,
@@ -70,6 +88,7 @@ import {
   foregroundAlpha,
   lightningStrobe,
   STAGE_ART_WIDTH,
+  STAGE_SCENES,
   StageAtmosphere,
   type AtmosphereFrame,
 } from './stageAtmosphere';
@@ -113,6 +132,7 @@ import {
   type ChainBurstFx,
 } from './chainVfx';
 import {
+  comboTierProgress,
   getComboIntensity,
   shouldComboImpactFlash,
   superComboHits,
@@ -129,15 +149,35 @@ import {
   yumiSlashSegment,
 } from './superVfx';
 import {
+  createThrowAnimSample,
+  createThrowGhostSample,
+  getThrowChoreography,
+  sampleThrowAnim,
+  sampleThrowGhost,
+  THROW_TORSO_PIVOT_Y,
+  type ThrowAnimSample,
+  type ThrowGhostSample,
+} from './throwAnim';
+import {
+  createThrowVfxScene,
+  drawThrowBackVfx,
+  drawThrowFrontVfx,
+  drawThrowSlamResidualVfx,
+  resolveThrowVfxPalette,
+  type ThrowVfxScene,
+} from './throwVfx';
+import {
   AfterimageGhost,
   CombatCallout,
   DustPuff,
   Facing,
+  FighterDefinition,
   FighterId,
   FighterState,
   GameState,
   GROUND_Y,
   KO_SLOWMO_FRAMES,
+  KO_SLOWMO_RATE,
   MAX_SUPER_METER,
   SUPER_FLASH_FRAMES,
   MoveDefinition,
@@ -149,6 +189,8 @@ import {
   SparkEvent,
   SpriteSheetKey,
   STAGE_HEIGHT,
+  STAGE_LEFT_BOUND,
+  STAGE_RIGHT_BOUND,
   STAGE_WIDTH,
   StageId,
   VfxEventType,
@@ -157,6 +199,8 @@ import {
 export interface RenderOptions {
   /** Suppress the background canvas announcer banner while the match-end modal is open. */
   suppressMatchEndBanner?: boolean;
+  /** Override the match-end banner text/subtext for client-local perspective (e.g. online matches). */
+  matchEndBannerOverride?: { text: string; subtext?: string };
 }
 
 export function shouldDrawAnnouncerBanner(
@@ -172,11 +216,31 @@ export function shouldDrawAnnouncerBanner(
   return true;
 }
 
+const SHEET_KEYS: readonly SpriteSheetKey[] = [
+  'idle',
+  'walk',
+  'attacks',
+  'specials',
+  'reactions',
+  'portrait',
+];
+
 const SPRITE_FRAME_SIZE = 128;
 const SPRITE_SCALE = 3; // Crisp 3x integer scale -> 384x384 draw box
 const SPRITE_DRAW_SIZE = SPRITE_FRAME_SIZE * SPRITE_SCALE; // 384
 const ANCHOR_X = 64 * SPRITE_SCALE; // 192
-const ANCHOR_Y = 110 * SPRITE_SCALE; // 330 -> foot baseline y=110 maps directly to GROUND_Y=476
+const ANCHOR_Y = SPRITE_ANCHOR_ROW * SPRITE_SCALE; // 330 -> foot baseline y=110 maps directly to GROUND_Y=476
+const CONTOUR_FRAME_SIZE = SPRITE_FRAME_SIZE + 2; // 130x130 padded 1-texel border
+const CONTOUR_DRAW_SIZE = CONTOUR_FRAME_SIZE * SPRITE_SCALE; // 390x390
+const MAX_CONTOUR_CACHE = 32;
+const MAX_RIM_CACHE = 48;
+const MAX_BOUNCE_CACHE = 32;
+const CONTOUR_CARDINAL_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0, 1],
+  [2, 1],
+  [1, 0],
+  [1, 2],
+];
 
 const CAMERA_MIN_ZOOM = 1.0;
 const CAMERA_CLOSE_ZOOM = 1.12;
@@ -209,26 +273,115 @@ const PARRY_RIM_OFFSETS: ReadonlyArray<readonly [number, number]> = [[-4, 0], [4
 const NO_SHAKE = { x: 0, y: 0 } as const;
 
 // Fixed glow ramps, rendered once and reused as sprites.
+const GOLD_MASTERY_AURA_STOPS: GlowStops = [
+  [0, 'rgba(255, 248, 204, 0.56)'],
+  [0.36, 'rgba(255, 212, 71, 0.36)'],
+  [0.72, 'rgba(184, 123, 18, 0.18)'],
+  [1, 'rgba(184, 123, 18, 0)'],
+];
+
+export interface MasteryRimSpec {
+  color: string;
+  outerColor: string | null;
+  alpha: number;
+  outerAlpha: number;
+  offsetPx: number;
+  outerOffsetPx: number;
+}
+
+export interface GoldSheenSample {
+  /** Whether the periodic diagonal sheen band is currently sweeping across the sprite. */
+  active: boolean;
+  /** Normalized progress across the active sweep [0..1]. */
+  progress: number;
+  /** Sweep band center in 128px frame coordinates (x + y = bandOffset). */
+  bandOffset: number;
+  /** Overall opacity of the specular sweep [0..1]. */
+  alpha: number;
+}
+
+/** Samples the periodic diagonal 24K gold shimmer sweep in 128x128 sprite-frame space. */
+export function sampleGoldSheen(tick: number, calm = false): GoldSheenSample {
+  const period = calm ? 150 : 108;
+  const duration = 28;
+  const safeTick = Number.isFinite(tick) ? Math.floor(tick) : 0;
+  const phase = ((safeTick % period) + period) % period;
+  if (phase >= duration) {
+    return { active: false, progress: 0, bandOffset: -24, alpha: 0 };
+  }
+  const progress = phase / duration;
+  const bandOffset = -24 + progress * 304;
+  const alpha = Math.sin(progress * Math.PI) * (calm ? 0.45 : 0.74);
+  return { active: true, progress, bandOffset, alpha };
+}
+
+/** Samples the silhouette rim specification for Tier 3, Tier 5, and Tier 10 mastery palettes. */
+export function sampleMasteryRim(
+  palette: PaletteId,
+  accentColor: string,
+  secondaryColor: string,
+  tick: number,
+  calm = false,
+): MasteryRimSpec | null {
+  const tier = getPaletteVisualTier(palette);
+  if (tier < 3) return null;
+  const speed = calm ? 0.5 : 1;
+  const wave = Math.sin(tick * 0.16 * speed);
+  const wave2 = Math.sin(tick * 0.2 * speed + 1.1);
+
+  if (tier === 3) {
+    return {
+      color: accentColor,
+      outerColor: null,
+      alpha: 0.34 + 0.12 * wave,
+      outerAlpha: 0,
+      offsetPx: 2,
+      outerOffsetPx: 0,
+    };
+  }
+
+  if (tier === 5) {
+    return {
+      color: accentColor,
+      outerColor: secondaryColor,
+      alpha: 0.5 + 0.16 * wave,
+      outerAlpha: 0.22 + 0.08 * wave2,
+      offsetPx: 3,
+      outerOffsetPx: 5,
+    };
+  }
+
+  const sheen = sampleGoldSheen(tick, calm);
+  const isGlint = sheen.active || Math.sin(tick * 0.18 * speed) > 0.68;
+  return {
+    color: isGlint ? '#fff6c2' : '#ffd84d',
+    outerColor: '#ffd84d',
+    alpha: isGlint ? 0.72 : 0.56 + 0.14 * wave,
+    outerAlpha: 0.28 + 0.1 * wave2,
+    offsetPx: 3,
+    outerOffsetPx: 5,
+  };
+}
+
+/** Resolves the upgraded dash/afterimage trail tint for the worn mastery palette. */
+export function resolveMasteryTrailColor(
+  palette: PaletteId,
+  accentColor: string,
+  secondaryColor: string,
+  fallbackColor: string,
+  tick: number,
+): string {
+  const tier = getPaletteVisualTier(palette);
+  if (tier === 10) return tick % 4 === 0 ? '#fff3b0' : '#ffd84d';
+  if (tier === 5) return tick % 4 === 0 ? secondaryColor : accentColor;
+  if (tier === 3) return accentColor;
+  return fallbackColor;
+}
+
 const EX_AURA_STOPS: GlowStops = [
   [0, 'rgba(255, 250, 195, 0.52)'],
   [0.45, 'rgba(255, 215, 0, 0.32)'],
   [1, 'rgba(255, 175, 0, 0)'],
-];
-const MINE_HALO_STOPS: GlowStops = [
-  [0, 'rgba(180, 250, 255, 0.82)'],
-  [0.45, 'rgba(192, 77, 255, 0.48)'],
-  [1, 'rgba(192, 77, 255, 0)'],
-];
-const EX_MINE_HALO_STOPS: GlowStops = [
-  [0, 'rgba(255, 245, 175, 0.85)'],
-  [0.45, 'rgba(255, 215, 0, 0.42)'],
-  [1, 'rgba(255, 215, 0, 0)'],
-];
-const ORBITAL_AURA_STOPS: GlowStops = [
-  [0, 'rgba(255, 255, 255, 0.95)'],
-  [0.28, 'rgba(0, 229, 255, 0.82)'],
-  [0.62, 'rgba(192, 77, 255, 0.65)'],
-  [1, 'rgba(90, 10, 180, 0)'],
 ];
 const FISSURE_STOPS: GlowStops = [
   [0, 'rgba(255, 110, 32, 0.62)'],
@@ -239,6 +392,12 @@ const EX_FISSURE_STOPS: GlowStops = [
   [0, 'rgba(255, 224, 96, 0.72)'],
   [0.6, 'rgba(220, 30, 20, 0.25)'],
   [1, 'rgba(220, 30, 20, 0)'],
+];
+const PROJ_CONTRAST_STOPS: GlowStops = [
+  [0, 'rgba(4, 6, 16, 0.92)'],
+  [0.45, 'rgba(4, 6, 16, 0.52)'],
+  [0.78, 'rgba(4, 6, 16, 0.16)'],
+  [1, 'rgba(4, 6, 16, 0)'],
 ];
 /** Seismic wave rock pillars: x offset, base width, and height relative to the wave. */
 const SEISMIC_PILLARS: ReadonlyArray<{ ox: number; w: number; rise: number }> = [
@@ -252,7 +411,8 @@ const TRAIN_NOSE_STOPS: GlowStops = [
   [1, 'rgba(0, 180, 255, 0)'],
 ];
 
-type SheetMap = Record<SpriteSheetKey, HTMLImageElement | null>;
+type SpriteImage = HTMLImageElement | HTMLCanvasElement;
+type SheetMap = Record<SpriteSheetKey, SpriteImage | null>;
 
 type InternalSparkType = VfxEventType | 'parry' | 'counter';
 
@@ -263,10 +423,13 @@ interface ProceduralPoseTransform {
   scaleY: number;
   skewX: number;
   rotate: number;
+  /** Optional vertical rotation pivot in local fighter pixels (0 = feet, -96 = torso center). */
+  pivotY?: number;
 }
 
 interface AfterimageEntry {
   active: boolean;
+  owner: PlayerIndex;
   fighterId: FighterId;
   sheet: SpriteSheetKey;
   frameIndex: number;
@@ -297,6 +460,12 @@ interface SparkInstance {
   seed: number;
   /** Size multiplier for hits landed deeper into a regular chain (default 1). */
   chainScale?: number;
+  /** Visual mastery tier of the attacker/owner (0, 1, 3, 5, 10) for tier-specific spark accents. */
+  masteryTier?: PaletteVisualTier;
+  /** Secondary tier accent color for multi-tone mastery spark flares. */
+  secondaryColor?: string;
+  /** Fighter who caused the spark, for effects that change shape per fighter. */
+  fighterId?: FighterId;
 }
 
 interface RainDrop {
@@ -344,6 +513,7 @@ interface AuraSpark {
   color: string;
   life: number;
   maxLife: number;
+  shape?: 'streak' | 'diamond';
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -358,6 +528,13 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+interface KoStep {
+  fromX: number;
+  fromY: number;
+  x: number;
+  y: number;
 }
 
 export class ArcadeRenderer {
@@ -392,13 +569,23 @@ export class ArcadeRenderer {
   private stageFloorGradients: Record<StageId, CanvasGradient>;
   private stageVignetteGradient: CanvasGradient;
   private sheets: Record<FighterId, SheetMap>;
+  /** Recolored copies of the sheets, keyed by `${fighterId}:${palette}`, baked lazily. */
+  private readonly paletteSheets = new Map<string, SheetMap>();
+  private readonly portraitUrls = new Map<string, string>();
+  private readonly paletteLooks = new Map<string, FighterDefinition>();
+  private palettes: readonly [PaletteId, PaletteId] = ['default', 'default'];
 
   // Pre-rendered glows & cached gradients shared by every effect (no per-frame gradient builds)
-  private readonly glows = new GlowSpriteCache();
+  private readonly glows = new GlowSpriteCache(80);
   private readonly gradients = new GradientCache();
+  private readonly halftonePattern: CanvasPattern | null = null;
   private readonly meterAuras = new Map<string, HTMLCanvasElement>();
   private readonly superAuras = new Map<string, HTMLCanvasElement>();
-  private readonly atmosphere = new StageAtmosphere(this.glows);
+  private readonly apexAuras = new Map<string, HTMLCanvasElement>();
+  private readonly contourCache = new Map<string, HTMLCanvasElement>();
+  private readonly rimCache = new Map<string, HTMLCanvasElement>();
+  private readonly bounceCache = new Map<string, HTMLCanvasElement>();
+  private readonly atmosphere = new StageAtmosphere(this.glows, this.gradients);
   private readonly atmosphereFrame: AtmosphereFrame = {
     tick: 0,
     left: 0,
@@ -416,6 +603,15 @@ export class ArcadeRenderer {
   private readonly frameLights = new FrameLightList();
   private readonly fighterLightIdx: number[] = [];
   private readonly koBeat = createKoBeat();
+  private readonly koBurst: KoBurst = { alpha: 0, radius: 0, ring: 0 };
+  /** World point where the final blow landed. */
+  private koImpact = { x: STAGE_WIDTH / 2, y: GROUND_Y - 88 };
+  private koStartZoom = CAMERA_MIN_ZOOM;
+  /** Fighter positions at the last two simulation steps of a KO, for smooth slow motion. */
+  private koSteps: [KoStep, KoStep] = [
+    { fromX: 0, fromY: 0, x: 0, y: 0 },
+    { fromX: 0, fromY: 0, x: 0, y: 0 },
+  ];
   private koBeatFrame = -1;
   /** Extra in-canvas text scale for small displays (see canvasTextScale). */
   private textScale = 1;
@@ -472,11 +668,18 @@ export class ArcadeRenderer {
   private prevWalkStepBucket: [number, number] = [-1, -1];
   private lastHitStrength: MoveStrength = 'heavy';
   private hitstopPeakFrames = 0;
+  private lastImpactX = STAGE_WIDTH / 2;
+  private lastImpactY = GROUND_Y - 108;
+  private lastImpactColor = '#ffd447';
+  private lastImpactStrength: MoveStrength = 'heavy';
+  private lastImpactIsCounter = false;
 
   private lastBannerKey = '';
   private bannerAnimFrame = 0;
   private lastComboCount: [number, number] = [0, 0];
   private comboPopFrame: [number, number] = [0, 0];
+  private comboTierPulseFrame: [number, number] = [0, 0];
+  private lastComboTier: [number, number] = [0, 0];
   private koFlashAlpha = 0;
   private prevPhase: GameState['phase'] = 'roundIntro';
   private animTick = 0;
@@ -514,6 +717,49 @@ export class ArcadeRenderer {
   private superImpactStrength: [number, number] = [0, 0];
   private superImpactStyle: [SuperImpactStyle, SuperImpactStyle] = ['white', 'white'];
 
+  // Choreographed throw animation & VFX (throwAnim.ts / throwVfx.ts) — reusable zero-alloc buffers
+  private readonly throwSample: ThrowAnimSample = createThrowAnimSample();
+  private readonly throwGhost: ThrowGhostSample = createThrowGhostSample();
+  private readonly throwVfxScene: ThrowVfxScene = createThrowVfxScene();
+  private readonly throwProc: [ProceduralPoseTransform, ProceduralPoseTransform] = [
+    { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0, rotate: 0, pivotY: 0 },
+    { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0, rotate: 0, pivotY: 0 },
+  ];
+  private activeThrowAttackerIdx: PlayerIndex | -1 = -1;
+  private activeThrowVictimIdx: PlayerIndex | -1 = -1;
+  private activeThrowVictimWorldX = 0;
+  private activeThrowVictimWorldY = GROUND_Y;
+  private activeHitstopFrames = 0;
+  private readonly throwSlamResidual: {
+    active: boolean;
+    attackerIdx: PlayerIndex;
+    fighterId: FighterId;
+    attackerX: number;
+    attackerY: number;
+    slamX: number;
+    slamY: number;
+    facing: Facing;
+    age: number;
+    maxAge: number;
+    holdPoseSheet: SpriteSheetKey;
+    holdPoseFrame: number;
+    holdProc: ProceduralPoseTransform;
+  } = {
+    active: false,
+    attackerIdx: 0,
+    fighterId: 'kael',
+    attackerX: 0,
+    attackerY: GROUND_Y,
+    slamX: 0,
+    slamY: GROUND_Y,
+    facing: 1,
+    age: 0,
+    maxAge: 14,
+    holdPoseSheet: 'attacks',
+    holdPoseFrame: 1,
+    holdProc: { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0, rotate: 0, pivotY: 0 },
+  };
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.canvasWidth = STAGE_WIDTH;
@@ -531,6 +777,7 @@ export class ArcadeRenderer {
     for (let i = 0; i < AFTERIMAGE_RING_CAPACITY; i++) {
       this.afterimageRing.push({
         active: false,
+        owner: 0,
         fighterId: 'kael',
         sheet: 'idle',
         frameIndex: 0,
@@ -558,6 +805,22 @@ export class ArcadeRenderer {
     }
     this.tintCtx = tCtx;
     this.tintCtx.imageSmoothingEnabled = false;
+
+    // Pre-bake a tiny 8x8 diagonal halftone/scanline tile for cut-ins and announcer banners
+    if (typeof ctx.createPattern === 'function') {
+      const patCanvas = document.createElement('canvas');
+      patCanvas.width = 8;
+      patCanvas.height = 8;
+      const pCtx = patCanvas.getContext('2d');
+      if (pCtx) {
+        pCtx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+        pCtx.fillRect(0, 0, 8, 1);
+        pCtx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+        pCtx.fillRect(1, 2, 2, 2);
+        pCtx.fillRect(5, 6, 2, 2);
+        this.halftonePattern = ctx.createPattern(patCanvas, 'repeat');
+      }
+    }
 
     // Cache static sky, floor, vignette, and ambient sign gradients per stage (zero per-frame allocations)
     const rooftopSky = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
@@ -935,17 +1198,9 @@ export class ArcadeRenderer {
       }
 
       const fighterIds: readonly FighterId[] = ROSTER_ORDER;
-      const keys: SpriteSheetKey[] = [
-        'idle',
-        'walk',
-        'attacks',
-        'specials',
-        'reactions',
-        'portrait',
-      ];
 
       for (const id of fighterIds) {
-        for (const key of keys) {
+        for (const key of SHEET_KEYS) {
           tasks.push(
             loadImage(`${import.meta.env.BASE_URL}sprites/${id}/${key}.png?v=${SPRITE_ASSET_VERSION}`)
               .then((img) => {
@@ -1010,6 +1265,8 @@ export class ArcadeRenderer {
     this.bannerAnimFrame = 0;
     this.lastComboCount = [0, 0];
     this.comboPopFrame = [0, 0];
+    this.comboTierPulseFrame = [0, 0];
+    this.lastComboTier = [0, 0];
     this.prevGrounded = [true, true];
     this.landingSquashFrames = [0, 0];
     this.takeoffStretchFrames = [0, 0];
@@ -1024,10 +1281,188 @@ export class ArcadeRenderer {
     this.prevWalkStepBucket = [-1, -1];
     this.lastHitStrength = 'heavy';
     this.hitstopPeakFrames = 0;
+    this.lastImpactX = STAGE_WIDTH / 2;
+    this.lastImpactY = GROUND_Y - 108;
+    this.lastImpactColor = '#ffd447';
+    this.lastImpactStrength = 'heavy';
+    this.lastImpactIsCounter = false;
     this.superFlashRemaining = [0, 0];
     this.superImpactKey = [-1, -1];
     this.superImpactTimer = [0, 0];
     this.superImpactStrength = [0, 0];
+    this.activeThrowAttackerIdx = -1;
+    this.activeThrowVictimIdx = -1;
+    this.activeHitstopFrames = 0;
+    this.throwSample.active = false;
+    this.throwSlamResidual.active = false;
+    this.throwSlamResidual.age = 0;
+    this.contourCache.clear();
+    this.rimCache.clear();
+    this.bounceCache.clear();
+  }
+
+  /** Sets the looks worn by [P1, P2] and bakes their palette sheets in the background. */
+  public setPalettes(palettes: readonly [PaletteId, PaletteId], ids: readonly [FighterId, FighterId]): void {
+    if (this.palettes[0] !== palettes[0] || this.palettes[1] !== palettes[1]) {
+      this.contourCache.clear();
+      this.rimCache.clear();
+      this.bounceCache.clear();
+    }
+    this.palettes = [palettes[0], palettes[1]];
+    const pending: Array<() => void> = [];
+    ids.forEach((id, i) => {
+      const palette = palettes[i];
+      if (palette === 'default') return;
+      for (const key of SHEET_KEYS) {
+        pending.push(() => this.getSheetFor(id, key, palette));
+      }
+    });
+    // One sheet per task, so the recolor never blocks a frame for long
+    const bakeNext = (): void => {
+      pending.shift()?.();
+      if (pending.length > 0) setTimeout(bakeNext, 0);
+    };
+    if (pending.length > 0) setTimeout(bakeNext, 0);
+  }
+
+  /** Portrait data URL in any mastery palette tier, or null while the art is still loading. */
+  public getPortraitDataUrl(fighterId: FighterId, palette: PaletteId = 'default'): string | null {
+    const cacheKey = `${fighterId}:${palette}`;
+    const cached = this.portraitUrls.get(cacheKey);
+    if (cached) return cached;
+    const base = this.sheets[fighterId].portrait;
+    if (!base) return null;
+    const isCanvasLike = (img: SpriteImage | null): img is HTMLCanvasElement =>
+      Boolean(img && typeof (img as HTMLCanvasElement).toDataURL === 'function');
+    const portrait =
+      palette === 'default'
+        ? isCanvasLike(base)
+          ? base
+          : applyPalette(fighterId, 'default', base)
+        : this.getSheetFor(fighterId, 'portrait', palette);
+    if (!isCanvasLike(portrait) || portrait.width <= 0 || portrait.height <= 0) {
+      return null;
+    }
+    try {
+      const url = portrait.toDataURL('image/png');
+      this.portraitUrls.set(cacheKey, url);
+      return url;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Portrait image URL in the EX look, or null while the art is still loading. */
+  public getExPortraitUrl(fighterId: FighterId): string | null {
+    return this.getPortraitDataUrl(fighterId, 'ex');
+  }
+
+  private getSheet(fighter: FighterState, key: SpriteSheetKey): SpriteImage | null {
+    return this.getSheetFor(fighter.fighterId, key, this.palettes[fighter.playerIndex]);
+  }
+
+  /** Sheet in the requested mastery tier. Falls back to the default art if it cannot be recolored. */
+  private getSheetFor(
+    fighterId: FighterId,
+    key: SpriteSheetKey,
+    palette: PaletteId,
+  ): SpriteImage | null {
+    const base = this.sheets[fighterId][key];
+    if (palette === 'default' || !base) return base;
+    const cacheKey = `${fighterId}:${palette}`;
+    let baked = this.paletteSheets.get(cacheKey);
+    if (!baked) {
+      baked = { idle: null, walk: null, attacks: null, specials: null, reactions: null, portrait: null };
+      this.paletteSheets.set(cacheKey, baked);
+    }
+    return (baked[key] ??= this.bakePaletteSheet(fighterId, palette, base));
+  }
+
+  private bakePaletteSheet(
+    fighterId: FighterId,
+    palette: PaletteId,
+    base: SpriteImage,
+  ): SpriteImage {
+    const canvas = applyPalette(fighterId, palette, base);
+    if (canvas.width <= 0 || canvas.height <= 0) return base;
+    return canvas;
+  }
+
+  /** Fighter definition with the accents of the look this side is wearing. */
+  private getLook(fighter: FighterState): FighterDefinition {
+    return this.getLookFor(fighter.fighterId, this.palettes[fighter.playerIndex]);
+  }
+
+  private getLookFor(fighterId: FighterId, palette: PaletteId): FighterDefinition {
+    const def = getFighterDef(fighterId);
+    if (palette === 'default') return def;
+    const cacheKey = `${fighterId}:${palette}`;
+    let look = this.paletteLooks.get(cacheKey);
+    if (!look) {
+      const { accentColor, secondaryColor } = getFighterPalette(fighterId, palette);
+      look = { ...def, accentColor, secondaryColor };
+      this.paletteLooks.set(cacheKey, look);
+    }
+    return look;
+  }
+
+  /** The simulation colors effects with default accents; swaps them for the look being worn. */
+  private wornColor(color: string, fighter: FighterState): string {
+    if (this.palettes[fighter.playerIndex] === 'default') return color;
+    const def = getFighterDef(fighter.fighterId);
+    const look = this.getLook(fighter);
+    if (color === def.accentColor) return look.accentColor;
+    return color === def.secondaryColor ? look.secondaryColor : color;
+  }
+
+  private withWornColor(ev: SparkEvent, state: GameState): SparkEvent {
+    if (ev.owner === undefined) return ev;
+    const fighter = state.fighters[ev.owner];
+    const palette = this.palettes[fighter.playerIndex];
+    if (palette === 'default') return ev;
+    if (!ev.color) {
+      return ev.type === 'hitSpark'
+        ? { ...ev, color: this.getLook(fighter).accentColor }
+        : ev;
+    }
+    const color = this.wornColor(ev.color, fighter);
+    return color === ev.color ? ev : { ...ev, color };
+  }
+
+  /** During a KO, places both fighters between the last two simulation steps. */
+  private smoothKoState(state: GameState): GameState {
+    if (state.phase !== 'koSlowMo') return state;
+    const t = koStepProgress(state.koSlowMoAccumulator, KO_SLOWMO_RATE);
+    const place = (f: FighterState): FighterState => {
+      const s = this.koSteps[f.playerIndex];
+      return { ...f, x: s.fromX + (s.x - s.fromX) * t, y: s.fromY + (s.y - s.fromY) * t };
+    };
+    return { ...state, fighters: [place(state.fighters[0]), place(state.fighters[1])] };
+  }
+
+  private trackKo(state: GameState): void {
+    const starting = this.prevPhase !== 'koSlowMo';
+    for (const f of state.fighters) {
+      const s = this.koSteps[f.playerIndex];
+      if (starting || state.koSlowMoAccumulator % KO_SLOWMO_RATE === 0) {
+        s.fromX = starting ? f.x : s.x;
+        s.fromY = starting ? f.y : s.y;
+        s.x = f.x;
+        s.y = f.y;
+      }
+    }
+    if (!starting) return;
+    this.koStartZoom = this.camZoom;
+    const [f0, f1] = state.fighters;
+    const hit = state.sparkEvents.find((ev) => ev.type === 'hitSpark');
+    if (hit) {
+      this.koImpact = { x: hit.x, y: hit.y };
+    } else if (f0.health <= 0 && f1.health <= 0) {
+      this.koImpact = { x: (f0.x + f1.x) / 2, y: Math.min(f0.y, f1.y) - 88 };
+    } else {
+      const defeated = this.getDefeatedFighter(state);
+      this.koImpact = { x: defeated.x, y: defeated.y - 88 };
+    }
   }
 
   /** Mirrors the global super-flash freeze counter onto its owner for super sampling. */
@@ -1052,6 +1487,52 @@ export class ArcadeRenderer {
       this.superFrames[idx],
     );
     return sf.active ? sf : null;
+  }
+
+  /**
+   * Detects an active connected throw (`attacker.state === 'throwAttempt' && throwGrabConnected`
+   * paired with `defender.state === 'thrown'`), samples `throwAnim.ts` into the reusable buffer,
+   * and updates world-space victim coordinates for VFX, shadows, lighting, and camera focus.
+   */
+  private syncActiveThrow(state: GameState): ThrowAnimSample | null {
+    this.activeHitstopFrames = state.hitstopFrames;
+    for (let i = 0; i < 2; i++) {
+      const attacker = state.fighters[i];
+      const defender = state.fighters[1 - i];
+      if (
+        attacker.state === 'throwAttempt' &&
+        attacker.throwGrabConnected &&
+        defender.state === 'thrown'
+      ) {
+        const choreo = getThrowChoreography(attacker.fighterId);
+        const tl = clamp(defender.stateFrame, 0, Math.max(0, choreo.duration - 1));
+        sampleThrowAnim(attacker.fighterId, defender.fighterId, tl, this.animTick, this.throwSample);
+        if (this.throwSample.active) {
+          this.activeThrowAttackerIdx = attacker.playerIndex;
+          this.activeThrowVictimIdx = defender.playerIndex;
+          this.activeThrowVictimWorldX = clamp(
+            attacker.x + this.throwSample.victimRelX * attacker.facing,
+            STAGE_LEFT_BOUND,
+            STAGE_RIGHT_BOUND,
+          );
+          this.activeThrowVictimWorldY = attacker.y + this.throwSample.victimRelY;
+          return this.throwSample;
+        }
+      }
+    }
+    this.activeThrowAttackerIdx = -1;
+    this.activeThrowVictimIdx = -1;
+    this.throwSample.active = false;
+    return null;
+  }
+
+  private isThrowSlamPoseHeld(fighter: FighterState): boolean {
+    return (
+      this.throwSlamResidual.active &&
+      this.activeHitstopFrames > 0 &&
+      this.throwSlamResidual.attackerIdx === fighter.playerIndex &&
+      fighter.state === 'idle'
+    );
   }
 
   private resolveStageId(state: GameState): StageId {
@@ -1112,11 +1593,22 @@ export class ArcadeRenderer {
       targetY = Math.min(STAGE_HEIGHT / 2 + 24, owner.y - 102);
       lerp = 0.22;
     } else if (state.phase === 'koSlowMo') {
+      // Zoom follows its own curve; the focus slides from the point of impact to the falling body.
+      const frame = koFrame(state);
+      const isDouble = f0.health <= 0 && f1.health <= 0;
       const defeated = this.getDefeatedFighter(state);
-      targetZoom = CAMERA_DRAMATIC_ZOOM;
-      targetX = defeated.x * 0.7 + ((f0.x + f1.x) * 0.5) * 0.3;
-      targetY = Math.min(STAGE_HEIGHT / 2 + 28, defeated.y - 96);
-      lerp = 0.16;
+      const follow = clamp((frame - 6) / 24, 0, 1);
+      const bodyX = isDouble ? mid : defeated.x * 0.75 + mid * 0.25;
+      const bodyY = (isDouble ? Math.min(f0.y, f1.y) : defeated.y) - 96;
+      targetX = this.koImpact.x + (bodyX - this.koImpact.x) * follow;
+      targetY = this.koImpact.y + (bodyY - this.koImpact.y) * follow;
+      lerp = this.atmosphereFrame.calm ? 0.12 : 0.3;
+      targetZoom = clamp(
+        koCameraZoom(frame, this.koStartZoom, this.atmosphereFrame.calm),
+        CAMERA_MIN_ZOOM,
+        Math.max(KO_PEAK_ZOOM, KO_CALM_ZOOM, this.koStartZoom),
+      );
+      this.camZoom = targetZoom;
     } else if (
       (state.phase === 'roundEnd' || state.phase === 'matchEnd') &&
       (state.roundWinner === 0 || state.roundWinner === 1)
@@ -1126,6 +1618,31 @@ export class ArcadeRenderer {
       targetX = winner.x * 0.65 + mid * 0.35;
       targetY = STAGE_HEIGHT / 2 - 8;
       lerp = 0.08;
+    } else if (
+      state.phase === 'fighting' &&
+      this.activeThrowAttackerIdx !== -1 &&
+      this.throwSample.active
+    ) {
+      // Subtle choreographed throw camera zoom & mid-pair tracking (softened under reduced motion)
+      const attacker = state.fighters[this.activeThrowAttackerIdx];
+      const s = this.throwSample;
+      const calm = this.atmosphereFrame.calm || prefersReducedMotion();
+      const rawZoom = clamp(s.camZoom, CAMERA_MIN_ZOOM, 1.16);
+      targetZoom = calm ? CAMERA_MIN_ZOOM + (rawZoom - CAMERA_MIN_ZOOM) * 0.45 : rawZoom;
+      const focusWorldX = clamp(
+        attacker.x + s.camFocusX * attacker.facing,
+        STAGE_LEFT_BOUND,
+        STAGE_RIGHT_BOUND,
+      );
+      const pairMidX = (attacker.x + this.activeThrowVictimWorldX) * 0.5;
+      targetX = focusWorldX * 0.55 + pairMidX * 0.45;
+      const focusWorldY = attacker.y + s.camFocusY;
+      targetY = clamp(
+        STAGE_HEIGHT / 2 + (focusWorldY - (GROUND_Y - 104)) * 0.55,
+        STAGE_HEIGHT / 2 - 58,
+        STAGE_HEIGHT / 2 + 18,
+      );
+      lerp = calm ? 0.1 : 0.16;
     } else {
       const distX = Math.abs(f0.x - f1.x);
       const closeFactor = clamp(
@@ -1139,7 +1656,10 @@ export class ArcadeRenderer {
       targetY = STAGE_HEIGHT / 2 + airOffset;
     }
 
-    const punchedTargetZoom = clamp(targetZoom + this.comboPunchZoom, CAMERA_MIN_ZOOM, CAMERA_SUPER_MAX_ZOOM);
+    const punchedTargetZoom =
+      state.phase === 'koSlowMo'
+        ? targetZoom
+        : clamp(targetZoom + this.comboPunchZoom, CAMERA_MIN_ZOOM, CAMERA_SUPER_MAX_ZOOM);
     this.camZoom += (punchedTargetZoom - this.camZoom) * lerp;
     // Land exactly on the target instead of creeping toward it, which made pixels crawl at rest
     if (Math.abs(punchedTargetZoom - this.camZoom) < 0.0008) this.camZoom = punchedTargetZoom;
@@ -1157,7 +1677,8 @@ export class ArcadeRenderer {
     this.neonFlickerColor = color;
   }
 
-  private pushSparkEvent(ev: SparkEvent, chainScale = 1): void {
+  private pushSparkEvent(source: SparkEvent, state: GameState, chainScale = 1): void {
+    const ev = this.withWornColor(source, state);
     let maxAge = 16;
     if (ev.type === 'hitSpark') {
       maxAge = ev.strength === 'super' ? 22 : ev.strength === 'light' ? 12 : 16;
@@ -1217,6 +1738,28 @@ export class ArcadeRenderer {
     const light = getEventLightSpec(ev.type, ev.strength ?? 'heavy');
     if (light) this.lightPool.spawn(light, ev.x, ev.y, ev.color ?? '#ffd447');
 
+    // Track focal point for localized hitstop focus lines (read-only visual cue)
+    if (
+      ev.type === 'hitSpark' ||
+      ev.type === 'parrySpark' ||
+      ev.type === 'blockSpark' ||
+      ev.type === 'wallBounce' ||
+      ev.type === 'koBurst'
+    ) {
+      this.lastImpactX = ev.x;
+      this.lastImpactY = ev.y;
+      this.lastImpactColor =
+        ev.color ??
+        (ev.type === 'parrySpark' || ev.type === 'blockSpark' ? '#52ebff' : '#ffd447');
+      this.lastImpactStrength = ev.strength ?? 'heavy';
+      this.lastImpactIsCounter = false;
+    }
+
+    const ownerFighter = ev.owner !== undefined ? state.fighters[ev.owner] : null;
+    const ownerPalette = ownerFighter ? this.palettes[ownerFighter.playerIndex] : 'default';
+    const masteryTier = getPaletteVisualTier(ownerPalette);
+    const secondaryColor = ownerFighter ? this.getLook(ownerFighter).secondaryColor : undefined;
+
     this.pushSpark({
       type: ev.type,
       x: ev.x,
@@ -1229,6 +1772,9 @@ export class ArcadeRenderer {
       maxAge,
       seed: (ev.id * 2654435761) >>> 0,
       chainScale,
+      masteryTier,
+      secondaryColor,
+      fighterId: ownerFighter?.fighterId,
     });
   }
 
@@ -1265,7 +1811,7 @@ export class ArcadeRenderer {
       if (!ready) continue;
 
       this.chainArcMove[i] = f.moveStartFrame;
-      const def = getFighterDef(f.fighterId);
+      const def = this.getLook(f);
       pushBounded(
         this.chainArcs,
         createChainArc(f, move.id, link.step, link.tier, def.accentColor, def.secondaryColor),
@@ -1299,7 +1845,7 @@ export class ArcadeRenderer {
     if (!link.isChained) return 1;
     this.chainHitMove[i] = f.moveStartFrame;
 
-    const def = getFighterDef(f.fighterId);
+    const def = this.getLook(f);
     const level = getChainIntensity(link.step, link.tier);
     pushBounded(
       this.chainBursts,
@@ -1353,6 +1899,7 @@ export class ArcadeRenderer {
     const slot = this.afterimageRing[this.afterimageCursor];
     this.afterimageCursor = (this.afterimageCursor + 1) % AFTERIMAGE_RING_CAPACITY;
     slot.active = true;
+    slot.owner = fighter.playerIndex;
     slot.fighterId = fighter.fighterId;
     slot.sheet = sheet;
     slot.frameIndex = frameIndex;
@@ -1407,7 +1954,7 @@ export class ArcadeRenderer {
     if (fighter.state !== 'attack') return null;
     const rawId = this.getRawMoveId(fighter);
     if (!rawId) return null;
-    const def = getFighterDef(fighter.fighterId);
+    const def = this.getLook(fighter);
     return def.moves[rawId as MoveId] ?? null;
   }
 
@@ -1443,13 +1990,13 @@ export class ArcadeRenderer {
       skewX = -localKnockDir * 0.11 * intensity;
       offsetX = localKnockDir * 9 * intensity;
       if (fighter.flashTimer > 3) {
-        scaleX = 0.94;
-        scaleY = 1.05;
+        scaleX = 0.975;
+        scaleY = 1.025;
       }
       return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
     }
 
-    // 2. Guard brace recoil on block (with clean crouch-guard squash so feet stay on GROUND_Y)
+    // 2. Guard brace recoil on block (minimal volume-preserving squash so body scale stays consistent)
     if (fighter.state === 'blockStand' || fighter.state === 'blockCrouch') {
       const brace = fighter.blockstunFrames > 0 ? clamp(fighter.blockstunFrames / 12, 0.25, 1) : 0;
       const hitDir =
@@ -1457,11 +2004,12 @@ export class ArcadeRenderer {
       const localKnockDir = hitDir * fighter.facing;
       skewX = -localKnockDir * 0.065 * brace;
       offsetX = localKnockDir * 4.5 * brace;
-      scaleX = 1 + 0.045 * brace;
-      scaleY = 1 - 0.045 * brace;
+      scaleX = 1 + 0.02 * brace;
+      scaleY = 1 - 0.02 * brace;
       if (fighter.state === 'blockCrouch') {
-        scaleX *= 1.11;
-        scaleY *= 0.85;
+        skewX -= 0.05;
+        scaleX *= 1.015;
+        scaleY *= 0.985;
       }
       return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
     }
@@ -1479,7 +2027,44 @@ export class ArcadeRenderer {
       return computeDashTransform('backward', fighter.stateFrame, fighter.dashFrames, false);
     }
 
-    // 3b. Tactical states: parry brace, throw reach, thrown struggle, throw-tech separation
+    // 3b. Tactical states: connected throw choreography, parry brace, unconnected throw reach, throw-tech
+    if (this.isThrowSlamPoseHeld(fighter)) {
+      return this.throwSlamResidual.holdProc;
+    }
+    if (
+      fighter.state === 'throwAttempt' &&
+      fighter.throwGrabConnected &&
+      this.activeThrowAttackerIdx === idx &&
+      this.throwSample.active
+    ) {
+      const s = this.throwSample;
+      const out = this.throwProc[idx];
+      out.offsetX = s.attackerOffsetX;
+      out.offsetY = s.attackerOffsetY;
+      out.scaleX = s.attackerScaleX;
+      out.scaleY = s.attackerScaleY;
+      out.skewX = s.attackerSkewX;
+      out.rotate = s.attackerRotate;
+      out.pivotY = Math.abs(s.attackerRotate) > 0.6 ? THROW_TORSO_PIVOT_Y : 0;
+      return out;
+    }
+    if (
+      fighter.state === 'thrown' &&
+      this.activeThrowVictimIdx === idx &&
+      this.throwSample.active
+    ) {
+      const s = this.throwSample;
+      const out = this.throwProc[idx];
+      // Exact world-to-local coordinates placing victim at (activeThrowVictimWorldX, activeThrowVictimWorldY)
+      out.offsetX = (this.activeThrowVictimWorldX - fighter.x) * fighter.facing;
+      out.offsetY = this.activeThrowVictimWorldY - fighter.y;
+      out.scaleX = s.flipVictim ? -s.victimScaleX : s.victimScaleX;
+      out.scaleY = s.victimScaleY;
+      out.skewX = s.victimSkewX;
+      out.rotate = s.victimRotate;
+      out.pivotY = s.victimPivotY || THROW_TORSO_PIVOT_Y;
+      return out;
+    }
     if (
       fighter.state === 'parry' ||
       fighter.state === 'throwAttempt' ||
@@ -1555,49 +2140,52 @@ export class ArcadeRenderer {
                 ? 1.0
                 : 0.68;
 
+      const scaleMult = Math.min(mult, 1.15);
+
       if (mf < startup) {
-        // 1-2f peak windup/anticipation pullback (slight backward lean & compress)
+        // Peak windup/anticipation pullback (volume-preserving coil, never uniform shrink)
         const u = clamp(mf / startup, 0, 1);
         const pull = Math.sin(u * Math.PI * 0.85);
         offsetX = -(5 + 4 * mult) * pull;
         skewX = (0.06 + 0.04 * mult) * pull;
-        scaleX = 1 - 0.045 * mult * pull;
-        scaleY = 1 - 0.055 * mult * pull;
+        scaleX = 1 + 0.02 * scaleMult * pull;
+        scaleY = 1 - 0.02 * scaleMult * pull;
         if (isLauncher) {
-          offsetY = 4 * pull;
-          scaleY = 1 - 0.09 * pull;
-          scaleX = 1 + 0.06 * pull;
+          offsetY = 3 * pull;
+          scaleY = 1 - 0.025 * pull;
+          scaleX = 1 + 0.025 * pull;
         } else if (isOverhead) {
-          offsetY = -8 * pull;
-          scaleY = 1 + 0.08 * pull;
+          offsetY = -6 * pull;
+          scaleX = 1 - 0.02 * pull;
+          scaleY = 1 + 0.025 * pull;
         }
       } else if (mf < startup + active) {
-        // Explosive forward lunge snap on active frames
+        // Explosive forward lunge snap on active frames (volume-preserving, +/-3% max)
         const actProg = clamp((mf - startup) / active, 0, 1);
         const snap = Math.pow(1 - actProg, 0.52);
         if (isLauncher) {
           offsetX = (6 + 5 * mult) * snap;
           offsetY = -8 * snap;
           skewX = -(0.08 + 0.04 * mult) * snap;
-          scaleX = 1 - 0.05 * snap;
-          scaleY = 1 + 0.11 * snap;
+          scaleX = 1 - 0.025 * snap;
+          scaleY = 1 + 0.03 * snap;
         } else if (isOverhead) {
           offsetX = 11 * snap;
           offsetY = 2 * snap;
           skewX = -0.15 * snap;
-          scaleX = 1 + 0.08 * snap;
-          scaleY = 1 - 0.06 * snap;
+          scaleX = 1 + 0.025 * snap;
+          scaleY = 1 - 0.025 * snap;
         } else if (isSweep) {
           offsetX = 12 * snap;
           offsetY = 3 * snap;
           skewX = -0.14 * snap;
-          scaleX = 1 + 0.1 * snap;
-          scaleY = 1 - 0.07 * snap;
+          scaleX = 1 + 0.025 * snap;
+          scaleY = 1 - 0.02 * snap;
         } else {
           offsetX = (7 + 9 * mult) * snap;
           skewX = -(0.08 + 0.06 * mult) * snap;
-          scaleX = 1 + 0.075 * mult * snap;
-          scaleY = 1 - 0.04 * mult * snap;
+          scaleX = 1 + 0.025 * scaleMult * snap;
+          scaleY = 1 - 0.02 * scaleMult * snap;
         }
         if (openerHit) rotate = chainOpenerLean(fighter.currentMove) * snap;
       } else {
@@ -1619,17 +2207,17 @@ export class ArcadeRenderer {
     if (!fighter.grounded) {
       if (this.takeoffStretchFrames[idx] > 0) {
         const t = this.takeoffStretchFrames[idx] / 7;
-        scaleY = 1 + 0.11 * t;
-        scaleX = 1 - 0.08 * t;
+        scaleY = 1 + 0.03 * t;
+        scaleX = 1 - 0.025 * t;
       } else if (fighter.vy < -6) {
-        scaleY = 1.07;
-        scaleX = 0.94;
+        scaleY = 1.025;
+        scaleX = 0.975;
       } else if (Math.abs(fighter.vy) <= 3.5) {
-        scaleY = 0.96;
-        scaleX = 1.04;
+        scaleY = 0.98;
+        scaleX = 1.02;
       } else if (fighter.vy > 6) {
-        scaleY = 1.05;
-        scaleX = 0.96;
+        scaleY = 1.025;
+        scaleX = 0.975;
       }
       skewX = clamp(-fighter.vx * fighter.facing * 0.012, -0.1, 0.1);
       return { offsetX, offsetY, scaleX, scaleY, skewX, rotate };
@@ -1649,10 +2237,10 @@ export class ArcadeRenderer {
     // 7. Grounded neutral states: idle breathing, rhythmic walk stride bob, crouch settle
     if (fighter.state === 'idle') {
       const breath = Math.sin(this.animTick * 0.105 + idx * 1.7);
-      scaleY = 1 + breath * 0.02;
+      scaleY = 1 + breath * 0.018;
       scaleX = 1 - breath * 0.014;
     } else if (fighter.state === 'walkForward' || fighter.state === 'walkBackward') {
-      const def = getFighterDef(fighter.fighterId);
+      const def = this.getLook(fighter);
       const dir = fighter.state === 'walkForward' ? 'forward' : 'backward';
       const speed = dir === 'forward' ? def.walkForwardSpeed : def.walkBackwardSpeed;
       const phase = walkStepPhase(dir, fighter.stateFrame, speed);
@@ -1662,15 +2250,15 @@ export class ArcadeRenderer {
       scaleY *= bob.scaleY;
     } else if (fighter.state === 'crouch' && fighter.stateFrame < 5) {
       const c = 1 - fighter.stateFrame / 5;
-      scaleY = 1 - 0.075 * c;
-      scaleX = 1 + 0.065 * c;
+      scaleY = 1 - 0.025 * c;
+      scaleX = 1 + 0.025 * c;
     }
 
     // 8. Grounded procedural transition overlays (landing squash, wakeup rise, crouch exit, turnaround snap)
     if (this.landingSquashFrames[idx] > 0) {
       const lt = this.landingSquashFrames[idx] / 8;
-      scaleY *= 1 - 0.13 * lt;
-      scaleX *= 1 + 0.12 * lt;
+      scaleY *= 1 - 0.03 * lt;
+      scaleX *= 1 + 0.03 * lt;
     }
     if (this.wakeupFrames[idx] > 0) {
       const wu = computeWakeupTransform(this.wakeupFrames[idx], 8);
@@ -1701,6 +2289,7 @@ export class ArcadeRenderer {
   public ingestSimulationTick(state: GameState): void {
     this.animTick += 1;
 
+    if (state.phase === 'koSlowMo') this.trackKo(state);
     // Detect KO transition for dramatic white/crimson impact flash
     if (this.prevPhase !== 'koSlowMo' && state.phase === 'koSlowMo') {
       this.koFlashAlpha = 1.0;
@@ -1724,6 +2313,56 @@ export class ArcadeRenderer {
 
     // Super choreography: sync flash ownership, then trigger brief impact frames on new impacts
     this.syncSuperFlash(state);
+
+    // Track throw slam residual transition & decay (14f post-slam ground crater + hitstop pose hold)
+    const prevThrowAttackerIdx = this.activeThrowAttackerIdx;
+    const prevThrowVictimIdx = this.activeThrowVictimIdx;
+    if (this.throwSlamResidual.active) {
+      this.throwSlamResidual.age += 1;
+      if (this.throwSlamResidual.age >= this.throwSlamResidual.maxAge) {
+        this.throwSlamResidual.active = false;
+      }
+    }
+    const liveThrow = this.syncActiveThrow(state);
+    if (!liveThrow && prevThrowAttackerIdx !== -1 && prevThrowVictimIdx !== -1) {
+      const prevAttacker = state.fighters[prevThrowAttackerIdx];
+      const prevVictim = state.fighters[prevThrowVictimIdx];
+      if (prevVictim.state === 'knockdown' || prevVictim.state === 'ko') {
+        const choreo = getThrowChoreography(prevAttacker.fighterId);
+        sampleThrowAnim(
+          prevAttacker.fighterId,
+          prevVictim.fighterId,
+          Math.max(0, choreo.duration - 1),
+          this.animTick,
+          this.throwSample,
+        );
+        const res = this.throwSlamResidual;
+        res.active = true;
+        res.attackerIdx = prevThrowAttackerIdx;
+        res.fighterId = prevAttacker.fighterId;
+        res.attackerX = prevAttacker.x;
+        res.attackerY = prevAttacker.y;
+        res.slamX = clamp(
+          prevAttacker.x + prevAttacker.facing * choreo.slamOffsetX,
+          STAGE_LEFT_BOUND,
+          STAGE_RIGHT_BOUND,
+        );
+        res.slamY = GROUND_Y;
+        res.facing = prevAttacker.facing;
+        res.age = 0;
+        res.maxAge = 14;
+        res.holdPoseSheet = this.throwSample.attackerSheet;
+        res.holdPoseFrame = this.throwSample.attackerFrame;
+        res.holdProc.offsetX = this.throwSample.attackerOffsetX;
+        res.holdProc.offsetY = this.throwSample.attackerOffsetY;
+        res.holdProc.scaleX = this.throwSample.attackerScaleX;
+        res.holdProc.scaleY = this.throwSample.attackerScaleY;
+        res.holdProc.skewX = this.throwSample.attackerSkewX;
+        res.holdProc.rotate = this.throwSample.attackerRotate;
+        res.holdProc.pivotY = 0;
+        this.throwSample.active = false;
+      }
+    }
     for (const f of state.fighters) {
       const i = f.playerIndex;
       if (this.superImpactTimer[i] > 0) this.superImpactTimer[i] -= 1;
@@ -1745,7 +2384,7 @@ export class ArcadeRenderer {
     }
 
     // Update dynamic fighting camera
-    this.updateCamera(state);
+    this.updateCamera(this.smoothKoState(state));
 
     // Track banner change for crisp pop-in animation
     const bannerKey = `${state.banner ?? ''}:${state.bannerText}:${state.bannerSubtext}`;
@@ -1759,9 +2398,12 @@ export class ArcadeRenderer {
     // Track combo increment pop & escalating combo intensity (camera punch, impact flash, super scaling)
     for (let i = 0; i < 2; i++) {
       const c = state.fighters[i].comboCount;
+      const ci = getComboIntensity(c);
       if (c > this.lastComboCount[i]) {
         this.comboPopFrame[i] = COMBO_PUNCH_FRAMES;
-        const ci = getComboIntensity(c);
+        if (ci.tier > this.lastComboTier[i]) {
+          this.comboTierPulseFrame[i] = 14;
+        }
         this.comboPunchZoom = Math.min(0.08, this.comboPunchZoom + ci.cameraPunchZoom);
         if (shouldComboImpactFlash(c)) {
           this.comboImpactFlashTimer = Math.max(this.comboImpactFlashTimer, ci.impactFlashDuration);
@@ -1770,6 +2412,10 @@ export class ArcadeRenderer {
       } else if (this.comboPopFrame[i] > 0) {
         this.comboPopFrame[i] -= 1;
       }
+      if (this.comboTierPulseFrame[i] > 0) {
+        this.comboTierPulseFrame[i] -= 1;
+      }
+      this.lastComboTier[i] = c >= 2 ? ci.tier : 0;
       this.lastComboCount[i] = c;
     }
     this.comboPunchZoom *= 0.84;
@@ -1812,7 +2458,7 @@ export class ArcadeRenderer {
       ) {
         continue;
       }
-      this.pushSparkEvent(ev, this.confirmChainHit(state, ev));
+      this.pushSparkEvent(ev, state, this.confirmChainHit(state, ev));
     }
 
     // Detect fresh COUNTER! callouts to spawn crisp crimson/gold counter spark ring bursts
@@ -1821,6 +2467,11 @@ export class ArcadeRenderer {
         this.seenCalloutIds.add(c.id);
         if (c.text === 'COUNTER!') {
           this.lightPool.spawn(COUNTER_LIGHT, c.x, c.y + 46);
+          this.lastImpactX = c.x;
+          this.lastImpactY = c.y + 46;
+          this.lastImpactColor = '#ff2b45';
+          this.lastImpactStrength = 'special';
+          this.lastImpactIsCounter = true;
           this.pushSpark({
             type: 'counter',
             x: c.x,
@@ -1852,7 +2503,7 @@ export class ArcadeRenderer {
     // Per-fighter procedural motion tracking, 2-frame impact white-flash, dust puffs & ring-buffered afterimages
     for (const f of state.fighters) {
       const i = f.playerIndex;
-      const def = getFighterDef(f.fighterId);
+      const def = this.getLook(f);
       const rawMoveId = this.getRawMoveId(f);
       const activeMove = this.getActiveMoveDef(f);
       const prevState = this.prevFighterState[i];
@@ -2020,13 +2671,16 @@ export class ArcadeRenderer {
       const shouldSampleDash =
         isDash && (isBurstDash ? this.animTick % 2 === 0 : f.stateFrame > 0 && f.stateFrame % 2 === 1 && f.dashFrames > 2);
 
+      const palette = this.palettes[i];
+      const visualTier = getPaletteVisualTier(palette);
+
       if (
         state.superFlashFrames === 0 &&
         (shouldSampleDash || (!isDash && (isSpecialMove || isAirAttack || isSuperMove) && this.animTick % 2 === 0))
       ) {
         const pose = this.resolveFighterPose(f);
         const proc = this.computeProceduralPoseTransform(f, activeMove, rawMoveId);
-        const trailColor = isBurstDash
+        const baseTrailColor = isBurstDash
           ? this.animTick % 4 === 0
             ? '#00f5ff'
             : '#ffd700'
@@ -2039,7 +2693,17 @@ export class ArcadeRenderer {
                 : isAirAttack
                   ? def.accentColor
                   : def.secondaryColor;
-        const trailAlpha = isBurstDash
+        const trailColor =
+          isBurstDash || isExMove
+            ? baseTrailColor
+            : resolveMasteryTrailColor(
+                palette,
+                def.accentColor,
+                def.secondaryColor,
+                baseTrailColor,
+                this.animTick,
+              );
+        const baseAlpha = isBurstDash
           ? 0.72
           : isSuperMove
             ? 0.72
@@ -2050,6 +2714,8 @@ export class ArcadeRenderer {
                 : isAirAttack
                   ? 0.48
                   : 0.56;
+        const trailAlpha =
+          visualTier >= 3 ? Math.min(0.82, baseAlpha + (visualTier === 10 ? 0.08 : 0.05)) : baseAlpha;
         const trailLife = isSuperMove ? 13 : isBurstDash || isExMove ? 11 : isDash ? 9 : 9;
         this.pushRingAfterimage(
           f,
@@ -2072,11 +2738,18 @@ export class ArcadeRenderer {
         if (link.isChained && f.moveFrame < activeMove.startup + activeMove.active) {
           const level = getChainIntensity(link.step, link.tier);
           const pose = this.resolveFighterPose(f);
+          const chainTrailColor = resolveMasteryTrailColor(
+            palette,
+            def.accentColor,
+            def.secondaryColor,
+            link.isFinisher && this.animTick % 4 === 0 ? def.secondaryColor : def.accentColor,
+            this.animTick,
+          );
           this.pushRingAfterimage(
             f,
             pose.sheet,
             pose.frameIndex,
-            link.isFinisher && this.animTick % 4 === 0 ? def.secondaryColor : def.accentColor,
+            chainTrailColor,
             level.trailAlpha,
             level.trailLife,
             this.computeProceduralPoseTransform(f, activeMove, rawMoveId),
@@ -2085,8 +2758,10 @@ export class ArcadeRenderer {
         }
       }
 
-      // Emit rising golden sparks during EX specials, or fighter accent sparks when super ready/active
+      // Emit rising golden sparks during EX specials, fighter accent sparks when super ready/active,
+      // or mastery aura motes for Tier 5 (Apex) and Tier 10 (24K Gold), all bounded by MAX_AURA_SPARKS.
       const hasFullMeter = f.superMeter >= MAX_SUPER_METER;
+      const calmMotion = prefersReducedMotion();
 
       if (isExMove && this.animTick % 2 === 0) {
         const spread = ((this.animTick * 41 + f.playerIndex * 59) % 86) - 43;
@@ -2109,7 +2784,36 @@ export class ArcadeRenderer {
           color: this.animTick % 2 === 0 ? def.accentColor : def.secondaryColor,
           life: 0,
           maxLife: 22,
+          shape: visualTier === 10 && this.animTick % 6 === 0 ? 'diamond' : 'streak',
         });
+      } else if (state.superFlashFrames === 0 && f.state !== 'ko') {
+        if (visualTier === 10 && (this.animTick + i * 2) % (calmMotion ? 8 : 4) === 0) {
+          const spread = ((this.animTick * 43 + i * 67) % 84) - 42;
+          const isDiamond = ((this.animTick + i) & 1) === 0;
+          this.pushAuraSpark({
+            x: f.x + spread,
+            y: f.y - 10 - ((this.animTick * 29 + i * 31) % 124),
+            vy: -1.6 - ((this.animTick * 13) % 7) * 0.2,
+            size: isDiamond ? 3 + (this.animTick % 3) : 2 + (this.animTick % 2),
+            color: this.animTick % 3 === 0 ? '#fff3b0' : '#ffd84d',
+            life: 0,
+            maxLife: 24,
+            shape: isDiamond ? 'diamond' : 'streak',
+          });
+        } else if (visualTier === 5 && (this.animTick + i * 2) % (calmMotion ? 10 : 5) === 0) {
+          const spread = ((this.animTick * 37 + i * 59) % 80) - 40;
+          const isDiamond = (this.animTick + i) % 3 === 0;
+          this.pushAuraSpark({
+            x: f.x + spread,
+            y: f.y - 8 - ((this.animTick * 23 + i * 29) % 116),
+            vy: -1.8 - ((this.animTick * 11) % 7) * 0.2,
+            size: isDiamond ? 3 : 2 + (this.animTick % 2),
+            color: this.animTick % 2 === 0 ? def.accentColor : def.secondaryColor,
+            life: 0,
+            maxLife: 22,
+            shape: isDiamond ? 'diamond' : 'streak',
+          });
+        }
       }
     }
 
@@ -2277,6 +2981,7 @@ export class ArcadeRenderer {
     facing: 1 | -1,
     frame: number,
     anim: 'idle' | 'attack' = 'idle',
+    palette: PaletteId = 'default',
   ): void {
     const pCtx = targetCanvas.getContext('2d');
     if (!pCtx) return;
@@ -2285,9 +2990,11 @@ export class ArcadeRenderer {
     const h = targetCanvas.height;
     if (w <= 0 || h <= 0) return;
 
-    const def = getFighterDef(fighterId);
+    const def = this.getLookFor(fighterId, palette);
+    const visualTier = getPaletteVisualTier(palette);
     const f = Math.max(0, Math.floor(frame));
 
+    pCtx.imageSmoothingEnabled = false;
     pCtx.save();
     pCtx.clearRect(0, 0, w, h);
     pCtx.imageSmoothingEnabled = false;
@@ -2308,13 +3015,13 @@ export class ArcadeRenderer {
 
     const drawSize = Math.round(SPRITE_FRAME_SIZE * pixelScale);
     const anchorX = Math.round(64 * pixelScale);
-    const anchorY = Math.round(110 * pixelScale);
+    const anchorY = Math.round(SPRITE_ANCHOR_ROW * pixelScale);
 
-    // 1. Subtle radial energy aura behind fighter
+    // 1. Subtle radial energy aura behind fighter (+ Tier 5 Apex / Tier 10 24K Gold mastery aura)
     const auraR = Math.round(Math.min(w, h) * 0.48);
-    const previewKey = `${fighterId}:${w}x${h}`;
+    const auraY = pedestalY - Math.round(h * 0.34);
+    const previewKey = `${fighterId}:${palette}:${w}x${h}`;
     pCtx.fillStyle = this.gradients.get(`preview-aura:${previewKey}`, pCtx, (c) => {
-      const auraY = pedestalY - Math.round(h * 0.34);
       const grad = c.createRadialGradient(cx, auraY, 8, cx, auraY, auraR);
       grad.addColorStop(0, tintedRgba(def.accentColor, 0.27));
       grad.addColorStop(0.55, tintedRgba(def.secondaryColor, 0.13));
@@ -2322,6 +3029,20 @@ export class ArcadeRenderer {
       return grad;
     });
     pCtx.fillRect(0, 0, w, h);
+
+    if (visualTier >= 5) {
+      this.drawMasteryBackAura(
+        pCtx,
+        palette,
+        def.accentColor,
+        def.secondaryColor,
+        cx,
+        auraY,
+        auraR * 0.92,
+        f,
+        1,
+      );
+    }
 
     // 2. Subtle angled energy speed streaks & rising pixel particles behind fighter
     pCtx.save();
@@ -2332,21 +3053,52 @@ export class ArcadeRenderer {
       const travel = ((f * (3 + (i % 3)) + i * 53) % (w + streakW)) - streakW;
       const sx = facing === 1 ? travel : w - travel - streakW;
       pCtx.fillStyle = i % 2 === 0 ? def.accentColor : def.secondaryColor;
-      pCtx.globalAlpha = anim === 'attack' ? 0.24 : 0.13;
+      pCtx.globalAlpha = anim === 'attack' ? 0.24 : visualTier >= 3 ? 0.18 : 0.13;
       pCtx.fillRect(Math.round(sx), sy, streakW, i % 3 === 0 ? 3 : 2);
     }
 
-    const particleCount = 12;
+    const particleCount = visualTier === 10 ? 16 : visualTier === 5 ? 14 : 12;
     for (let i = 0; i < particleCount; i++) {
       const phase = (f * (1.2 + (i % 4) * 0.35) + i * 29) % Math.max(40, h * 0.78);
       const px = cx + Math.sin(i * 2.1 + f * 0.04) * (w * 0.34);
       const py = pedestalY - phase;
       const fade = Math.sin((phase / Math.max(40, h * 0.78)) * Math.PI);
       const sz = i % 3 === 0 ? 4 : 3;
-      pCtx.fillStyle =
-        i % 4 === 0 ? '#ffffff' : i % 2 === 0 ? def.accentColor : def.secondaryColor;
-      pCtx.globalAlpha = fade * (anim === 'attack' ? 0.72 : 0.48);
-      pCtx.fillRect(Math.round(px), Math.round(py), sz, sz);
+      const partAlpha = fade * (anim === 'attack' ? 0.76 : visualTier >= 5 ? 0.64 : 0.48);
+      if (visualTier === 10 && i % 3 === 0) {
+        this.drawPixelDiamondGlint(
+          pCtx,
+          px,
+          py,
+          sz + 1,
+          i % 2 === 0 ? '#ffd84d' : '#fff3b0',
+          '#fffbe0',
+          partAlpha,
+        );
+      } else if (visualTier === 5 && i % 4 === 0) {
+        this.drawPixelDiamondGlint(
+          pCtx,
+          px,
+          py,
+          sz,
+          i % 2 === 0 ? def.accentColor : def.secondaryColor,
+          '#ffffff',
+          partAlpha,
+        );
+      } else {
+        pCtx.fillStyle =
+          visualTier === 10
+            ? i % 3 === 1
+              ? '#fff3b0'
+              : '#ffd84d'
+            : i % 4 === 0
+              ? '#ffffff'
+              : i % 2 === 0
+                ? def.accentColor
+                : def.secondaryColor;
+        pCtx.globalAlpha = partAlpha;
+        pCtx.fillRect(Math.round(px), Math.round(py), sz, sz);
+      }
     }
     pCtx.restore();
 
@@ -2355,7 +3107,7 @@ export class ArcadeRenderer {
     const pedRy = Math.max(8, Math.round(pedRx * 0.23));
 
     pCtx.save();
-    // Additive neon underglow beneath pedestal
+    // Additive underglow beneath pedestal
     pCtx.globalCompositeOperation = 'lighter';
     pCtx.fillStyle = this.gradients.get(`preview-pedestal:${previewKey}`, pCtx, (c) => {
       const grad = c.createRadialGradient(cx, pedestalY + 2, 4, cx, pedestalY + 2, pedRx * 1.35);
@@ -2377,16 +3129,16 @@ export class ArcadeRenderer {
 
     // Outer crisp accent ellipse ring
     const ringPulse = 0.75 + Math.sin(f * 0.14) * 0.2;
-    pCtx.strokeStyle = def.accentColor;
+    pCtx.strokeStyle = visualTier === 10 ? '#ffd84d' : def.accentColor;
     pCtx.globalAlpha = ringPulse;
-    pCtx.lineWidth = 2.5;
+    pCtx.lineWidth = visualTier === 10 ? 3 : 2.5;
     pCtx.beginPath();
     pCtx.ellipse(cx, pedestalY + 2, pedRx, pedRy, 0, 0, Math.PI * 2);
     pCtx.stroke();
 
     // Inner rotating segmented accent ring
-    pCtx.strokeStyle = def.secondaryColor;
-    pCtx.globalAlpha = 0.72;
+    pCtx.strokeStyle = visualTier === 10 ? '#fff3b0' : def.secondaryColor;
+    pCtx.globalAlpha = visualTier === 10 ? 0.86 : 0.72;
     pCtx.lineWidth = 1.5;
     pCtx.setLineDash([8, 6]);
     pCtx.lineDashOffset = -f * 0.75;
@@ -2418,14 +3170,14 @@ export class ArcadeRenderer {
       const fm = def.attackFrameMap;
       const cycle = f % 34;
       if (cycle < 5) {
-        // Windup pullback
+        // Windup pullback (volume-preserving anticipation coil)
         const u = cycle / 5;
         sheetKey = 'attacks';
         frameIndex = fm?.jab ?? 0;
         procOffsetX = -6 * u;
         procSkewX = 0.08 * u;
-        procScaleX = 1 - 0.05 * u;
-        procScaleY = 1 - 0.06 * u;
+        procScaleX = 1 + 0.025 * u;
+        procScaleY = 1 - 0.025 * u;
       } else if (cycle < 17) {
         // Signature attack explosive lunge!
         const actProg = (cycle - 5) / 12;
@@ -2434,8 +3186,8 @@ export class ArcadeRenderer {
         frameIndex = fighterId === 'yumi' || fighterId === 'kurogane' ? 3 : 1;
         procOffsetX = 10 * snap;
         procSkewX = -0.11 * snap;
-        procScaleX = 1 + 0.08 * snap;
-        procScaleY = 1 - 0.04 * snap;
+        procScaleX = 1 + 0.03 * snap;
+        procScaleY = 1 - 0.025 * snap;
         showPreviewSmear = cycle >= 5 && cycle <= 14;
         smearProgress = clamp((cycle - 5) / 9, 0, 1);
       } else if (cycle < 25) {
@@ -2457,7 +3209,11 @@ export class ArcadeRenderer {
       procScaleX = 1 - breath * 0.014;
     }
 
-    const sheetImg = this.sheets[fighterId]?.[sheetKey] ?? this.sheets[fighterId]?.idle ?? null;
+    let sheetImg = this.getSheetFor(fighterId, sheetKey, palette);
+    if (!sheetImg) {
+      sheetKey = 'idle';
+      sheetImg = this.getSheetFor(fighterId, sheetKey, palette);
+    }
 
     pCtx.save();
     pCtx.translate(cx, pedestalY);
@@ -2470,6 +3226,23 @@ export class ArcadeRenderer {
     pCtx.imageSmoothingEnabled = false;
 
     if (sheetImg) {
+      pCtx.save();
+      this.applyBodyScale(pCtx, fighterId, sheetKey, frameIndex, pixelScale);
+      if (visualTier >= 3) {
+        this.drawMasteryRim(
+          pCtx,
+          sheetImg,
+          frameIndex,
+          palette,
+          def.accentColor,
+          def.secondaryColor,
+          f,
+          anchorX,
+          anchorY,
+          drawSize,
+          pixelScale,
+        );
+      }
       pCtx.drawImage(
         sheetImg,
         this.safeFrameIndex(sheetImg, frameIndex) * SPRITE_FRAME_SIZE,
@@ -2481,6 +3254,18 @@ export class ArcadeRenderer {
         drawSize,
         drawSize,
       );
+      if (visualTier === 10) {
+        this.drawGoldSheenOverlay(
+          pCtx,
+          sheetImg,
+          frameIndex,
+          f,
+          anchorX,
+          anchorY,
+          drawSize,
+        );
+      }
+      pCtx.restore();
     } else {
       // Crisp placeholder fighter silhouette while loading
       const bodyW = Math.round(44 * pixelScale);
@@ -2497,26 +3282,48 @@ export class ArcadeRenderer {
       pCtx.save();
       const smearScale = pixelScale / SPRITE_SCALE;
       pCtx.scale(smearScale, smearScale);
-      this.drawSignatureSmearByFighter(pCtx, fighterId, 'heavy', smearProgress, false, f);
+      this.drawSignatureSmearByFighter(pCtx, fighterId, 'heavy', smearProgress, false, f, palette);
       pCtx.restore();
     }
 
     pCtx.restore();
+
+    // Foreground 4-point pixel diamond glints for Tier 10 (24K Gold) preview showcase
+    if (visualTier === 10) {
+      this.drawMasteryForegroundGlints(
+        pCtx,
+        cx,
+        auraY,
+        Math.round(w * 0.24),
+        Math.round(h * 0.28),
+        f,
+      );
+    }
+
     pCtx.restore();
   }
 
-  public render(state: GameState, options?: RenderOptions): void {
+  public render(source: GameState, options?: RenderOptions): void {
+    const state = this.smoothKoState(source);
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
 
     const stageId = this.resolveStageId(state);
     this.syncSuperFlash(state);
+    const activeThrow = this.syncActiveThrow(state);
     const superA = this.getSuperFrame(state.fighters[0]);
     const superB = this.getSuperFrame(state.fighters[1]);
-    // Render-only choreographed super shake layered on top of the gameplay screen shake.
+    // Render-only choreographed super/throw shake layered on top of the gameplay screen shake.
     const superShake = Math.max(superA ? superA.shake : 0, superB ? superB.shake : 0);
-    const superShakeX = superShake > 0 ? Math.sin(this.animTick * 1.91 + 0.4) * superShake : 0;
-    const superShakeY = superShake > 0 ? Math.cos(this.animTick * 2.37) * superShake * 0.6 : 0;
+    const throwShake =
+      activeThrow && !this.atmosphereFrame.calm
+        ? activeThrow.shake * 0.55
+        : activeThrow
+          ? activeThrow.shake * 0.25
+          : 0;
+    const cineShake = Math.max(superShake, throwShake);
+    const superShakeX = cineShake > 0 ? Math.sin(this.animTick * 1.91 + 0.4) * cineShake : 0;
+    const superShakeY = cineShake > 0 ? Math.cos(this.animTick * 2.37) * cineShake * 0.6 : 0;
     const shakeMult = this.activeComboIntensity.shakeMultiplier;
     const shakeX = clamp(state.screenShake.offsetX * shakeMult + superShakeX, -22, 22);
     const shakeY = clamp(state.screenShake.offsetY * shakeMult + superShakeY, -22, 22);
@@ -2542,6 +3349,9 @@ export class ArcadeRenderer {
     } else if (stageId === 'midnight_bamboo_shrine') {
       this.drawStageFloorReflection(ctx, stageId, 0.08);
       this.drawFloorRipples(ctx, '#5cf2b8', '#b6ffe0');
+    } else if (stageId === 'kyoto_night_market') {
+      this.drawStageFloorReflection(ctx, stageId, 0.09);
+      this.drawFloorRipples(ctx, '#ffbe8a', '#ffe4cc');
     } else if (stageId === 'shibuya_skyrail') {
       this.drawStageFloorReflection(ctx, stageId, 0.088);
     } else {
@@ -2571,7 +3381,7 @@ export class ArcadeRenderer {
 
     // 5. Color-tinted stepped-opacity afterimage trails (combat.ts + ring-buffered renderer echoes)
     for (const ghost of state.afterimages) {
-      this.drawStateAfterimage(ctx, ghost);
+      this.drawStateAfterimage(ctx, ghost, state);
     }
     for (let k = 0; k < AFTERIMAGE_RING_CAPACITY; k++) {
       // Render oldest -> newest so fresh echoes sit cleanly in front
@@ -2588,18 +3398,66 @@ export class ArcadeRenderer {
     // 6.5. Far side of spinning chain arcs, passing behind the body
     for (const arc of this.chainArcs) drawChainArc(ctx, arc, 'back');
 
-    // 7. Fighters (attacker or super owner drawn on top for crisp overlap)
+    // 6.6. Throw back-layer VFX and behind-fighter throw clones (Kage shadow / Yumi holo)
+    if (activeThrow && this.activeThrowAttackerIdx !== -1) {
+      const throwAttacker = state.fighters[this.activeThrowAttackerIdx];
+      const sc = this.throwVfxScene;
+      sc.tick = this.animTick;
+      sc.attackerX = throwAttacker.x;
+      sc.attackerY = throwAttacker.y;
+      sc.facing = throwAttacker.facing;
+      sc.victimX = this.activeThrowVictimWorldX;
+      sc.victimY = this.activeThrowVictimWorldY;
+      sc.palette = resolveThrowVfxPalette(
+        throwAttacker.fighterId,
+        this.palettes[throwAttacker.playerIndex],
+      );
+      sc.calm = this.atmosphereFrame.calm;
+      drawThrowBackVfx(ctx, activeThrow, sc);
+      if (activeThrow.cloneActive && !activeThrow.cloneInFront) {
+        this.drawThrowClone(ctx, throwAttacker, activeThrow, sc);
+      }
+    }
+
+    // 7. Fighters (attacker, super owner, or throw victimInFront drawn on top for crisp overlap)
     const mirrorMatch = state.fighters[0].fighterId === state.fighters[1].fighterId;
-    const p1OnTop =
+    let p1OnTop =
       state.superFlashOwner === 0 ||
       (state.superFlashOwner !== 1 &&
         state.fighters[0].state === 'attack' &&
         state.fighters[1].state !== 'attack');
-    this.drawFighter(ctx, state.fighters[p1OnTop ? 1 : 0], state, mirrorMatch);
-    this.drawFighter(ctx, state.fighters[p1OnTop ? 0 : 1], state, mirrorMatch);
+    if (activeThrow && this.activeThrowAttackerIdx !== -1 && this.activeThrowVictimIdx !== -1) {
+      p1OnTop = activeThrow.victimInFront
+        ? this.activeThrowVictimIdx === 0
+        : this.activeThrowAttackerIdx === 0;
+    }
+    this.drawFighter(ctx, state.fighters[p1OnTop ? 1 : 0], state, mirrorMatch, stageId);
+    this.drawFighter(ctx, state.fighters[p1OnTop ? 0 : 1], state, mirrorMatch, stageId);
 
     // 7.5. Chain link & finisher arcs sweeping in front of the fighters
     for (const arc of this.chainArcs) drawChainArc(ctx, arc, 'front');
+
+    // 7.6. Front-layer throw clones, front throw VFX, and post-slam residual ground crater/debris
+    if (activeThrow && this.activeThrowAttackerIdx !== -1) {
+      const throwAttacker = state.fighters[this.activeThrowAttackerIdx];
+      if (activeThrow.cloneActive && activeThrow.cloneInFront) {
+        this.drawThrowClone(ctx, throwAttacker, activeThrow, this.throwVfxScene);
+      }
+      drawThrowFrontVfx(ctx, activeThrow, this.throwVfxScene);
+    }
+    if (this.throwSlamResidual.active) {
+      const res = this.throwSlamResidual;
+      const slamPal = resolveThrowVfxPalette(res.fighterId, this.palettes[res.attackerIdx]);
+      drawThrowSlamResidualVfx(
+        ctx,
+        res.fighterId,
+        res.slamX,
+        res.slamY,
+        res.facing,
+        res.age / res.maxAge,
+        slamPal,
+      );
+    }
 
     // 8. Projectiles
     for (const proj of state.projectiles) {
@@ -2649,6 +3507,12 @@ export class ArcadeRenderer {
     ctx.restore();
 
     // 13. Screen-space dramatic overlays (no shake, spanning full canvasWidth)
+    if (state.superFlashFrames === 0 && state.phase !== 'koSlowMo') {
+      this.drawArenaPolishOverlay(ctx, state);
+    }
+    if (state.hitstopFrames > 0 && state.superFlashFrames === 0 && state.phase === 'fighting') {
+      this.drawHitstopFocusLines(ctx, state);
+    }
     if (state.superFlashFrames === 0 && this.activeComboIntensity.tier >= 1) {
       this.drawComboAtmosphere(ctx, this.activeComboIntensity);
     }
@@ -2678,7 +3542,7 @@ export class ArcadeRenderer {
 
     // 16. Bold arcade announcer banners (hidden on matchEnd once the modal popup opens)
     if (shouldDrawAnnouncerBanner(state, options)) {
-      this.drawAnnouncerBanner(ctx, state);
+      this.drawAnnouncerBanner(ctx, state, options);
     }
 
     // 17. Training debug hitbox legend pill
@@ -3071,6 +3935,29 @@ export class ArcadeRenderer {
         lights.push(f.x, f.y - 104, '#ffcf3a', 210, 0.4 + 0.06 * Math.sin(this.animTick * 0.45));
       }
     }
+
+    // Dynamic throw aura & slam impact lighting
+    if (this.activeThrowAttackerIdx !== -1 && this.throwSample.active) {
+      const attacker = state.fighters[this.activeThrowAttackerIdx];
+      const s = this.throwSample;
+      const pal = resolveThrowVfxPalette(attacker.fighterId, this.palettes[attacker.playerIndex]);
+      const midX = (attacker.x + this.activeThrowVictimWorldX) * 0.5;
+      const midY = Math.min(attacker.y, this.activeThrowVictimWorldY) - 96;
+      const stageBoost = s.stage === 'slam' ? 1.25 : s.stage === 'apex' ? 1.12 : 1.0;
+      lights.push(
+        midX,
+        midY,
+        pal.primary,
+        240 + 75 * s.vfxIntensity,
+        (0.22 + 0.36 * s.vfxIntensity) * stageBoost,
+      );
+    }
+    if (this.throwSlamResidual.active) {
+      const res = this.throwSlamResidual;
+      const pal = resolveThrowVfxPalette(res.fighterId, this.palettes[res.attackerIdx]);
+      const fade = 1 - res.age / res.maxAge;
+      lights.push(res.slamX, res.slamY - 36, pal.primary, 260, 0.56 * fade);
+    }
   }
 
   private isExMoveActive(fighter: FighterState): boolean {
@@ -3093,7 +3980,9 @@ export class ArcadeRenderer {
     for (let i = 0; i < lights.count; i++) {
       const l = lights.items[i];
       const pool = l.level * floorLightStrength(l.y, l.radius);
-      drawGlow(ctx, this.glows.soft(l.color), l.x, GROUND_Y + 8, l.radius * 1.05, l.radius * 0.2, pool * 0.62);
+      // Wide ambient floor pool + tighter warm inner core for focused falloff
+      drawGlow(ctx, this.glows.soft(l.color), l.x, GROUND_Y + 8, l.radius * 1.08, l.radius * 0.21, pool * 0.56);
+      drawGlow(ctx, this.glows.hot(l.color), l.x, GROUND_Y + 6, l.radius * 0.52, l.radius * 0.1, pool * 0.36);
       drawGlow(ctx, this.glows.soft(l.color), l.x, l.y, l.radius, l.radius, l.level * 0.2);
     }
     ctx.restore();
@@ -3106,7 +3995,8 @@ export class ArcadeRenderer {
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < lights.count; i++) {
       const l = lights.items[i];
-      drawGlow(ctx, this.glows.hot(l.color), l.x, l.y, l.radius * 0.4, l.radius * 0.4, l.level * 0.24);
+      drawGlow(ctx, this.glows.hot(l.color), l.x, l.y, l.radius * 0.42, l.radius * 0.42, l.level * 0.22);
+      drawGlow(ctx, this.glows.hot(l.color), l.x, l.y, l.radius * 0.2, l.radius * 0.2, l.level * 0.16);
     }
     ctx.restore();
   }
@@ -3114,15 +4004,17 @@ export class ArcadeRenderer {
   /**
    * Relights a fighter sprite with the strongest nearby combat lights. Light is multiplied by the
    * sprite's own pixels and masked to its silhouette, so dark outlines stay dark and nothing
-   * spills onto the background. Context must be at the fighter's sprite origin (feet anchor).
+   * spills onto the background. Context must be at the fighter's sprite origin (feet anchor),
+   * already scaled by `bodyScale`.
    */
   private drawFighterLighting(
     ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement,
+    img: SpriteImage,
     frameIndex: number,
     fighter: FighterState,
     originX: number,
     originY: number,
+    bodyScale: number,
   ): void {
     const n = selectFighterLights(this.frameLights, fighter.x, fighter.y, this.fighterLightIdx);
     if (n === 0) return;
@@ -3134,11 +4026,12 @@ export class ArcadeRenderer {
     t.fillStyle = '#000000';
     t.fillRect(0, 0, size, size);
     t.globalCompositeOperation = 'lighter';
+    const screenPerTexel = SPRITE_SCALE * bodyScale;
     for (let k = 0; k < n; k++) {
       const l = this.frameLights.items[this.fighterLightIdx[k]];
-      const r = (l.radius * 1.35) / SPRITE_SCALE;
-      const lx = ((l.x - originX) * fighter.facing + ANCHOR_X) / SPRITE_SCALE;
-      const ly = (l.y - originY + ANCHOR_Y) / SPRITE_SCALE;
+      const r = (l.radius * 1.35) / screenPerTexel;
+      const lx = ((l.x - originX) * fighter.facing) / screenPerTexel + ANCHOR_X / SPRITE_SCALE;
+      const ly = (l.y - originY) / screenPerTexel + ANCHOR_Y / SPRITE_SCALE;
       const strength = fighterLightStrength(l, fighter.x, fighter.y);
       drawGlow(t, this.glows.hot(l.color), lx, ly, r, r, 0.35 + strength * 0.65);
     }
@@ -3170,16 +4063,16 @@ export class ArcadeRenderer {
   }
 
   /** Number of 128px frames in a loaded strip (1 when missing or unreadable). */
-  private getSheetFrameCount(img: HTMLImageElement | null): number {
+  private getSheetFrameCount(img: SpriteImage | null): number {
     if (!img) return 1;
     return Math.max(
       1,
-      Math.floor((img.naturalWidth || img.width || SPRITE_FRAME_SIZE) / SPRITE_FRAME_SIZE),
+      Math.floor((img.width || SPRITE_FRAME_SIZE) / SPRITE_FRAME_SIZE),
     );
   }
 
   /** Wrap any frame index into 0..frameCount-1 of the loaded strip. */
-  private safeFrameIndex(img: HTMLImageElement, frameIndex: number): number {
+  private safeFrameIndex(img: SpriteImage, frameIndex: number): number {
     const count = this.getSheetFrameCount(img);
     const i = Number.isFinite(frameIndex) ? Math.floor(frameIndex) : 0;
     return ((i % count) + count) % count;
@@ -3189,12 +4082,31 @@ export class ArcadeRenderer {
     fighter: FighterState,
   ): { sheet: SpriteSheetKey; frameIndex: number; offsetY: number } {
     const pose = this.resolveRawFighterPose(fighter);
+    const isConnectedThrowVictim =
+      fighter.state === 'thrown' &&
+      this.activeThrowVictimIdx === fighter.playerIndex &&
+      this.throwSample.active;
+    if (
+      isConnectedThrowVictim &&
+      (this.throwSample.victimRelY < -4 || Math.abs(this.throwSample.victimRotate) > 0.25)
+    ) {
+      // Skip foot-anchor shift while victim is lifted or inverted so spins never drift vertically
+      return pose;
+    }
+    const isConnectedThrowAttacker =
+      fighter.state === 'throwAttempt' &&
+      fighter.throwGrabConnected &&
+      this.activeThrowAttackerIdx === fighter.playerIndex &&
+      this.throwSample.active;
+    const effectiveGrounded = isConnectedThrowAttacker
+      ? this.throwSample.attackerOffsetY >= -2 && Math.abs(this.throwSample.attackerRotate) < 0.2
+      : fighter.grounded;
     const isKnockdownOrKo = fighter.state === 'knockdown' || fighter.state === 'ko';
     const footAdjust = getFootAnchorOffsetY(
       fighter.fighterId,
       pose.sheet,
       pose.frameIndex,
-      fighter.grounded,
+      effectiveGrounded,
       isKnockdownOrKo,
     );
     if (footAdjust !== 0) {
@@ -3206,9 +4118,17 @@ export class ArcadeRenderer {
   private resolveRawFighterPose(
     fighter: FighterState,
   ): { sheet: SpriteSheetKey; frameIndex: number; offsetY: number } {
-    const def = getFighterDef(fighter.fighterId);
-    const walkSheet = this.sheets[fighter.fighterId]?.walk ?? null;
+    const def = this.getLook(fighter);
+    const walkSheet = this.getSheet(fighter, 'walk');
     const walkFrames = walkSheet ? this.getSheetFrameCount(walkSheet) : undefined;
+
+    if (this.isThrowSlamPoseHeld(fighter)) {
+      return {
+        sheet: this.throwSlamResidual.holdPoseSheet,
+        frameIndex: this.throwSlamResidual.holdPoseFrame,
+        offsetY: 0,
+      };
+    }
 
     switch (fighter.state) {
       case 'idle':
@@ -3244,8 +4164,27 @@ export class ArcadeRenderer {
       case 'parry':
         return { sheet: 'reactions', frameIndex: 0, offsetY: 0 };
       case 'throwAttempt':
+        if (
+          fighter.throwGrabConnected &&
+          this.activeThrowAttackerIdx === fighter.playerIndex &&
+          this.throwSample.active
+        ) {
+          return {
+            sheet: this.throwSample.attackerSheet,
+            frameIndex: this.throwSample.attackerFrame,
+            offsetY: 0,
+          };
+        }
         return { sheet: 'attacks', frameIndex: def.attackFrameMap?.heavy ?? 1, offsetY: 0 };
       case 'thrown':
+        if (this.activeThrowVictimIdx === fighter.playerIndex && this.throwSample.active) {
+          return {
+            sheet: this.throwSample.victimSheet,
+            frameIndex: this.throwSample.victimFrame,
+            offsetY: 0,
+          };
+        }
+        return { sheet: 'reactions', frameIndex: 1, offsetY: 0 };
       case 'wallBounce':
         return { sheet: 'reactions', frameIndex: 1, offsetY: 0 };
       case 'throwTech':
@@ -3257,7 +4196,7 @@ export class ArcadeRenderer {
       case 'blockStand':
         return { sheet: 'reactions', frameIndex: 0, offsetY: 0 };
       case 'blockCrouch':
-        return { sheet: 'reactions', frameIndex: 0, offsetY: 2 };
+        return { sheet: 'attacks', frameIndex: def.attackFrameMap?.low ?? 3, offsetY: 2 };
       case 'hitstun':
         return { sheet: 'reactions', frameIndex: 1, offsetY: 0 };
       case 'knockdown':
@@ -3375,9 +4314,11 @@ export class ArcadeRenderer {
           ? 1.2
           : fighter.state === 'crouch' || fighter.state === 'blockCrouch'
             ? 1.14
-            : clamp(proc.scaleX, 0.9, 1.14);
-    const fx = Math.round(fighter.x + proc.offsetX * fighter.facing * 0.6);
-    const def = getFighterDef(fighter.fighterId);
+            : clamp(Math.abs(proc.scaleX), 0.9, 1.14);
+    const fx = Math.round(
+      fighter.x + proc.offsetX * fighter.facing * (fighter.state === 'thrown' ? 1.0 : 0.6),
+    );
+    const def = this.getLook(fighter);
     const isExActive =
       Boolean(activeMove?.isEx) ||
       rawMoveId === 'exSpecial1' ||
@@ -3390,28 +4331,38 @@ export class ArcadeRenderer {
     const stageAtmo = getStageAtmosphereProfile(stageId);
     const bounds = this.getWorldBounds();
 
-    // Contact shadow on floor (wide soft penumbra + grounded mid shadow + crisp dark contact core)
+    // Grounded contact shadow: soft directional cast shadow + radial penumbra + crisp under-sole occlusion
     ctx.save();
-    ctx.fillStyle = `rgba(2, 4, 12, ${(0.28 * heightScale).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.ellipse(
+    const shadowSprite = this.glows.contactShadow();
+    const shadowShiftX = -stageAtmo.keyLightDirX * 14 * heightScale;
+    if (stageAtmo.keyLightDirX !== 0) {
+      drawGlow(
+        ctx,
+        shadowSprite,
+        fx + shadowShiftX,
+        GROUND_Y + 4,
+        88 * heightScale * widthMult,
+        17 * heightScale,
+        0.54 * heightScale,
+      );
+    }
+    drawGlow(
+      ctx,
+      shadowSprite,
       fx,
       GROUND_Y + 3,
-      78 * heightScale * widthMult,
-      16 * heightScale,
-      0,
-      0,
-      Math.PI * 2,
+      74 * heightScale * widthMult,
+      15 * heightScale,
+      0.78 * heightScale,
     );
-    ctx.fill();
-
-    ctx.fillStyle = `rgba(2, 4, 12, ${(0.58 * heightScale).toFixed(3)})`;
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = `rgba(2, 4, 12, ${(0.56 * heightScale).toFixed(3)})`;
     ctx.beginPath();
     ctx.ellipse(
       fx,
       GROUND_Y + 3,
-      54 * heightScale * widthMult,
-      11 * heightScale,
+      40 * heightScale * widthMult,
+      7.5 * heightScale,
       0,
       0,
       Math.PI * 2,
@@ -3436,6 +4387,46 @@ export class ArcadeRenderer {
       ctx.fill();
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
+    }
+
+    // Subtle 24K golden ground ring shimmer under feet for Tier 10 fighters
+    const fighterPalette = this.palettes[fighter.playerIndex];
+    const visualTier = getPaletteVisualTier(fighterPalette);
+    if (visualTier === 10 && altitude < 110 && victoryShadowFactor > 0.25) {
+      const shimmerPulse = 0.26 + Math.sin(this.animTick * 0.14) * 0.1;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = '#ffd84d';
+      ctx.globalAlpha = shimmerPulse * heightScale;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(
+        fx,
+        GROUND_Y + 3,
+        66 * heightScale * widthMult,
+        13 * heightScale,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fff3b0';
+      ctx.globalAlpha = shimmerPulse * 0.85 * heightScale;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([7, 7]);
+      ctx.lineDashOffset = -this.animTick * 0.65;
+      ctx.beginPath();
+      ctx.ellipse(
+        fx,
+        GROUND_Y + 3,
+        52 * heightScale * widthMult,
+        10 * heightScale,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
     // Crisp additive ground ring glow when EX special is active, super meter is full, or during super
@@ -3475,10 +4466,11 @@ export class ArcadeRenderer {
     }
     ctx.restore();
 
-    // Stage-tinted mirrored floor sprite reflection (clipped strictly below GROUND_Y across full ultrawide viewport)
-    if (state.superFlashFrames === 0 && altitude < 140) {
+    // Stage-tinted mirrored floor sprite reflection (clipped strictly below GROUND_Y across full ultrawide viewport).
+    // Skip when heavily tilted/inverted (Math.abs(proc.rotate) > 0.55) so lifted victims never cast upside-down reflections.
+    if (state.superFlashFrames === 0 && altitude < 140 && Math.abs(proc.rotate) <= 0.55) {
       const pose = this.resolveFighterPose(fighter);
-      const sheetImg = this.sheets[fighter.fighterId][pose.sheet];
+      const sheetImg = this.getSheet(fighter, pose.sheet);
       if (sheetImg) {
         ctx.save();
         ctx.beginPath();
@@ -3492,6 +4484,7 @@ export class ArcadeRenderer {
 
         ctx.translate(fx, GROUND_Y + 2 + altitude * 0.35);
         ctx.scale(fighter.facing * proc.scaleX, -0.42 * proc.scaleY);
+        this.applyBodyScale(ctx, fighter.fighterId, pose.sheet, pose.frameIndex);
         ctx.globalAlpha = Math.max(0.03, stageAtmo.reflectionBaseAlpha * heightScale);
         ctx.imageSmoothingEnabled = false;
         const tintedRef = this.createTintedFrame(
@@ -3500,24 +4493,83 @@ export class ArcadeRenderer {
           stageAtmo.reflectionTint,
           stageAtmo.reflectionTintAlpha,
         );
-        ctx.drawImage(
-          tintedRef,
-          0,
-          0,
-          SPRITE_FRAME_SIZE,
-          SPRITE_FRAME_SIZE,
-          -ANCHOR_X,
-          -ANCHOR_Y,
-          SPRITE_DRAW_SIZE,
-          SPRITE_DRAW_SIZE,
-        );
+        // Apply cached vertical fade-out gradient so reflected silhouettes dissolve naturally into the floor
+        const t = this.tintCtx;
+        t.globalCompositeOperation = 'destination-in';
+        t.globalAlpha = 1;
+        t.fillStyle = this.gradients.get('tint:reflection-fade', t, (c) => {
+          const grad = c.createLinearGradient(0, 32, 0, 114);
+          grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+          grad.addColorStop(0.42, 'rgba(255, 255, 255, 0.28)');
+          grad.addColorStop(0.76, 'rgba(255, 255, 255, 0.72)');
+          grad.addColorStop(1, 'rgba(255, 255, 255, 0.96)');
+          return grad;
+        });
+        t.fillRect(0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE);
+        t.globalCompositeOperation = 'source-over';
+
+        const wetness = STAGE_SCENES[stageId].wetness;
+        if (wetness >= 0.75 && !this.atmosphereFrame.calm) {
+          // 4 horizontal ripple slices on wet stages for subtle water-surface shimmer
+          const sliceSrcH = 24;
+          const sliceDstH = sliceSrcH * SPRITE_SCALE;
+          for (let s = 0; s < 4; s++) {
+            const sy = 32 + s * sliceSrcH;
+            const dy = -ANCHOR_Y + sy * SPRITE_SCALE;
+            const rippleShift = Math.round(
+              Math.sin(this.animTick * 0.1 + s * 1.65 + fighter.playerIndex * 2.1) * (1.2 + (3 - s) * 0.35),
+            );
+            ctx.drawImage(
+              tintedRef,
+              0,
+              sy,
+              SPRITE_FRAME_SIZE,
+              sliceSrcH,
+              -ANCHOR_X + rippleShift,
+              dy,
+              SPRITE_DRAW_SIZE,
+              sliceDstH,
+            );
+          }
+        } else {
+          ctx.drawImage(
+            tintedRef,
+            0,
+            0,
+            SPRITE_FRAME_SIZE,
+            SPRITE_FRAME_SIZE,
+            -ANCHOR_X,
+            -ANCHOR_Y,
+            SPRITE_DRAW_SIZE,
+            SPRITE_DRAW_SIZE,
+          );
+        }
         ctx.restore();
       }
     }
   }
 
+  /**
+   * Scales the context so the given frame draws at the fighter's idle body size. Call it last,
+   * with the origin on the foot anchor. It pivots on the sole edge, so planted feet do not move.
+   */
+  private applyBodyScale(
+    ctx: CanvasRenderingContext2D,
+    fighterId: FighterId,
+    sheet: SpriteSheetKey,
+    frameIndex: number,
+    pixelScale = SPRITE_SCALE,
+  ): number {
+    const scale = getSpriteBodyScale(fighterId, sheet, frameIndex);
+    if (scale !== 1) {
+      ctx.translate(0, bodyScaleOffsetY(scale, pixelScale));
+      ctx.scale(scale, scale);
+    }
+    return scale;
+  }
+
   private createTintedFrame(
-    img: HTMLImageElement,
+    img: SpriteImage,
     frameIndex: number,
     tintColor: string,
     tintAlpha: number,
@@ -3547,16 +4599,35 @@ export class ArcadeRenderer {
     return this.tintCanvas;
   }
 
-  private drawStateAfterimage(ctx: CanvasRenderingContext2D, ghost: AfterimageGhost): void {
-    const sheetImg = this.sheets[ghost.fighterId][ghost.sheet];
+  private drawStateAfterimage(
+    ctx: CanvasRenderingContext2D,
+    ghost: AfterimageGhost,
+    state: GameState,
+  ): void {
+    // Ghosts do not record their owner; in a mirror match the facing tells the two apart.
+    const [f0, f1] = state.fighters;
+    const isP1 =
+      f0.fighterId === f1.fighterId ? ghost.facing === f0.facing : ghost.fighterId === f0.fighterId;
+    const owner = isP1 ? f0 : f1;
+    const sheetImg = this.getSheet(owner, ghost.sheet);
     if (!sheetImg || ghost.alpha <= 0.03) return;
 
     // Crisp stepped-opacity quantization (Guilty Gear / SF Alpha pixel echo feel)
     const steppedAlpha = Math.ceil(clamp(ghost.alpha, 0, 0.8) * 4) / 4;
-    const tinted = this.createTintedFrame(sheetImg, ghost.frameIndex, ghost.color, 0.86);
+    const ownerPalette = this.palettes[owner.playerIndex];
+    const ownerLook = this.getLook(owner);
+    const ghostTint = resolveMasteryTrailColor(
+      ownerPalette,
+      ownerLook.accentColor,
+      ownerLook.secondaryColor,
+      this.wornColor(ghost.color, owner),
+      Math.round(ghost.x + ghost.y) + this.animTick,
+    );
+    const tinted = this.createTintedFrame(sheetImg, ghost.frameIndex, ghostTint, 0.86);
     ctx.save();
     ctx.translate(Math.round(ghost.x), Math.round(ghost.y));
     ctx.scale(ghost.facing, 1);
+    this.applyBodyScale(ctx, owner.fighterId, ghost.sheet, ghost.frameIndex);
     ctx.globalAlpha = steppedAlpha * 0.78;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(
@@ -3574,7 +4645,7 @@ export class ArcadeRenderer {
   }
 
   private drawAfterimage(ctx: CanvasRenderingContext2D, entry: AfterimageEntry): void {
-    const sheetImg = this.sheets[entry.fighterId][entry.sheet];
+    const sheetImg = this.getSheetFor(entry.fighterId, entry.sheet, this.palettes[entry.owner]);
     if (!sheetImg) return;
     const progress = entry.age / Math.max(1, entry.maxAge);
     const rawAlpha = entry.alpha * (1 - progress);
@@ -3595,6 +4666,7 @@ export class ArcadeRenderer {
     if (entry.scaleX !== 1 || entry.scaleY !== 1) {
       ctx.scale(entry.scaleX, entry.scaleY);
     }
+    this.applyBodyScale(ctx, entry.fighterId, entry.sheet, entry.frameIndex);
     ctx.globalAlpha = steppedAlpha;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(
@@ -3613,11 +4685,18 @@ export class ArcadeRenderer {
 
   private drawAuraSparks(ctx: CanvasRenderingContext2D): void {
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     for (const p of this.auraSparks) {
-      const alpha = 1 - p.life / p.maxLife;
-      ctx.globalAlpha = alpha * 0.88;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size * 2);
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      const px = Math.round(p.x);
+      const py = Math.round(p.y);
+      if (p.shape === 'diamond') {
+        this.drawPixelDiamondGlint(ctx, px, py, p.size, p.color, '#fffbe0', alpha * 0.92);
+      } else {
+        ctx.globalAlpha = alpha * 0.88;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(px, py, p.size, p.size * 2);
+      }
     }
     ctx.restore();
   }
@@ -3627,10 +4706,11 @@ export class ArcadeRenderer {
     fighter: FighterState,
     state: GameState,
     mirrorMatch: boolean,
+    stageId: StageId = this.resolveStageId(state),
   ): void {
     const pose = this.resolveFighterPose(fighter);
-    const sheetImg = this.sheets[fighter.fighterId][pose.sheet];
-    const def = getFighterDef(fighter.fighterId);
+    const sheetImg = this.getSheet(fighter, pose.sheet);
+    const def = this.getLook(fighter);
     const rawMoveId = this.getRawMoveId(fighter);
     const activeMove = this.getActiveMoveDef(fighter);
     const proc = this.computeProceduralPoseTransform(fighter, activeMove, rawMoveId);
@@ -3680,6 +4760,24 @@ export class ArcadeRenderer {
       (fighter.state === 'attack' && rawMoveId === 'super') ||
       (state.superFlashFrames > 0 && state.superFlashOwner === fighter.playerIndex);
     const hasFullMeter = fighter.superMeter >= MAX_SUPER_METER;
+    const fighterPalette = this.palettes[fighter.playerIndex];
+    const visualTier = getPaletteVisualTier(fighterPalette);
+
+    // Tier 5 (Apex) & Tier 10 (24K Gold) mastery back aura behind fighter (crisp, zero shadowBlur)
+    if (visualTier >= 5 && fighter.state !== 'ko') {
+      const masteryAtten = isExActive || isSuperActive ? 0.52 : 1;
+      this.drawMasteryBackAura(
+        ctx,
+        fighterPalette,
+        def.accentColor,
+        def.secondaryColor,
+        0,
+        -106,
+        104,
+        this.animTick,
+        masteryAtten,
+      );
+    }
 
     // Additive EX golden energy halo or Super aura halo behind fighter (crisp, zero shadowBlur)
     if (isExActive) {
@@ -3725,12 +4823,27 @@ export class ArcadeRenderer {
     if (superFrame && superFrame.ghostCount > 0) {
       this.drawSuperGhosts(ctx, fighter, superFrame, proc);
     }
+    // Choreographed throw motion afterimages for the throwing fighter
+    if (
+      this.activeThrowAttackerIdx === fighter.playerIndex &&
+      this.throwSample.active &&
+      this.throwSample.ghostCount > 0
+    ) {
+      this.drawThrowGhosts(ctx, fighter, this.throwSample, proc);
+    }
     // Apply dynamic procedural pose easing (anticipation pullback, lunge snap, squash/stretch, dash lean, hit recoil tilt)
     if (proc.offsetX !== 0 || proc.offsetY !== 0) {
       ctx.translate(Math.round(proc.offsetX), Math.round(proc.offsetY));
     }
     if (proc.rotate !== 0) {
-      ctx.rotate(proc.rotate);
+      const pivotY = proc.pivotY ?? 0;
+      if (pivotY !== 0) {
+        ctx.translate(0, pivotY);
+        ctx.rotate(proc.rotate);
+        ctx.translate(0, -pivotY);
+      } else {
+        ctx.rotate(proc.rotate);
+      }
     }
     if (proc.skewX !== 0) {
       ctx.transform(1, 0, proc.skewX, 1, 0, 0);
@@ -3741,8 +4854,37 @@ export class ArcadeRenderer {
     ctx.imageSmoothingEnabled = false;
 
     if (sheetImg) {
+      // Body scale covers the sprite, its rims and its tints. Shields and smears keep their own size.
+      ctx.save();
+      const blinkAlpha =
+        fighter.fighterId === 'nyx' && fighter.state === 'attack' && activeMove
+          ? sampleBlinkAlpha(activeMove, fighter.moveFrame)
+          : 1;
+      ctx.globalAlpha *= blinkAlpha;
+      const bodyScale = this.applyBodyScale(ctx, fighter.fighterId, pose.sheet, pose.frameIndex);
+
+      const isBlocking =
+        fighter.state === 'blockStand' || fighter.state === 'blockCrouch';
+      const isParrying = fighter.state === 'parry';
+      const isHitState =
+        fighter.state === 'hitstun' ||
+        fighter.state === 'knockdown' ||
+        fighter.state === 'wallBounce' ||
+        fighter.state === 'ko';
+      const isWhiteHitSilhouette =
+        isHitState &&
+        (this.hitFlashPeakFrames[fighter.playerIndex] > 0 || fighter.flashTimer >= 7);
+      const isWarmHitFlash = isHitState && fighter.flashTimer > 0 && !isWhiteHitSilhouette;
+
+      // Crisp 1-texel dark separation contour behind the fighter (cached per frame, zero scale impact)
+      if (!isWhiteHitSilhouette && blinkAlpha >= 1) {
+        this.drawFighterContour(ctx, sheetImg, fighter, fighterPalette, pose.sheet, pose.frameIndex);
+      }
+
       // Super energy rim: palette-colored silhouette outline pulsing with the aura
-      if (superFrame && superFrame.choreo) {
+      if (blinkAlpha < 1) {
+        // No outline while she fades through a blink: it would show as a solid ghost
+      } else if (superFrame && superFrame.choreo) {
         this.drawSuperEnergyRim(ctx, sheetImg, pose.frameIndex, superFrame);
       } else if (isExActive) {
         // Crisp additive glowing gold pixel outline behind fighter during EX specials
@@ -3791,6 +4933,22 @@ export class ArcadeRenderer {
         ctx.restore();
       } else if (chainLink.isChained && activeMove) {
         this.drawChainRim(ctx, sheetImg, pose.frameIndex, fighter, activeMove, chainLink);
+      } else if (visualTier >= 3) {
+        const meterBoost = hasFullMeter && state.phase === 'fighting' ? 0.08 : 0;
+        this.drawMasteryRim(
+          ctx,
+          sheetImg,
+          pose.frameIndex,
+          fighterPalette,
+          def.accentColor,
+          def.secondaryColor,
+          this.animTick,
+          ANCHOR_X,
+          ANCHOR_Y,
+          SPRITE_DRAW_SIZE,
+          SPRITE_SCALE,
+          meterBoost,
+        );
       } else if (hasFullMeter && state.phase === 'fighting') {
         // Subtle pulsing Super-Ready silhouette rim (readable on mobile without visual noise)
         const readyRim = this.createTintedFrame(sheetImg, pose.frameIndex, def.accentColor, 1.0);
@@ -3833,19 +4991,6 @@ export class ArcadeRenderer {
         );
         ctx.restore();
       }
-
-      const isBlocking =
-        fighter.state === 'blockStand' || fighter.state === 'blockCrouch';
-      const isParrying = fighter.state === 'parry';
-      const isHitState =
-        fighter.state === 'hitstun' ||
-        fighter.state === 'knockdown' ||
-        fighter.state === 'wallBounce' ||
-        fighter.state === 'ko';
-      const isWhiteHitSilhouette =
-        isHitState &&
-        (this.hitFlashPeakFrames[fighter.playerIndex] > 0 || fighter.flashTimer >= 7);
-      const isWarmHitFlash = isHitState && fighter.flashTimer > 0 && !isWhiteHitSilhouette;
 
       if (isParrying) {
         const tinted = this.createTintedFrame(
@@ -3942,7 +5087,11 @@ export class ArcadeRenderer {
           SPRITE_DRAW_SIZE,
           SPRITE_DRAW_SIZE,
         );
-      } else if (mirrorMatch && fighter.playerIndex === 1) {
+      } else if (
+        mirrorMatch &&
+        fighter.playerIndex === 1 &&
+        this.palettes[0] === this.palettes[1]
+      ) {
         const tinted = this.createTintedFrame(
           sheetImg,
           pose.frameIndex,
@@ -3974,9 +5123,47 @@ export class ArcadeRenderer {
         );
       }
 
+      // Tier 10 (24K Gold) periodic diagonal shimmer sheen inside the exact same applyBodyScale transform
+      if (visualTier === 10 && !isWhiteHitSilhouette) {
+        this.drawGoldSheenOverlay(
+          ctx,
+          sheetImg,
+          pose.frameIndex,
+          this.animTick,
+          ANCHOR_X,
+          ANCHOR_Y,
+          SPRITE_DRAW_SIZE,
+        );
+      }
+
       // Colored light cast by nearby projectiles, impacts, EX moves and supers
       if (!isWhiteHitSilhouette) {
-        this.drawFighterLighting(ctx, sheetImg, pose.frameIndex, fighter, drawX, drawY);
+        if (blinkAlpha >= 1 && state.superFlashFrames === 0) {
+          const stageAtmo = getStageAtmosphereProfile(stageId);
+          this.drawFighterStageRim(
+            ctx,
+            sheetImg,
+            fighter,
+            fighterPalette,
+            pose.sheet,
+            pose.frameIndex,
+            stageAtmo,
+            visualTier,
+          );
+          const fighterAltitude = Math.max(0, GROUND_Y - (fighter.y + proc.offsetY));
+          this.drawFighterFloorBounce(
+            ctx,
+            sheetImg,
+            fighter,
+            fighterPalette,
+            pose.sheet,
+            pose.frameIndex,
+            stageAtmo,
+            fighterAltitude,
+            visualTier,
+          );
+        }
+        this.drawFighterLighting(ctx, sheetImg, pose.frameIndex, fighter, drawX, drawY, bodyScale);
       }
 
       // White-hot body flash on super impact frames
@@ -3998,6 +5185,35 @@ export class ArcadeRenderer {
         ctx.restore();
       }
 
+      ctx.restore();
+
+      // Subtle grab-reach glint arc during unconnected throwAttempt active frames
+      if (
+        fighter.state === 'throwAttempt' &&
+        !fighter.throwGrabConnected &&
+        state.superFlashFrames === 0
+      ) {
+        const throwMove = def.moves.throw;
+        const mf = fighter.moveFrame;
+        if (mf >= throwMove.startup && mf < throwMove.startup + throwMove.active) {
+          const p = clamp((mf - throwMove.startup) / Math.max(1, throwMove.active), 0, 1);
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.65 * (1 - p * 0.45);
+          ctx.strokeStyle = def.accentColor;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(54, -92, 16 + p * 12, -0.85, 0.85);
+          ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(58, -92, 10 + p * 8, -0.65, 0.65);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
       // Guard hexagonal energy shield in front of blocking fighter
       if (isBlocking) {
         this.drawGuardBarrier(
@@ -4017,7 +5233,11 @@ export class ArcadeRenderer {
         !chainLink.isFinisher &&
         state.superFlashFrames === 0
       ) {
-        this.drawFighterAttackSmear(ctx, fighter, activeMove, rawMoveId, isExActive);
+        if (fighter.fighterId === 'nyx' && activeMove?.category === 'special') {
+          this.drawNyxStarblade(ctx, fighter, activeMove);
+        } else {
+          this.drawFighterAttackSmear(ctx, fighter, activeMove, rawMoveId, isExActive);
+        }
       }
 
       // Kage Crescent Dive Kick emerald/gold kinetic slash arc trail (zero shadowBlur)
@@ -4072,26 +5292,355 @@ export class ArcadeRenderer {
       ctx.restore();
     }
 
-    // Small P1 / P2 indicator chevron above fighter in mirror matches
-    if (mirrorMatch && state.phase === 'fighting') {
-      ctx.font = 'bold italic 13px Impact, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = fighter.playerIndex === 0 ? '#ff4466' : '#00e5ff';
-      ctx.strokeStyle = '#050711';
-      ctx.lineWidth = 3;
-      ctx.lineJoin = 'round';
-      const tag = fighter.playerIndex === 0 ? 'P1' : 'P2';
-      ctx.strokeText(tag, 0, -238);
-      ctx.fillText(tag, 0, -238);
+    // Crisp foreground 4-point pixel diamond glints for Tier 10 (24K Gold) mastery
+    if (visualTier === 10 && fighter.state !== 'ko') {
+      this.drawMasteryForegroundGlints(ctx, 0, -108, 62, 82, this.animTick + fighter.playerIndex * 31);
     }
 
+    // Small P1 / P2 skewed arcade pill indicator with downward chevron in mirror matches
+    if (mirrorMatch && state.phase === 'fighting') {
+      const tagColor = fighter.playerIndex === 0 ? '#ff4466' : '#00e5ff';
+      const tag = fighter.playerIndex === 0 ? 'P1' : 'P2';
+      const pillY = -244;
+      ctx.save();
+      ctx.translate(0, pillY);
+      // Downward pointer chevron beneath pill
+      ctx.fillStyle = '#050711';
+      ctx.beginPath();
+      ctx.moveTo(-6, 9);
+      ctx.lineTo(6, 9);
+      ctx.lineTo(0, 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = tagColor;
+      ctx.beginPath();
+      ctx.moveTo(-4, 9);
+      ctx.lineTo(4, 9);
+      ctx.lineTo(0, 14);
+      ctx.closePath();
+      ctx.fill();
+      // Skewed dark obsidian pill with crisp colored frame
+      ctx.save();
+      ctx.transform(1, 0, -0.18, 1, 0, 0);
+      ctx.fillStyle = 'rgba(5, 7, 17, 0.9)';
+      ctx.fillRect(-16, -9, 32, 18);
+      ctx.strokeStyle = tagColor;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-16, -9, 32, 18);
+      ctx.restore();
+      ctx.font = 'bold italic 12px Impact, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = tagColor;
+      ctx.fillText(tag, 0, 1);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  /** Acquires or recycles an offscreen canvas from a bounded LRU cache (zero steady-state allocations). */
+  private acquireCachedCanvas(
+    cache: Map<string, HTMLCanvasElement>,
+    maxSize: number,
+    size: number,
+  ): HTMLCanvasElement {
+    if (cache.size >= maxSize) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        const recycled = cache.get(oldestKey)!;
+        cache.delete(oldestKey);
+        if (recycled.width !== size || recycled.height !== size) {
+          recycled.width = size;
+          recycled.height = size;
+        }
+        return recycled;
+      }
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    return canvas;
+  }
+
+  /** Builds or fetches a cached 1-texel hollow dark obsidian contour for a sprite frame. */
+  private getContourFrame(
+    img: SpriteImage,
+    fighterId: FighterId,
+    palette: PaletteId,
+    sheet: SpriteSheetKey,
+    frameIndex: number,
+  ): HTMLCanvasElement | null {
+    const safeFrame = this.safeFrameIndex(img, frameIndex);
+    const key = `${fighterId}:${palette}:${sheet}:${safeFrame}`;
+    const hit = this.contourCache.get(key);
+    if (hit) {
+      this.contourCache.delete(key);
+      this.contourCache.set(key, hit);
+      return hit;
+    }
+    const canvas = this.acquireCachedCanvas(this.contourCache, MAX_CONTOUR_CACHE, CONTOUR_FRAME_SIZE);
+    const c = canvas.getContext('2d');
+    if (!c) return null;
+    const sx = safeFrame * SPRITE_FRAME_SIZE;
+    c.imageSmoothingEnabled = false;
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.clearRect(0, 0, CONTOUR_FRAME_SIZE, CONTOUR_FRAME_SIZE);
+    for (let i = 0; i < CONTOUR_CARDINAL_OFFSETS.length; i++) {
+      const [ox, oy] = CONTOUR_CARDINAL_OFFSETS[i];
+      c.drawImage(
+        img,
+        sx,
+        0,
+        SPRITE_FRAME_SIZE,
+        SPRITE_FRAME_SIZE,
+        ox,
+        oy,
+        SPRITE_FRAME_SIZE,
+        SPRITE_FRAME_SIZE,
+      );
+    }
+    c.globalCompositeOperation = 'source-in';
+    c.fillStyle = '#050712';
+    c.fillRect(0, 0, CONTOUR_FRAME_SIZE, CONTOUR_FRAME_SIZE);
+    c.globalCompositeOperation = 'destination-out';
+    c.drawImage(
+      img,
+      sx,
+      0,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+      1,
+      1,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+    );
+    c.globalCompositeOperation = 'source-over';
+    this.contourCache.set(key, canvas);
+    return canvas;
+  }
+
+  /** Draws the cached 1-texel crisp dark separation contour behind a fighter inside applyBodyScale(). */
+  private drawFighterContour(
+    ctx: CanvasRenderingContext2D,
+    img: SpriteImage,
+    fighter: FighterState,
+    palette: PaletteId,
+    sheet: SpriteSheetKey,
+    frameIndex: number,
+  ): void {
+    const contour = this.getContourFrame(img, fighter.fighterId, palette, sheet, frameIndex);
+    if (!contour) return;
+    ctx.save();
+    ctx.globalAlpha *= 0.58;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      contour,
+      0,
+      0,
+      CONTOUR_FRAME_SIZE,
+      CONTOUR_FRAME_SIZE,
+      -ANCHOR_X - SPRITE_SCALE,
+      -ANCHOR_Y - SPRITE_SCALE,
+      CONTOUR_DRAW_SIZE,
+      CONTOUR_DRAW_SIZE,
+    );
+    ctx.restore();
+  }
+
+  /** Builds or fetches a cached directional 1-texel lit-edge stage rim mask for a sprite frame. */
+  private getStageRimFrame(
+    img: SpriteImage,
+    fighterId: FighterId,
+    palette: PaletteId,
+    sheet: SpriteSheetKey,
+    frameIndex: number,
+    rimColor: string,
+    lightDirLocal: -1 | 0 | 1,
+  ): HTMLCanvasElement | null {
+    const safeFrame = this.safeFrameIndex(img, frameIndex);
+    const key = `${fighterId}:${palette}:${sheet}:${safeFrame}:${rimColor}:${lightDirLocal}`;
+    const hit = this.rimCache.get(key);
+    if (hit) {
+      this.rimCache.delete(key);
+      this.rimCache.set(key, hit);
+      return hit;
+    }
+    const canvas = this.acquireCachedCanvas(this.rimCache, MAX_RIM_CACHE, SPRITE_FRAME_SIZE);
+    const c = canvas.getContext('2d');
+    if (!c) return null;
+    const sx = safeFrame * SPRITE_FRAME_SIZE;
+    c.imageSmoothingEnabled = false;
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.clearRect(0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE);
+    c.drawImage(
+      img,
+      sx,
+      0,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+      0,
+      0,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+    );
+    c.globalCompositeOperation = 'destination-out';
+    c.drawImage(
+      img,
+      sx,
+      0,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+      -lightDirLocal,
+      1,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+    );
+    c.globalCompositeOperation = 'source-in';
+    c.fillStyle = rimColor;
+    c.fillRect(0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE);
+    c.globalCompositeOperation = 'source-over';
+    this.rimCache.set(key, canvas);
+    return canvas;
+  }
+
+  /** Composites cached directional ambient stage rim highlights onto lit fighter pixel edges. */
+  private drawFighterStageRim(
+    ctx: CanvasRenderingContext2D,
+    img: SpriteImage,
+    fighter: FighterState,
+    palette: PaletteId,
+    sheet: SpriteSheetKey,
+    frameIndex: number,
+    stageAtmo: ReturnType<typeof getStageAtmosphereProfile>,
+    visualTier: PaletteVisualTier,
+  ): void {
+    const lightDirLocal = (stageAtmo.keyLightDirX * fighter.facing) as -1 | 0 | 1;
+    const rim = this.getStageRimFrame(
+      img,
+      fighter.fighterId,
+      palette,
+      sheet,
+      frameIndex,
+      stageAtmo.rimColor,
+      lightDirLocal,
+    );
+    if (!rim) return;
+    const tierScale = visualTier >= 5 ? 0.8 : 1;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha *= stageAtmo.rimAlpha * tierScale;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      rim,
+      0,
+      0,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+      -ANCHOR_X,
+      -ANCHOR_Y,
+      SPRITE_DRAW_SIZE,
+      SPRITE_DRAW_SIZE,
+    );
+    ctx.restore();
+  }
+
+  /** Builds or fetches a cached lower-leg floor-bounce light mask for a sprite frame. */
+  private getFloorBounceFrame(
+    img: SpriteImage,
+    fighterId: FighterId,
+    palette: PaletteId,
+    sheet: SpriteSheetKey,
+    frameIndex: number,
+    bounceColor: string,
+  ): HTMLCanvasElement | null {
+    const safeFrame = this.safeFrameIndex(img, frameIndex);
+    const key = `${fighterId}:${palette}:${sheet}:${safeFrame}:${bounceColor}`;
+    const hit = this.bounceCache.get(key);
+    if (hit) {
+      this.bounceCache.delete(key);
+      this.bounceCache.set(key, hit);
+      return hit;
+    }
+    const canvas = this.acquireCachedCanvas(this.bounceCache, MAX_BOUNCE_CACHE, SPRITE_FRAME_SIZE);
+    const c = canvas.getContext('2d');
+    if (!c) return null;
+    const sx = safeFrame * SPRITE_FRAME_SIZE;
+    c.imageSmoothingEnabled = false;
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.clearRect(0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE);
+    c.drawImage(
+      img,
+      sx,
+      0,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+      0,
+      0,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+    );
+    c.globalCompositeOperation = 'source-in';
+    const grad = c.createLinearGradient(0, 74, 0, 114);
+    grad.addColorStop(0, tintedRgba(bounceColor, 0));
+    grad.addColorStop(0.55, tintedRgba(bounceColor, 0.48));
+    grad.addColorStop(1, tintedRgba(bounceColor, 1));
+    c.fillStyle = grad;
+    c.fillRect(0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE);
+    c.globalCompositeOperation = 'source-over';
+    this.bounceCache.set(key, canvas);
+    return canvas;
+  }
+
+  /** Composites cached boot-level stage floor-bounce glow when the fighter is near the ground. */
+  private drawFighterFloorBounce(
+    ctx: CanvasRenderingContext2D,
+    img: SpriteImage,
+    fighter: FighterState,
+    palette: PaletteId,
+    sheet: SpriteSheetKey,
+    frameIndex: number,
+    stageAtmo: ReturnType<typeof getStageAtmosphereProfile>,
+    altitude: number,
+    visualTier: PaletteVisualTier,
+  ): void {
+    if (altitude >= 80) return;
+    const heightScale = clamp(1 - altitude / 80, 0, 1);
+    const bounce = this.getFloorBounceFrame(
+      img,
+      fighter.fighterId,
+      palette,
+      sheet,
+      frameIndex,
+      stageAtmo.reflectionTint,
+    );
+    if (!bounce) return;
+    const tierScale = visualTier >= 5 ? 0.78 : 1;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha *= stageAtmo.groundBounceAlpha * heightScale * tierScale;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      bounce,
+      0,
+      0,
+      SPRITE_FRAME_SIZE,
+      SPRITE_FRAME_SIZE,
+      -ANCHOR_X,
+      -ANCHOR_Y,
+      SPRITE_DRAW_SIZE,
+      SPRITE_DRAW_SIZE,
+    );
     ctx.restore();
   }
 
   /** Accent silhouette rim that flares as a chained strike comes out, then fades in recovery. */
   private drawChainRim(
     ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement,
+    img: SpriteImage,
     frameIndex: number,
     fighter: FighterState,
     move: MoveDefinition,
@@ -4108,7 +5657,7 @@ export class ArcadeRenderer {
     const alpha = getChainIntensity(link.step, link.tier).rimAlpha * flare;
     if (alpha <= 0.02) return;
 
-    const rim = this.createTintedFrame(img, frameIndex, getFighterDef(fighter.fighterId).accentColor, 1);
+    const rim = this.createTintedFrame(img, frameIndex, this.getLook(fighter).accentColor, 1);
     const spread = link.isFinisher ? 1 : 0.67;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -4142,6 +5691,274 @@ export class ArcadeRenderer {
       sprites.set(accentColor, sprite);
     }
     return sprite;
+  }
+
+  /** Pre-rendered layered radial aura sprite for Tier 5 (Apex) mastery fighters. */
+  private getApexMasteryAura(accentColor: string, secondaryColor: string): HTMLCanvasElement {
+    const key = `${accentColor}:${secondaryColor}`;
+    let sprite = this.apexAuras.get(key);
+    if (!sprite) {
+      sprite = this.glows.ramp(`apex-aura:${key}`, [
+        [0, tintedRgba(secondaryColor, 0.42, 0.3)],
+        [0.38, tintedRgba(accentColor, 0.34)],
+        [0.72, tintedRgba(secondaryColor, 0.16)],
+        [1, tintedRgba(accentColor, 0)],
+      ]);
+      this.apexAuras.set(key, sprite);
+    }
+    return sprite;
+  }
+
+  /** Crisp 4-point pixel diamond glint (integer pixel geometry, zero shadowBlur). */
+  private drawPixelDiamondGlint(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    arm: number,
+    outerColor: string,
+    coreColor: string,
+    alpha: number,
+  ): void {
+    if (alpha <= 0.02 || arm < 2) return;
+    const x = Math.round(cx);
+    const y = Math.round(cy);
+    const r = Math.max(2, Math.round(arm));
+    const mid = Math.max(1, Math.round(r * 0.42));
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.fillStyle = outerColor;
+    ctx.fillRect(x - r, y - 1, r * 2 + 1, 2);
+    ctx.fillRect(x - 1, y - r, 2, r * 2 + 1);
+    if (mid >= 2) {
+      ctx.fillRect(x - mid, y - mid, mid * 2 + 1, mid * 2 + 1);
+    }
+    ctx.fillStyle = coreColor;
+    ctx.globalAlpha = clamp(alpha * 1.15, 0, 1);
+    ctx.fillRect(x - 1, y - 1, 3, 3);
+  }
+
+  /** Draws Tier 5 (Apex) pulsing elite aura or Tier 10 (24K Gold) radial aura behind a fighter. */
+  private drawMasteryBackAura(
+    ctx: CanvasRenderingContext2D,
+    palette: PaletteId,
+    accentColor: string,
+    secondaryColor: string,
+    cx: number,
+    cy: number,
+    baseRadius: number,
+    tick: number,
+    attenuation = 1,
+  ): void {
+    const tier = getPaletteVisualTier(palette);
+    if (tier < 5 || attenuation <= 0.02) return;
+    const calm = prefersReducedMotion();
+    const speed = calm ? 0.5 : 1;
+    const pulse = 1 + Math.sin(tick * 0.13 * speed) * 0.09;
+    const rad = baseRadius * pulse;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    if (tier === 10) {
+      const goldSprite = this.glows.ramp('gold-mastery-aura', GOLD_MASTERY_AURA_STOPS);
+      drawGlow(ctx, goldSprite, cx, cy, rad * 1.12, rad * 1.18, 0.92 * attenuation);
+      // Stepped pixel-crisp golden corona bands pulsing behind silhouette
+      const bandAlpha = (0.16 + 0.08 * Math.sin(tick * 0.17 * speed)) * attenuation;
+      ctx.strokeStyle = '#ffd447';
+      ctx.globalAlpha = bandAlpha;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rad * 0.62, rad * 0.78, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fff8cc';
+      ctx.globalAlpha = bandAlpha * 0.75;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 8]);
+      ctx.lineDashOffset = -tick * 0.7 * speed;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rad * 0.46, rad * 0.6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      const apexSprite = this.getApexMasteryAura(accentColor, secondaryColor);
+      drawGlow(ctx, apexSprite, cx, cy, rad * 1.06, rad * 1.14, 0.88 * attenuation);
+      // Layered pixel-stepped elite energy surge rings
+      const stepPhase = (tick * 0.04 * speed) % 1;
+      for (let k = 0; k < 2; k++) {
+        const p = (stepPhase + k * 0.5) % 1;
+        const ringAlpha = Math.sin(p * Math.PI) * 0.24 * attenuation;
+        if (ringAlpha <= 0.02) continue;
+        ctx.strokeStyle = k === 0 ? accentColor : secondaryColor;
+        ctx.globalAlpha = ringAlpha;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(
+          cx,
+          cy + (0.5 - p) * 14,
+          rad * (0.42 + p * 0.34),
+          rad * (0.56 + p * 0.36),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    ctx.imageSmoothingEnabled = false;
+  }
+
+  /**
+   * Draws Tier 3 / Tier 5 / Tier 10 mastery silhouette rim inside the caller's applyBodyScale
+   * transform so the rim tracks body-normalized frames pixel-for-pixel.
+   */
+  private drawMasteryRim(
+    ctx: CanvasRenderingContext2D,
+    img: SpriteImage,
+    frameIndex: number,
+    palette: PaletteId,
+    accentColor: string,
+    secondaryColor: string,
+    tick: number,
+    anchorX: number,
+    anchorY: number,
+    drawSize: number,
+    pixelScale: number,
+    alphaBoost = 0,
+  ): void {
+    const spec = sampleMasteryRim(palette, accentColor, secondaryColor, tick, prefersReducedMotion());
+    if (!spec) return;
+    const scaleRatio = pixelScale / SPRITE_SCALE;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.imageSmoothingEnabled = false;
+
+    if (spec.outerColor && spec.outerAlpha > 0.02 && spec.outerOffsetPx > 0) {
+      const outerStep = Math.max(1, Math.round(spec.outerOffsetPx * scaleRatio));
+      const outerRim = this.createTintedFrame(img, frameIndex, spec.outerColor, 1.0);
+      ctx.globalAlpha = clamp(spec.outerAlpha + alphaBoost * 0.5, 0, 0.9);
+      ctx.drawImage(outerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX - outerStep, -anchorY, drawSize, drawSize);
+      ctx.drawImage(outerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX + outerStep, -anchorY, drawSize, drawSize);
+      ctx.drawImage(outerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX, -anchorY - outerStep, drawSize, drawSize);
+      ctx.drawImage(outerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX, -anchorY + outerStep, drawSize, drawSize);
+    }
+
+    const innerStep = Math.max(1, Math.round(spec.offsetPx * scaleRatio));
+    const innerRim = this.createTintedFrame(img, frameIndex, spec.color, 1.0);
+    ctx.globalAlpha = clamp(spec.alpha + alphaBoost, 0, 0.95);
+    ctx.drawImage(innerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX - innerStep, -anchorY, drawSize, drawSize);
+    ctx.drawImage(innerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX + innerStep, -anchorY, drawSize, drawSize);
+    ctx.drawImage(innerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX, -anchorY - innerStep, drawSize, drawSize);
+    ctx.drawImage(innerRim, 0, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, -anchorX, -anchorY + innerStep, drawSize, drawSize);
+    ctx.restore();
+  }
+
+  /**
+   * Periodic diagonal 24K gold shimmer sheen sweep masked strictly to the current sprite frame.
+   * Must be called inside the exact same applyBodyScale transform as the main sprite blit so it
+   * never drifts or misaligns across poses, reflections, or Character Select previews.
+   */
+  private drawGoldSheenOverlay(
+    ctx: CanvasRenderingContext2D,
+    img: SpriteImage,
+    frameIndex: number,
+    tick: number,
+    anchorX: number,
+    anchorY: number,
+    drawSize: number,
+  ): void {
+    const sheen = sampleGoldSheen(tick, prefersReducedMotion());
+    if (!sheen.active || sheen.alpha <= 0.02) return;
+
+    const size = SPRITE_FRAME_SIZE;
+    const t = this.tintCtx;
+    const sx = this.safeFrameIndex(img, frameIndex) * size;
+    const c = sheen.bandOffset;
+    const outerHalf = 18;
+    const coreHalf = 6;
+
+    t.globalCompositeOperation = 'source-over';
+    t.globalAlpha = 1;
+    t.clearRect(0, 0, size, size);
+    t.imageSmoothingEnabled = false;
+    t.drawImage(img, sx, 0, size, size, 0, 0, size, size);
+
+    // Mask strictly to the sprite's opaque pixels while discarding pixels outside the sheen band
+    t.globalCompositeOperation = 'source-in';
+    t.fillStyle = '#ffe478';
+    t.beginPath();
+    t.moveTo(c - outerHalf + 16, -16);
+    t.lineTo(c + outerHalf + 16, -16);
+    t.lineTo(c + outerHalf - (size + 16), size + 16);
+    t.lineTo(c - outerHalf - (size + 16), size + 16);
+    t.closePath();
+    t.fill();
+
+    // Paint bright champagne specular core strictly inside the masked golden sheen band
+    t.globalCompositeOperation = 'source-atop';
+    t.fillStyle = '#fffbe0';
+    t.beginPath();
+    t.moveTo(c - coreHalf + 16, -16);
+    t.lineTo(c + coreHalf + 16, -16);
+    t.lineTo(c + coreHalf - (size + 16), size + 16);
+    t.lineTo(c - coreHalf - (size + 16), size + 16);
+    t.closePath();
+    t.fill();
+
+    t.globalCompositeOperation = 'source-over';
+    t.globalAlpha = 1;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = sheen.alpha;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      this.tintCanvas,
+      0,
+      0,
+      size,
+      size,
+      -anchorX,
+      -anchorY,
+      drawSize,
+      drawSize,
+    );
+    ctx.restore();
+  }
+
+  /** Deterministic twinkling 4-point pixel diamond glints around a Tier 10 (24K Gold) fighter. */
+  private drawMasteryForegroundGlints(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    spreadX: number,
+    spreadY: number,
+    tick: number,
+  ): void {
+    const calm = prefersReducedMotion();
+    const speed = calm ? 0.5 : 1;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.imageSmoothingEnabled = false;
+    for (let i = 0; i < 3; i++) {
+      const cycle = ((tick * 0.045 * speed + i * 0.34) % 1 + 1) % 1;
+      const twinkle = Math.sin(cycle * Math.PI);
+      if (twinkle <= 0.15) continue;
+      const slot = Math.floor(tick * 0.045 * speed + i * 0.34) + i * 17;
+      const ox = Math.sin(slot * 2.31 + i * 1.9) * spreadX;
+      const oy = Math.cos(slot * 1.73 + i * 2.4) * spreadY - cycle * 12;
+      const arm = Math.round(3 + twinkle * 4);
+      this.drawPixelDiamondGlint(
+        ctx,
+        cx + ox,
+        cy + oy,
+        arm,
+        '#ffd84d',
+        '#fffbe0',
+        twinkle * 0.9,
+      );
+    }
+    ctx.restore();
   }
 
   /**
@@ -4187,6 +6004,7 @@ export class ArcadeRenderer {
     rawMoveId: string,
     isEx: boolean,
   ): void {
+    // Throws render through the dedicated throwAnim.ts + throwVfx.ts pipeline instead of generic smears.
     if (rawMoveId === 'throw') return;
 
     const mf = fighter.moveFrame;
@@ -4206,6 +6024,7 @@ export class ArcadeRenderer {
       progress,
       isEx,
       mf,
+      this.palettes[fighter.playerIndex],
     );
   }
 
@@ -4221,6 +6040,7 @@ export class ArcadeRenderer {
     progress: number,
     isEx: boolean,
     frameSeed: number,
+    palette: PaletteId,
   ): void {
     const comboTrail = clamp(this.activeComboIntensity.trailIntensity, 1, 1.28);
     const fade = clamp((1 - progress * 0.85) * (0.94 + (comboTrail - 1) * 0.25), 0.16, 1);
@@ -4255,7 +6075,7 @@ export class ArcadeRenderer {
 
     // Dedicated crisp downward overhead crescent arc for Forward + X across all fighters
     if (isOverhead) {
-      const def = getFighterDef(fighterId);
+      const def = this.getLookFor(fighterId, palette);
       const w = computeSmearArcWindow(-Math.PI * 0.44, Math.PI * 0.44, progress);
       ctx.globalAlpha = fade * 0.52;
       ctx.fillStyle = def.accentColor;
@@ -4295,7 +6115,7 @@ export class ArcadeRenderer {
 
     // High-impact horizontal wall-bounce smash shock-cone for Forward + Y / Kick Finisher
     if (isWallSmash) {
-      const def = getFighterDef(fighterId);
+      const def = this.getLookFor(fighterId, palette);
       const col1 = isEx ? '#ffd700' : def.accentColor;
       const col2 = '#ff9f1c';
       const thrust = 0.78 + 0.28 * Math.min(1, progress * 2.4);
@@ -4328,7 +6148,7 @@ export class ArcadeRenderer {
 
     // Dedicated dramatic upward launcher smear arc for crouchHeavy across all fighters
     if (isLauncher) {
-      const def = getFighterDef(fighterId);
+      const def = this.getLookFor(fighterId, palette);
       const primary = isEx ? '#ffd700' : def.accentColor;
       const secondary = def.secondaryColor;
       // Upward sweep: bottom (+0.26*PI) -> top (-0.64*PI)
@@ -4610,48 +6430,48 @@ export class ArcadeRenderer {
       }
 
       case 'nyx': {
-        // NYX: electric violet-magenta plasma streaks & rail flares
+        // NYX normals: short violet-magenta pulse flare off the palm or foot (specials use the starblade)
         const violet = '#c04dff';
         const magenta = isEx ? '#ffd700' : '#ff38c7';
         const cyan = '#00e5ff';
         const cy = isSweep ? -24 : isAir ? -58 : -86;
         const thrust = 0.75 + 0.3 * Math.min(1, progress * 2.4);
-        const beamReach = (isSuper ? 156 : isFireball ? 136 : isLight ? 92 : 122) * snap * thrust;
+        const pulseReach = (isLight ? 92 : 122) * snap * thrust;
 
-        // Hexagonal plasma rail muzzle flare
-        const muzzleX = 44;
-        const hexR = (isLight ? 22 : isSuper ? 44 : 32) * (0.78 + progress * 0.32);
+        // Hexagonal pulse flare at the striking limb
+        const flareX = 44;
+        const hexR = (isLight ? 22 : 32) * (0.78 + progress * 0.32);
         ctx.globalAlpha = fade * 0.85;
         ctx.strokeStyle = magenta;
         ctx.lineWidth = 3.5;
-        this.strokePolygon(ctx, muzzleX, cy, hexR, 6, progress * 0.8);
+        this.strokePolygon(ctx, flareX, cy, hexR, 6, progress * 0.8);
         ctx.strokeStyle = cyan;
         ctx.lineWidth = 2;
-        this.strokePolygon(ctx, muzzleX, cy, hexR * 0.62, 6, -progress * 1.1);
+        this.strokePolygon(ctx, flareX, cy, hexR * 0.62, 6, -progress * 1.1);
 
-        // Parallel electric violet-magenta plasma rail streaks
+        // Parallel violet-magenta pulse streaks
         const streakCount = isLight ? 3 : 5;
         for (let i = 0; i < streakCount; i++) {
           const offset = (i - (streakCount - 1) / 2) * (isLight ? 11 : 14);
-          const len = beamReach * (1 - Math.abs(offset) / 96);
+          const len = pulseReach * (1 - Math.abs(offset) / 96);
           ctx.fillStyle = i % 2 === 0 ? violet : magenta;
           ctx.globalAlpha = fade * 0.8;
-          ctx.fillRect(muzzleX - 6, Math.round(cy + offset - 3), Math.round(len), i === Math.floor(streakCount / 2) ? 6 : 3);
+          ctx.fillRect(flareX - 6, Math.round(cy + offset - 3), Math.round(len), i === Math.floor(streakCount / 2) ? 6 : 3);
         }
 
-        // White-cyan razor center rail lance
+        // White-cyan razor center line
         ctx.globalAlpha = fade;
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(muzzleX, Math.round(cy - 2), Math.round(beamReach * 0.88), 4);
+        ctx.fillRect(flareX, Math.round(cy - 2), Math.round(pulseReach * 0.88), 4);
 
-        // Jagged electric lightning arc crackling over the plasma rail
+        // Jagged electric arc crackling over the pulse
         ctx.strokeStyle = cyan;
         ctx.globalAlpha = fade * 0.92;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(muzzleX, cy);
+        ctx.moveTo(flareX, cy);
         for (let s = 1; s <= 5; s++) {
-          const sx = muzzleX + (beamReach * 0.92 * s) / 5;
+          const sx = flareX + (pulseReach * 0.92 * s) / 5;
           const sy = cy + Math.sin(frameSeed * 1.9 + s * 2.7) * (isLight ? 12 : 20);
           ctx.lineTo(Math.round(sx), Math.round(sy));
         }
@@ -5058,7 +6878,7 @@ export class ArcadeRenderer {
   /** Draws a tinted sprite frame at the current transform origin (feet anchor). */
   private blitTinted(
     ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement,
+    img: SpriteImage,
     frameIndex: number,
     color: string,
     tintAlpha: number,
@@ -5091,11 +6911,10 @@ export class ArcadeRenderer {
   ): void {
     const choreo = sf.choreo;
     if (!choreo) return;
-    const sheets = this.sheets[fighter.fighterId];
     for (let k = sf.ghostCount; k >= 1; k--) {
       const g = sampleSuperGhost(sf, k, this.superGhost);
       if (g.alpha <= 0.03) continue;
-      const img = sheets[g.sheet];
+      const img = this.getSheet(fighter, g.sheet);
       if (!img) continue;
       ctx.save();
       ctx.translate(Math.round(proc.offsetX + g.offsetX), Math.round(proc.offsetY + g.offsetY));
@@ -5103,6 +6922,7 @@ export class ArcadeRenderer {
       // Ghosts lean a touch harder than the body for a motion-smear read.
       ctx.transform(1, 0, proc.skewX * 1.2 - 0.02 * k, 1, 0, 0);
       ctx.scale(proc.scaleX * (1 + k * 0.025), proc.scaleY);
+      this.applyBodyScale(ctx, fighter.fighterId, g.sheet, g.frameIndex);
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = (Math.ceil(g.alpha * 4) / 4) * 0.72;
       this.blitTinted(
@@ -5116,10 +6936,98 @@ export class ArcadeRenderer {
     }
   }
 
+  /**
+   * Choreographed motion afterimages trailing the throw attacker (uses worn palette sheets
+   * inside applyBodyScale so ghosts match idle proportions with zero shrinking).
+   */
+  private drawThrowGhosts(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    sample: ThrowAnimSample,
+    proc: ProceduralPoseTransform,
+  ): void {
+    const pal = resolveThrowVfxPalette(fighter.fighterId, this.palettes[fighter.playerIndex]);
+    for (let k = sample.ghostCount; k >= 1; k--) {
+      const g = sampleThrowGhost(sample, k, this.throwGhost);
+      if (!g.active || g.alpha <= 0.03) continue;
+      const img = this.getSheet(fighter, g.sheet);
+      if (!img) continue;
+      ctx.save();
+      ctx.translate(Math.round(proc.offsetX + g.offsetX), Math.round(proc.offsetY + g.offsetY));
+      if (g.rotate !== 0) {
+        const pivotY = proc.pivotY ?? 0;
+        if (pivotY !== 0) {
+          ctx.translate(0, pivotY);
+          ctx.rotate(g.rotate);
+          ctx.translate(0, -pivotY);
+        } else {
+          ctx.rotate(g.rotate);
+        }
+      }
+      ctx.transform(1, 0, proc.skewX * 1.15 - 0.018 * k, 1, 0, 0);
+      ctx.scale(proc.scaleX, proc.scaleY);
+      this.applyBodyScale(ctx, fighter.fighterId, g.sheet, g.frameIndex);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = (Math.ceil(g.alpha * 4) / 4) * 0.72;
+      this.blitTinted(
+        ctx,
+        img,
+        g.frameIndex,
+        g.colorIndex === 0 ? pal.primary : pal.secondary,
+        0.88,
+      );
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Renders Kage's articulated shadow-clone sprite or Yumi's flash-step holo-clone sprite
+   * inside applyBodyScale using the attacker's worn palette sheets.
+   */
+  private drawThrowClone(
+    ctx: CanvasRenderingContext2D,
+    attacker: FighterState,
+    sample: ThrowAnimSample,
+    scene: ThrowVfxScene,
+  ): void {
+    if (!sample.cloneActive || sample.cloneKind === 'none') return;
+    const img = this.getSheet(attacker, sample.cloneSheet);
+    if (!img) return;
+    const pal = scene.palette;
+    const worldX = clamp(
+      attacker.x + sample.cloneRelX * attacker.facing,
+      STAGE_LEFT_BOUND,
+      STAGE_RIGHT_BOUND,
+    );
+    const worldY = attacker.y + sample.cloneRelY;
+    const cloneFacing = attacker.facing * sample.cloneFacingSign;
+
+    ctx.save();
+    ctx.translate(Math.round(worldX), Math.round(worldY));
+    ctx.scale(cloneFacing, 1);
+    this.applyBodyScale(ctx, attacker.fighterId, sample.cloneSheet, sample.cloneFrame);
+    ctx.imageSmoothingEnabled = false;
+
+    if (sample.cloneKind === 'shadow') {
+      ctx.globalAlpha = sample.cloneAlpha * 0.86;
+      this.blitTinted(ctx, img, sample.cloneFrame, pal.shadow, 0.9);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = sample.cloneAlpha * 0.85;
+      this.blitTinted(ctx, img, sample.cloneFrame, pal.primary, 0.72, -3, 0);
+    } else {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = sample.cloneAlpha * 0.78;
+      this.blitTinted(ctx, img, sample.cloneFrame, pal.primary, 0.92);
+      ctx.globalAlpha = sample.cloneAlpha * 0.45;
+      this.blitTinted(ctx, img, sample.cloneFrame, pal.secondary, 0.88, 3, 0);
+    }
+    ctx.restore();
+  }
+
   /** Pulsing palette-colored silhouette rim around the super body (zero shadowBlur). */
   private drawSuperEnergyRim(
     ctx: CanvasRenderingContext2D,
-    img: HTMLImageElement,
+    img: SpriteImage,
     frameIndex: number,
     sf: SuperAnimFrame,
   ): void {
@@ -5203,7 +7111,6 @@ export class ArcadeRenderer {
   ): void {
     const choreo = sf.choreo;
     if (!choreo || (fighter.fighterId !== 'yumi' && fighter.fighterId !== 'kage')) return;
-    const sheets = this.sheets[fighter.fighterId];
     const seg = this.superSegment;
     const p = choreo.palette;
     ctx.save();
@@ -5217,7 +7124,9 @@ export class ArcadeRenderer {
         const age = sf.timeline - st.frame;
         if (age < 0 || age >= st.life) continue;
         // Alternate dash-slash (specials 0) and cross-slash (attacks 1) holo silhouettes.
-        const img = sheets[s % 2 === 0 ? 'specials' : 'attacks'];
+        const sheet: SpriteSheetKey = s % 2 === 0 ? 'specials' : 'attacks';
+        const frameIndex = s % 2 === 0 ? 0 : 1;
+        const img = this.getSheet(fighter, sheet);
         if (!img) continue;
         yumiSlashSegment(sf, s, seg);
         const fade = 1 - age / st.life;
@@ -5230,9 +7139,10 @@ export class ArcadeRenderer {
           ctx.save();
           ctx.translate(Math.round(vx), Math.round(vy));
           ctx.scale(v === 0 ? dir : -dir, 1);
+          this.applyBodyScale(ctx, fighter.fighterId, sheet, frameIndex);
           ctx.globalCompositeOperation = 'lighter';
           ctx.globalAlpha = (v === 0 ? 0.62 : 0.5) * fade;
-          this.blitTinted(ctx, img, s % 2 === 0 ? 0 : 1, v === 0 ? p.primary : p.secondary, 0.92);
+          this.blitTinted(ctx, img, frameIndex, v === 0 ? p.primary : p.secondary, 0.92);
           ctx.restore();
         }
       }
@@ -5244,7 +7154,7 @@ export class ArcadeRenderer {
         const waiting = sf.timeline >= 4 && age < 0;
         if (!waiting && (age < 0 || age >= st.life)) continue;
         const pose = KAGE_CLONE_POSES[s];
-        const img = sheets[pose.sheet];
+        const img = this.getSheet(fighter, pose.sheet);
         if (!img) continue;
         kageClonePath(sf, s, seg);
         const travel = waiting ? 0 : Math.min(1, (age + 1) / 3);
@@ -5257,6 +7167,7 @@ export class ArcadeRenderer {
         ctx.translate(Math.round(cx), Math.round(cy));
         ctx.scale(dir, 1);
         if (!waiting) ctx.transform(1, 0, -0.22, 1, 0, 0);
+        this.applyBodyScale(ctx, fighter.fighterId, pose.sheet, pose.frameIndex);
         ctx.globalAlpha = fade * 0.85;
         this.blitTinted(ctx, img, pose.frameIndex, p.shadow, 0.88);
         ctx.globalCompositeOperation = 'lighter';
@@ -5276,7 +7187,7 @@ export class ArcadeRenderer {
     alpha: number,
   ): void {
     const pose = this.resolveFighterPose(fighter);
-    const img = this.sheets[fighter.fighterId][pose.sheet];
+    const img = this.getSheet(fighter, pose.sheet);
     if (!img) return;
     const proc = this.computeProceduralPoseTransform(
       fighter,
@@ -5287,9 +7198,19 @@ export class ArcadeRenderer {
     ctx.translate(Math.round(fighter.x), Math.round(fighter.y) + pose.offsetY);
     ctx.scale(fighter.facing, 1);
     ctx.translate(Math.round(proc.offsetX), Math.round(proc.offsetY));
-    if (proc.rotate !== 0) ctx.rotate(proc.rotate);
+    if (proc.rotate !== 0) {
+      const pivotY = proc.pivotY ?? 0;
+      if (pivotY !== 0) {
+        ctx.translate(0, pivotY);
+        ctx.rotate(proc.rotate);
+        ctx.translate(0, -pivotY);
+      } else {
+        ctx.rotate(proc.rotate);
+      }
+    }
     if (proc.skewX !== 0) ctx.transform(1, 0, proc.skewX, 1, 0, 0);
     ctx.scale(proc.scaleX, proc.scaleY);
+    this.applyBodyScale(ctx, fighter.fighterId, pose.sheet, pose.frameIndex);
     ctx.globalAlpha = alpha;
     ctx.imageSmoothingEnabled = false;
     this.blitTinted(ctx, img, pose.frameIndex, color, 1);
@@ -5345,9 +7266,10 @@ export class ArcadeRenderer {
       const other = state.fighters[i === 0 ? 1 : 0];
       const palette = getSuperChoreography(owner.fighterId).palette;
       const duration = Math.max(1, this.superImpactDuration[i]);
-      // Full strength on the first frame, then a stepped fade.
+      // Full strength on the first frame, then a stepped fade (softened under reduced motion).
+      const calm = this.atmosphereFrame.calm;
       const life = timer >= duration ? 1 : Math.ceil((timer / duration) * 3) / 3;
-      const a = clamp(this.superImpactStrength[i] * life, 0, 1);
+      const a = clamp(this.superImpactStrength[i] * life * (calm ? 0.35 : 1), 0, 1);
       if (a <= 0.02) continue;
       const style = this.superImpactStyle[i];
       const ix = owner.x + owner.facing * 96;
@@ -5357,9 +7279,8 @@ export class ArcadeRenderer {
       ctx.save();
       if (style === 'white') {
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.5 * a;
-        ctx.fillStyle = palette.hot;
-        ctx.fillRect(left, top, width, height);
+        // Focused radial flare around the impact point instead of a full-canvas strobe
+        drawGlow(ctx, this.glows.hot(palette.hot), ix, iy, 360, 260, 0.52 * a);
         this.fillImpactRays(ctx, ix, iy, 20, 40, 900, 0.03, palette.primary, 0.55 * a, seed);
       } else if (style === 'flash') {
         ctx.globalAlpha = 0.86 * a;
@@ -5443,6 +7364,196 @@ export class ArcadeRenderer {
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  /**
+   * NYX starblade: a star glint telegraphs the cut during startup, then one crescent per hit window
+   * sweeps out to the edge of the real hitbox, so the slash you see is the slash that hits.
+   * Colors come from the worn outfit; EX cuts are gold.
+   */
+  private drawNyxStarblade(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    move: MoveDefinition,
+  ): void {
+    const mf = fighter.moveFrame;
+    const look = this.getLook(fighter);
+    const blade = move.isEx ? '#ffd700' : look.accentColor;
+    const edge = move.isEx ? look.accentColor : look.secondaryColor;
+    const blinkFrame = move.teleports?.[0]?.frame ?? 0;
+    // Low, launching and blink cuts travel upward; the rest come down
+    const rises = move.id === 'specialDown' || move.id === 'exFollowup' || blinkFrame > 0;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Startup telegraph: a growing star at the blade hand (after a blink, once she has reappeared)
+    if (mf >= blinkFrame && mf < move.startup) {
+      const u = clamp((mf - blinkFrame + 1) / Math.max(1, move.startup - blinkFrame), 0, 1);
+      const gx = rises ? 48 : 58;
+      const gy = rises ? -56 : -122;
+      this.strokeStarGlint(ctx, gx, gy, 16 + 34 * u, blade, 0.95 * u);
+      this.strokeStarGlint(ctx, gx, gy, 8 + 18 * u, '#ffffff', u);
+      ctx.globalAlpha = 0.75 * u;
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 14 + 34 * (1 - u), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < move.hitWindows.length; i++) {
+      const win = move.hitWindows[i];
+      const life = win.endFrame - win.startFrame + 5;
+      const age = mf - win.startFrame;
+      if (age < 0 || age >= life) continue;
+      const progress = age / life;
+      const fade = clamp(1.05 - progress * 0.95, 0, 1);
+      const up = rises !== (i % 2 === 1 && !move.launcher);
+      const w = up
+        ? computeSmearArcWindow(Math.PI * 0.34, -Math.PI * 0.58, progress)
+        : computeSmearArcWindow(-Math.PI * 0.58, Math.PI * 0.34, progress);
+      const cx = 14;
+      const cy = win.hitbox.offsetY;
+      const rx = win.hitbox.offsetX + win.hitbox.width / 2 - cx;
+      const ry = win.hitbox.height / 2;
+
+      ctx.globalAlpha = fade * 0.42;
+      ctx.fillStyle = blade;
+      this.fillFacetedCrescent(ctx, cx, cy, rx, ry, rx * 0.62, ry * 0.66, -16, 0, w.startAng, w.endAng, 12);
+      ctx.globalAlpha = fade * 0.85;
+      ctx.fillStyle = edge;
+      this.fillFacetedCrescent(ctx, cx, cy, rx * 0.98, ry * 0.97, rx * 0.8, ry * 0.82, -8, 0, w.startAng, w.endAng, 12);
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = '#ffffff';
+      this.fillFacetedCrescent(ctx, cx, cy, rx * 0.97, ry * 0.96, rx * 0.89, ry * 0.9, -3, 0, w.startAng, w.endAng, 12);
+
+      this.strokeStarGlint(
+        ctx,
+        cx + Math.cos(w.tipAng) * rx * 0.94,
+        cy + Math.sin(w.tipAng) * ry * 0.93,
+        (move.isEx ? 30 : 24) * fade,
+        '#ffffff',
+        fade,
+      );
+
+      // Stardust left hanging along the cut
+      for (let k = 0; k < 7; k++) {
+        const a = w.startAng + ((w.endAng - w.startAng) * k) / 6;
+        const drift = 0.7 + ((k * 37) % 11) * 0.03 + progress * 0.14;
+        const size = k % 3 === 0 ? 5 : 3;
+        ctx.globalAlpha = fade * 0.9;
+        ctx.fillStyle = k % 2 === 0 ? '#ffffff' : blade;
+        ctx.fillRect(
+          Math.round(cx + Math.cos(a) * rx * drift),
+          Math.round(cy + Math.sin(a) * ry * drift - progress * 10),
+          size,
+          size,
+        );
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Crisp four-point star glint. */
+  private strokeStarGlint(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    arm: number,
+    color: string,
+    alpha: number,
+  ): void {
+    if (arm <= 1 || alpha <= 0.01) return;
+    const px = Math.round(x);
+    const py = Math.round(y);
+    const waist = Math.max(2, arm * 0.14);
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(px - arm, py);
+    ctx.lineTo(px - waist, py - waist);
+    ctx.lineTo(px, py - arm * 1.2);
+    ctx.lineTo(px + waist, py - waist);
+    ctx.lineTo(px + arm, py);
+    ctx.lineTo(px + waist, py + waist);
+    ctx.lineTo(px, py + arm * 1.2);
+    ctx.lineTo(px - waist, py + waist);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /** NYX blink: a dark eclipse disc with a bright corona snaps shut, scattering starlight. */
+  private drawEclipseBlinkSpark(
+    ctx: CanvasRenderingContext2D,
+    sp: SparkInstance,
+    t: number,
+    alpha: number,
+  ): void {
+    const rim = sp.secondaryColor ?? '#00e5ff';
+    const r = 58 * (1 - t) + 4;
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = alpha * 0.8;
+    ctx.fillStyle = '#07021a';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.62, r, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = sp.color;
+    ctx.lineWidth = 5 * (1 - t * 0.6);
+    ctx.stroke();
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.8, r * 1.14, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    this.strokeStarGlint(ctx, 0, 0, 52 * (1 - t * 0.7), '#ffffff', alpha * 0.9);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + (sp.seed % 7) * 0.1;
+      const d = 24 + t * (44 + (i % 3) * 14);
+      this.strokeStarGlint(
+        ctx,
+        Math.cos(a) * d * 0.7,
+        Math.sin(a) * d,
+        i % 2 === 0 ? 9 : 6,
+        i % 2 === 0 ? rim : sp.color,
+        alpha,
+      );
+    }
+    ctx.restore();
+  }
+
+  /** NYX starblade contact streak: a thin tapered cut with a star at its center. */
+  private drawStarbladeSpark(
+    ctx: CanvasRenderingContext2D,
+    sp: SparkInstance,
+    t: number,
+    alpha: number,
+  ): void {
+    const big = sp.strength === 'super';
+    const len = (big ? 170 : 92) * (0.7 + t * 0.45);
+    const thick = (big ? 11 : 6) * (1 - t * 0.75);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.rotate(sp.facing * (big ? -0.5 : sp.seed % 2 === 0 ? -0.62 : 0.46));
+    for (const [scale, color] of [
+      [1, sp.color],
+      [0.5, '#ffffff'],
+    ] as const) {
+      ctx.globalAlpha = alpha * (scale === 1 ? 0.8 : 1);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(-len, 0);
+      ctx.lineTo(0, -thick * scale);
+      ctx.lineTo(len, 0);
+      ctx.lineTo(0, thick * scale);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    this.strokeStarGlint(ctx, 0, 0, (big ? 46 : 26) * (1 - t * 0.6), '#ffffff', alpha);
   }
 
   private drawKageDiveKickTrail(
@@ -5614,6 +7725,90 @@ export class ArcadeRenderer {
     ctx.scale(proj.facing, 1);
 
     const pulse = 1 + Math.sin(proj.age * 0.55) * 0.1;
+    const isSeismic =
+      proj.visualType === 'seismicWave' || proj.visualType === 'exSeismicWave';
+    const projLightColor =
+      PROJECTILE_LIGHTS[proj.visualType]?.color ?? proj.colorPrimary ?? '#00e5ff';
+
+    // Compact dark contrast backing halo + ground-skim floor streak (readable over bright stages)
+    let backRx = 42;
+    let backRy = 34;
+    if (proj.visualType === 'infernoWave') {
+      backRx = 68;
+      backRy = 52;
+    } else if (proj.visualType === 'exCrimsonHorizon') {
+      backRx = 62;
+      backRy = 68;
+    } else if (proj.visualType === 'crimsonCrescent') {
+      backRx = 50;
+      backRy = 56;
+    } else if (proj.visualType === 'exSolarWave' || proj.visualType === 'exPhaseSlash') {
+      backRx = 50;
+      backRy = 48;
+    } else if (proj.visualType === 'exIceLance') {
+      backRx = 58;
+      backRy = 26;
+    } else if (proj.visualType === 'iceLance') {
+      backRx = 44;
+      backRy = 20;
+    } else if (proj.visualType === 'exVoltaicOrb') {
+      backRx = 44;
+      backRy = 44;
+    } else if (proj.visualType === 'voltaicOrb') {
+      backRx = 34;
+      backRy = 34;
+    } else if (proj.visualType === 'exEmberWave') {
+      backRx = 50;
+      backRy = 36;
+    }
+
+    if (isSeismic) {
+      const floorLocalY = Math.round(GROUND_Y - proj.y);
+      const isExS = proj.visualType === 'exSeismicWave';
+      drawGlow(
+        ctx,
+        this.glows.ramp('proj-contrast', PROJ_CONTRAST_STOPS),
+        0,
+        floorLocalY + 2,
+        isExS ? 68 : 50,
+        14,
+        0.34,
+      );
+      ctx.globalAlpha = 1;
+    } else {
+      drawGlow(
+        ctx,
+        this.glows.ramp('proj-contrast', PROJ_CONTRAST_STOPS),
+        -4,
+        0,
+        backRx,
+        backRy,
+        0.32,
+      );
+      ctx.globalAlpha = 1;
+
+      // Ground-skim reflection directly beneath low-flying projectiles (within 150px of GROUND_Y)
+      const heightAboveGround = GROUND_Y - proj.y;
+      if (heightAboveGround > 0 && heightAboveGround < 150) {
+        const skim = 1 - heightAboveGround / 150;
+        const floorLocalY = Math.round(heightAboveGround) + 4;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        drawGlow(
+          ctx,
+          this.glows.soft(projLightColor),
+          -4,
+          floorLocalY,
+          backRx * 1.18,
+          6 + skim * 5,
+          skim * 0.34,
+        );
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = skim * 0.26;
+        ctx.fillRect(Math.round(-backRx * 0.55), floorLocalY - 1, Math.round(backRx * 1.1), 2);
+        ctx.restore();
+      }
+    }
 
     if (
       proj.visualType === 'crimsonCrescent' ||
@@ -5697,228 +7892,6 @@ export class ArcadeRenderer {
             ? '#ff8aa0'
             : '#ff1e42';
         ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 6 : 4, isEx ? 4 : 3);
-      }
-
-      ctx.restore();
-    } else if (proj.visualType === 'plasmaRailbeam' || proj.visualType === 'exPlasmaRailbeam') {
-      const isEx = proj.visualType === 'exPlasmaRailbeam';
-      const beamLen = (isEx ? 156 : 118) * pulse;
-      const halfH = (isEx ? 22 : 13) * pulse;
-
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-
-      // Outer violet-magenta plasma sheath (layered additive fills, zero shadowBlur)
-      // Beam gradients are cached in unit space and stretched to the pulsing beam length.
-      ctx.save();
-      ctx.scale(beamLen, 1);
-      ctx.fillStyle = this.gradients.get(isEx ? 'rail-sheath-ex' : 'rail-sheath', ctx, (c) => {
-        const grad = c.createLinearGradient(0.45, 0, -0.95, 0);
-        grad.addColorStop(0, isEx ? 'rgba(255, 224, 96, 0.85)' : 'rgba(0, 229, 255, 0.82)');
-        grad.addColorStop(0.32, isEx ? 'rgba(192, 77, 255, 0.72)' : 'rgba(192, 77, 255, 0.68)');
-        grad.addColorStop(1, 'rgba(192, 77, 255, 0)');
-        return grad;
-      });
-      ctx.fillRect(-0.95, -halfH * 1.45, 1.4, halfH * 2.9);
-      ctx.restore();
-
-      // EX golden overdrive top/bottom laser rails
-      if (isEx) {
-        ctx.fillStyle = 'rgba(255, 215, 0, 0.82)';
-        ctx.fillRect(-beamLen * 0.75, -halfH * 1.12, beamLen * 1.12, 3.5);
-        ctx.fillRect(-beamLen * 0.75, halfH * 1.12 - 3.5, beamLen * 1.12, 3.5);
-      }
-
-      // Inner cyber-cyan plasma beam body
-      ctx.save();
-      ctx.scale(beamLen, 1);
-      ctx.fillStyle = this.gradients.get('rail-body', ctx, (c) => {
-        const grad = c.createLinearGradient(0.45, 0, -0.85, 0);
-        grad.addColorStop(0, '#ffffff');
-        grad.addColorStop(0.25, '#00e5ff');
-        grad.addColorStop(0.75, '#c04dff');
-        grad.addColorStop(1, 'rgba(192, 77, 255, 0)');
-        return grad;
-      });
-      ctx.fillRect(-0.85, -halfH * 0.72, 1.3, halfH * 1.44);
-      ctx.restore();
-
-      // White-hot razor laser core
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-beamLen * 0.55, -halfH * 0.28, beamLen * 0.98, halfH * 0.56);
-
-      // Leading piercing shockcone chevron(s)
-      const coneCount = isEx ? 2 : 1;
-      for (let c = 0; c < coneCount; c++) {
-        const cx = beamLen * 0.42 - c * 22;
-        ctx.strokeStyle = c === 0 ? '#ffffff' : '#ffd700';
-        ctx.lineWidth = isEx ? 3.5 : 2.5;
-        ctx.beginPath();
-        ctx.moveTo(cx - 18, -halfH * 1.25);
-        ctx.lineTo(cx + 12, 0);
-        ctx.lineTo(cx - 18, halfH * 1.25);
-        ctx.stroke();
-      }
-
-      // Crackling violet/cyan pixel plasma sparks along railbeam
-      const sparkCount = isEx ? 10 : 6;
-      for (let i = 0; i < sparkCount; i++) {
-        const sx = beamLen * 0.35 - ((proj.age * 11 + i * 19) % Math.round(beamLen * 1.2));
-        const sy = Math.sin(proj.age * 0.9 + i * 2.3) * (halfH * 1.35);
-        ctx.fillStyle = isEx && i % 3 === 0 ? '#ffd700' : i % 2 === 0 ? '#00e5ff' : '#e08aff';
-        ctx.fillRect(Math.round(sx), Math.round(sy), isEx ? 5 : 4, 3);
-      }
-
-      ctx.restore();
-    } else if (proj.visualType === 'arcMine' || proj.visualType === 'exArcMine') {
-      const isEx = proj.visualType === 'exArcMine';
-      const hoverY = Math.sin(proj.age * 0.22) * 3.5;
-      const armed = proj.age >= (proj.armDelay ?? 0);
-      const remainingRatio = Math.max(0, 1 - proj.age / Math.max(1, proj.lifetime));
-      const blinkFreq = remainingRatio < 0.25 ? 0.65 : 0.24;
-      const ringPulse = 0.55 + Math.sin(proj.age * blinkFreq) * 0.35;
-      const trigR = proj.triggerRadius ?? (isEx ? 86 : 72);
-      const floorLocalY = Math.round(GROUND_Y - proj.y);
-
-      // Ground projection tether shadow/glow
-      ctx.save();
-      ctx.fillStyle = isEx ? 'rgba(255, 215, 0, 0.28)' : 'rgba(192, 77, 255, 0.28)';
-      ctx.beginPath();
-      ctx.ellipse(0, floorLocalY + 1, 24, 6, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.translate(0, Math.round(hoverY));
-
-      // Pulsing proximity trigger zone ring (dashed neon sensor perimeter)
-      ctx.save();
-      ctx.strokeStyle = isEx ? '#ffd700' : '#00e5ff';
-      ctx.globalAlpha = armed ? (isEx ? 0.34 : 0.32) * ringPulse : 0.14;
-      ctx.lineWidth = isEx ? 2.5 : 2;
-      ctx.setLineDash([8, 6]);
-      ctx.beginPath();
-      ctx.arc(0, 0, trigR * (0.94 + ringPulse * 0.06), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.restore();
-
-      // Additive neon core halo (zero shadowBlur)
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const haloR = (isEx ? 42 : 34) * (0.9 + ringPulse * 0.16);
-      const halo = isEx
-        ? this.glows.ramp('mine-halo-ex', EX_MINE_HALO_STOPS)
-        : this.glows.ramp('mine-halo', MINE_HALO_STOPS);
-      drawGlow(ctx, halo, 0, 0, haloR, haloR, 1);
-      ctx.restore();
-
-      // Rotating outer cyber hexagonal frame
-      const hexR = isEx ? 25 : 20;
-      const rot = proj.age * (isEx ? 0.09 : 0.06);
-      ctx.fillStyle = 'rgba(10, 14, 34, 0.88)';
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) {
-        const a = (Math.PI / 3) * i + rot;
-        const px = Math.cos(a) * hexR;
-        const py = Math.sin(a) * hexR;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.strokeStyle = isEx ? '#ffd700' : '#c04dff';
-      ctx.lineWidth = isEx ? 3.5 : 2.8;
-      this.strokePolygon(ctx, 0, 0, hexR, 6, rot);
-
-      // Counter-rotating inner shock ring
-      ctx.strokeStyle = isEx ? '#c04dff' : '#00e5ff';
-      ctx.lineWidth = 2;
-      this.strokePolygon(ctx, 0, 0, hexR * 0.64, 4, -rot * 1.4);
-
-      // White-cyan pulsing central crystal core
-      ctx.fillStyle = remainingRatio < 0.25 && proj.age % 6 < 3 ? '#ff3b6b' : '#ffffff';
-      ctx.fillRect(-4, -4, 8, 8);
-
-      // Orbiting electric pixel sparks around the mine
-      const orbCount = isEx ? 4 : 3;
-      for (let i = 0; i < orbCount; i++) {
-        const a = rot * 2.2 + (i * Math.PI * 2) / orbCount;
-        const ox = Math.cos(a) * (hexR + 7);
-        const oy = Math.sin(a) * (hexR + 7);
-        ctx.fillStyle = i % 2 === 0 ? '#00e5ff' : isEx ? '#ffd700' : '#c04dff';
-        ctx.fillRect(Math.round(ox) - 2, Math.round(oy) - 2, 4, 4);
-      }
-      ctx.restore();
-    } else if (proj.visualType === 'orbitalSingularity') {
-      // Massive anime plasma cannon blast projectile (zero shadowBlur)
-      const rx = 82 * pulse;
-      const ry = 54 * pulse;
-
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-
-      // Wide streaking plasma cannon tail beam
-      ctx.save();
-      ctx.scale(rx, ry);
-      ctx.fillStyle = this.gradients.get('orbital-tail', ctx, (c) => {
-        const grad = c.createLinearGradient(0.5, 0, -2.1, 0);
-        grad.addColorStop(0, 'rgba(0, 229, 255, 0.85)');
-        grad.addColorStop(0.35, 'rgba(192, 77, 255, 0.72)');
-        grad.addColorStop(1, 'rgba(120, 20, 220, 0)');
-        return grad;
-      });
-      ctx.fillRect(-2.1, -0.92, 2.5, 1.84);
-      ctx.restore();
-
-      // Swirling plasma outer aura (fades fully at its rim, so the ellipse has no hard edge)
-      drawGlow(
-        ctx,
-        this.glows.ramp('orbital-aura', ORBITAL_AURA_STOPS),
-        0,
-        0,
-        rx * 1.25,
-        ry * 1.25,
-        1,
-      );
-
-      // Concentric orbital rings
-      ctx.strokeStyle = '#00e5ff';
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx * 0.88, ry * 0.72, Math.sin(proj.age * 0.25) * 0.22, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#ffd700';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx * 0.72, ry * 0.96, -Math.sin(proj.age * 0.25) * 0.22, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Dark-violet singularity void rim + white-hot core
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = '#1b0736';
-      ctx.beginPath();
-      ctx.ellipse(6, 0, rx * 0.36, ry * 0.42, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.ellipse(10, 0, rx * 0.24, ry * 0.26, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Leading plasma shockwave arcs + high-speed sparks
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(16, 0, ry * 1.08, -Math.PI * 0.46, Math.PI * 0.46);
-      ctx.stroke();
-
-      for (let i = 0; i < 14; i++) {
-        const sx = rx * 0.4 - ((proj.age * 13 + i * 21) % 210);
-        const sy = Math.sin(proj.age * 0.65 + i * 1.7) * (ry * 1.15);
-        ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#00e5ff' : '#c04dff';
-        ctx.fillRect(Math.round(sx), Math.round(sy), 6, 4);
       }
 
       ctx.restore();
@@ -6324,6 +8297,36 @@ export class ArcadeRenderer {
       }
     }
 
+    // Crisp trailing directional wake ring and slipstream chevrons on airborne projectiles
+    if (!isSeismic) {
+      const wakeCycle = (proj.age * 0.18) % 1;
+      const wakeX = Math.round(-backRx * (0.68 + wakeCycle * 0.45));
+      const wakeRx = Math.max(4, Math.round(backRy * 0.18));
+      const wakeRy = Math.max(10, Math.round(backRy * (0.48 + wakeCycle * 0.26)));
+      const wakeAlpha = (1 - wakeCycle) * 0.5;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = projLightColor;
+      ctx.globalAlpha = wakeAlpha;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(wakeX, 0, wakeRx, wakeRy, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Trailing directional velocity chevron behind core
+      const chevX = Math.round(-backRx * 0.52);
+      const chevH = Math.max(8, Math.round(backRy * 0.44));
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.36;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(chevX - 10, -chevH);
+      ctx.lineTo(chevX, 0);
+      ctx.lineTo(chevX - 10, chevH);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 
@@ -6336,23 +8339,30 @@ export class ArcadeRenderer {
       const px = Math.round(d.x / 2) * 2;
       const py = Math.round(d.y / 2) * 2;
       const alpha = clamp(d.alpha, 0, 0.85);
+      const wideH = Math.round(r * 1.2);
+      const tallW = Math.round(r * 1.3);
 
-      // Pixel-blocky arcade dust cloud silhouette
-      ctx.globalAlpha = alpha * 0.65;
+      // 1. Dark-tinted underside strip grounding the pixel cloud
+      ctx.globalAlpha = alpha * 0.44;
+      ctx.fillStyle = '#141c30';
+      const underH = Math.max(2, Math.round(r * 0.42));
+      ctx.fillRect(px - r, py + Math.round(r * 0.28), r * 2, underH);
+      ctx.fillRect(px - Math.round(r * 0.6), py + Math.round(r * 0.55), Math.round(r * 1.2), Math.max(2, Math.round(r * 0.38)));
+
+      // 2. Mid-tone pixel-blocky arcade dust cloud silhouette
+      ctx.globalAlpha = alpha * 0.68;
       ctx.fillStyle = d.color ?? '#c8e4ff';
-      ctx.fillRect(px - r, py - Math.round(r * 0.6), r * 2, Math.round(r * 1.2));
-      ctx.fillRect(
-        px - Math.round(r * 0.65),
-        py - r,
-        Math.round(r * 1.3),
-        r * 2,
-      );
+      ctx.fillRect(px - r, py - Math.round(r * 0.62), r * 2, wideH);
+      ctx.fillRect(px - Math.round(tallW * 0.5), py - r, tallW, Math.round(r * 1.75));
 
-      // Bright pixel highlight core
-      ctx.globalAlpha = alpha * 0.85;
+      // 3. Bright upper pixel crown highlight (2-tone shaded volume)
+      ctx.globalAlpha = alpha * 0.88;
       ctx.fillStyle = '#ffffff';
-      const core = Math.max(2, Math.round(r * 0.55));
-      ctx.fillRect(px - Math.round(core * 0.5), py - Math.round(core * 0.7), core, core);
+      const crownW = Math.max(3, Math.round(r * 0.95));
+      const crownH = Math.max(2, Math.round(r * 0.42));
+      ctx.fillRect(px - Math.round(crownW * 0.5), py - r + 1, crownW, crownH);
+      const core = Math.max(2, Math.round(r * 0.48));
+      ctx.fillRect(px - Math.round(core * 0.5), py - Math.round(core * 0.72), core, core);
     }
     ctx.restore();
   }
@@ -6377,9 +8387,30 @@ export class ArcadeRenderer {
                 : 36;
         const size = baseSize * combineSparkScale(ci.sparkScale, sp.chainScale ?? 1);
         const rot = (sp.seed % 360) * (Math.PI / 180);
+        const spikes = sp.strength === 'light' ? 6 : 8;
+
+        // 0a. Brief deep-obsidian contrast backing core (first 35% of life) so sparks pop on bright stages
+        if (t < 0.35) {
+          const backFade = 1 - t / 0.35;
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.fillStyle = '#050712';
+          ctx.globalAlpha = backFade * 0.58;
+          ctx.beginPath();
+          for (let i = 0; i < spikes * 2; i++) {
+            const r = i % 2 === 0 ? size * (0.62 + t * 0.44) : size * 0.24;
+            const a = rot + (i * Math.PI) / spikes;
+            const px = Math.cos(a) * r;
+            const py = Math.sin(a) * r;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+
         ctx.globalCompositeOperation = 'lighter';
 
-        // 0. Tight additive impact core bloom on early frames (no shadowBlur, crisp on mobile)
+        // 0b. Tight additive impact core bloom on early frames (no shadowBlur, crisp on mobile)
         if (t < 0.42) {
           const bloomFade = 1 - t / 0.42;
           ctx.fillStyle = sp.color;
@@ -6440,7 +8471,6 @@ export class ArcadeRenderer {
         // 3. Crisp anime starburst flash core
         ctx.fillStyle = t < 0.34 ? '#ffffff' : '#ffe885';
         ctx.globalAlpha = alpha;
-        const spikes = sp.strength === 'light' ? 6 : 8;
         ctx.beginPath();
         for (let i = 0; i < spikes * 2; i++) {
           const r = i % 2 === 0 ? size * (0.58 + t * 0.52) : size * 0.15;
@@ -6453,7 +8483,7 @@ export class ArcadeRenderer {
         ctx.closePath();
         ctx.fill();
 
-        // 4. Tapered directional anime impact slash flare (razor diamond lance)
+        // 4. Tapered directional anime impact slash flare (razor diamond lance + heavy cross glint)
         const slashLen = size * (1.02 + t * 0.88);
         const slashW = (sp.strength === 'light' ? 3.5 : 5.5) * (1 - t * 0.65);
         const tilt = sp.facing * 0.42;
@@ -6469,28 +8499,169 @@ export class ArcadeRenderer {
         ctx.closePath();
         ctx.fill();
 
-        // 5. Multi-particle directional hit sparks spraying in knockback direction with arc
+        if (sp.strength !== 'light' && t < 0.55) {
+          const crossLen = slashLen * 0.52;
+          const crossW = slashW * 0.62;
+          ctx.fillStyle = sp.color;
+          ctx.globalAlpha = (1 - t / 0.55) * 0.85;
+          ctx.beginPath();
+          ctx.moveTo(st * crossLen, -ct * crossLen);
+          ctx.lineTo(ct * crossW, st * crossW);
+          ctx.lineTo(-st * crossLen, ct * crossLen);
+          ctx.lineTo(-ct * crossW, -st * crossW);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 5. Tapered velocity-aligned directional sparks spraying in knockback direction with gravity arc
         const particleCount = Math.min(
           18,
-          (sp.strength === 'super' ? 14 : sp.strength === 'light' ? 7 : 10) +
+          (sp.strength === 'super' ? 14 : sp.strength === 'special' ? 12 : sp.strength === 'heavy' ? 10 : 6) +
             Math.min(4, ci.sparkParticleBonus),
         );
+        const streakLenBase =
+          sp.strength === 'super' ? 22 : sp.strength === 'special' ? 17 : sp.strength === 'heavy' ? 14 : 9;
+        const streakWBase =
+          sp.strength === 'super' ? 3.2 : sp.strength === 'special' ? 2.6 : sp.strength === 'heavy' ? 2.2 : 1.7;
         for (let i = 0; i < particleCount; i++) {
-          const spread = ((i / Math.max(1, particleCount - 1)) - 0.5) * 1.65;
+          const spread = ((i / Math.max(1, particleCount - 1)) - 0.5) * 1.68;
+          const jitter = (((sp.seed >> (i % 12)) & 7) - 3.5) * 0.04;
+          const ang = spread + jitter;
           const speed = size * (0.72 + ((sp.seed + i * 37) % 10) * 0.14);
-          const dirX = sp.facing * Math.cos(spread);
-          const dirY = Math.sin(spread) - 0.18;
-          const px = dirX * speed * (0.25 + t * 1.45);
-          const py = dirY * speed * (0.25 + t * 1.35) + t * t * 24;
-          const sz = i % 3 === 0 ? 5 : 4;
-          ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffe066' : sp.color;
-          ctx.globalAlpha = alpha * 0.95;
-          ctx.fillRect(Math.round(px) - 2, Math.round(py) - 2, sz, sz);
+          const dirX = sp.facing * Math.cos(ang);
+          const dirY = Math.sin(ang) - 0.2;
+          const px = dirX * speed * (0.24 + t * 1.48);
+          const py = dirY * speed * (0.24 + t * 1.36) + t * t * 28;
+          // Instantaneous velocity tangent along parabolic trajectory
+          const vx = dirX * speed * 1.48;
+          const vy = dirY * speed * 1.36 + 56 * t;
+          const vMag = Math.hypot(vx, vy) || 1;
+          const ux = vx / vMag;
+          const uy = vy / vMag;
+          const nx = -uy;
+          const ny = ux;
+          const len = streakLenBase * (0.7 + (i % 3) * 0.24) * (1 - t * 0.52);
+          const halfW = streakWBase * (1 - t * 0.55);
+
+          // Colored tapered trailing tail
+          ctx.fillStyle = i % 2 === 0 ? '#ffe066' : sp.color;
+          ctx.globalAlpha = alpha * 0.92;
+          ctx.beginPath();
+          ctx.moveTo(px + ux * 2, py + uy * 2);
+          ctx.lineTo(px - ux * (len * 0.24) + nx * halfW, py - uy * (len * 0.24) + ny * halfW);
+          ctx.lineTo(px - ux * len, py - uy * len);
+          ctx.lineTo(px - ux * (len * 0.24) - nx * halfW, py - uy * (len * 0.24) - ny * halfW);
+          ctx.closePath();
+          ctx.fill();
+
+          // Bright white leading tip
+          const tipLen = len * 0.34;
+          const tipW = halfW * 0.62;
+          ctx.fillStyle = '#ffffff';
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.moveTo(px + ux * 2.5, py + uy * 2.5);
+          ctx.lineTo(px - ux * tipLen + nx * tipW, py - uy * tipLen + ny * tipW);
+          ctx.lineTo(px - ux * tipLen - nx * tipW, py - uy * tipLen - ny * tipW);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 6. Mastery-tier combat spark accents (Tier 3 accent slash, Tier 5 dual-tone energy, Tier 10 24K gold glints)
+        if (sp.masteryTier === 10) {
+          if (t < 0.68) {
+            ctx.strokeStyle = '#ffd84d';
+            ctx.globalAlpha = (1 - t / 0.68) * 0.85;
+            ctx.lineWidth = 2.6 * (1 - t * 0.45);
+            ctx.beginPath();
+            ctx.arc(0, 0, size * (0.42 + t * 0.86), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          for (let g = 0; g < 4; g++) {
+            const ang = rot + (g * Math.PI) / 2 + Math.PI / 4;
+            const dist = size * (0.36 + t * 0.92);
+            this.drawPixelDiamondGlint(
+              ctx,
+              Math.cos(ang) * dist,
+              Math.sin(ang) * dist,
+              Math.round(4 + (1 - t) * 4),
+              '#ffd84d',
+              '#fffbe0',
+              alpha * 0.95,
+            );
+          }
+        } else if (sp.masteryTier === 5) {
+          const sec = sp.secondaryColor ?? '#ffffff';
+          if (t < 0.62) {
+            ctx.strokeStyle = sec;
+            ctx.globalAlpha = (1 - t / 0.62) * 0.72;
+            ctx.lineWidth = 2.2 * (1 - t * 0.45);
+            ctx.beginPath();
+            ctx.arc(0, 0, size * (0.46 + t * 0.82), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          for (let g = 0; g < 3; g++) {
+            const ang = rot + (g * Math.PI * 2) / 3;
+            const dist = size * (0.34 + t * 0.84);
+            this.drawPixelDiamondGlint(
+              ctx,
+              Math.cos(ang) * dist,
+              Math.sin(ang) * dist,
+              Math.round(3 + (1 - t) * 3),
+              g % 2 === 0 ? sp.color : sec,
+              '#ffffff',
+              alpha * 0.88,
+            );
+          }
+        } else if (sp.masteryTier === 3 && t < 0.55) {
+          const edgeFade = 1 - t / 0.55;
+          const crossLen = size * (0.78 + t * 0.62);
+          ctx.strokeStyle = sp.color;
+          ctx.globalAlpha = edgeFade * 0.84;
+          ctx.lineWidth = 2.4 * edgeFade;
+          ctx.beginPath();
+          ctx.moveTo(-crossLen * 0.6, -crossLen * 0.32);
+          ctx.lineTo(crossLen * 0.6, crossLen * 0.32);
+          ctx.moveTo(-crossLen * 0.32, crossLen * 0.6);
+          ctx.lineTo(crossLen * 0.32, -crossLen * 0.6);
+          ctx.stroke();
         }
       } else if (sp.type === 'parrySpark' || sp.type === 'parry') {
-        // Crisp 3rd-Strike-inspired anamorphic cyan/gold parry lens-flare + counter-rotating geometric rings
+        // Crisp anamorphic cyan/gold parry lens-flare + obsidian inner contrast rim + harmonic ring
         const rOuter = 20 + t * 78;
         const rInner = 12 + t * 50;
+        const starR = 58 * (1 - t * 0.52);
+        const flareW = 96 * (0.45 + (1 - t) * 0.85);
+        const flareH = 6.5 * (1 - t * 0.7);
+
+        // Obsidian inner star contrast rim on first 35% of life
+        if (t < 0.35) {
+          const backFade = 1 - t / 0.35;
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.fillStyle = '#050712';
+          ctx.globalAlpha = backFade * 0.58;
+          ctx.beginPath();
+          for (let i = 0; i < 8; i++) {
+            const r = i % 2 === 0 ? starR * 1.16 : starR * 0.28;
+            const a = (i * Math.PI) / 4;
+            const px = Math.cos(a) * r;
+            const py = Math.sin(a) * r;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.globalAlpha = backFade * 0.42;
+          ctx.beginPath();
+          ctx.moveTo(-flareW * 0.85, 0);
+          ctx.lineTo(0, -flareH * 1.5);
+          ctx.lineTo(flareW * 0.85, 0);
+          ctx.lineTo(0, flareH * 1.5);
+          ctx.closePath();
+          ctx.fill();
+        }
+
         ctx.globalCompositeOperation = 'lighter';
 
         // Crisp cyan core bloom on early frames
@@ -6503,11 +8674,9 @@ export class ArcadeRenderer {
           ctx.fill();
         }
 
-        // Anamorphic horizontal & vertical lens-flare cross (unmistakable parry read!)
-        const flareW = 94 * (0.45 + (1 - t) * 0.85);
-        const flareH = 6 * (1 - t * 0.7);
+        // Anamorphic horizontal & subtle vertical lens-flare cross (unmistakable parry read)
         ctx.fillStyle = '#00f5ff';
-        ctx.globalAlpha = alpha * 0.75;
+        ctx.globalAlpha = alpha * 0.78;
         ctx.beginPath();
         ctx.moveTo(-flareW, 0);
         ctx.lineTo(0, -flareH);
@@ -6516,15 +8685,35 @@ export class ArcadeRenderer {
         ctx.closePath();
         ctx.fill();
 
+        const vFlare = flareW * 0.48;
+        ctx.fillStyle = '#ffd700';
+        ctx.globalAlpha = alpha * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(0, -vFlare);
+        ctx.lineTo(flareH * 0.65, 0);
+        ctx.lineTo(0, vFlare);
+        ctx.lineTo(-flareH * 0.65, 0);
+        ctx.closePath();
+        ctx.fill();
+
         ctx.fillStyle = '#ffffff';
         ctx.globalAlpha = alpha;
         ctx.beginPath();
-        ctx.moveTo(-flareW * 0.72, 0);
+        ctx.moveTo(-flareW * 0.74, 0);
         ctx.lineTo(0, -flareH * 0.45);
-        ctx.lineTo(flareW * 0.72, 0);
+        ctx.lineTo(flareW * 0.74, 0);
         ctx.lineTo(0, flareH * 0.45);
         ctx.closePath();
         ctx.fill();
+
+        // Secondary thin harmonic shock ring expanding cleanly outside the octagon
+        const rHarmonic = 18 + t * 96;
+        ctx.globalAlpha = alpha * 0.72;
+        ctx.strokeStyle = t < 0.35 ? '#ffffff' : '#aefbff';
+        ctx.lineWidth = 1.8 * (1 - t * 0.55);
+        ctx.beginPath();
+        ctx.arc(0, 0, rHarmonic, 0, Math.PI * 2);
+        ctx.stroke();
 
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = '#00f5ff';
@@ -6536,7 +8725,6 @@ export class ArcadeRenderer {
         this.strokePolygon(ctx, 0, 0, rInner, 4, t * 0.85);
 
         // Bright 4-point geometric star flash
-        const starR = 58 * (1 - t * 0.52);
         ctx.fillStyle = t < 0.4 ? '#ffffff' : '#aefbff';
         ctx.beginPath();
         for (let i = 0; i < 8; i++) {
@@ -6550,16 +8738,42 @@ export class ArcadeRenderer {
         ctx.closePath();
         ctx.fill();
 
-        // Golden & cyan glint diamonds flying outward
+        // Golden & cyan diamond shards flying outward
         for (let i = 0; i < 6; i++) {
           const a = (i * Math.PI) / 3 + Math.PI / 6;
-          const d = 18 + t * 70;
+          const d = 20 + t * 72;
+          const ca = Math.cos(a);
+          const sa = Math.sin(a);
+          const sx = ca * d;
+          const sy = sa * d;
+          const shardLen = 7 * (1 - t * 0.45);
+          const shardW = 2.6 * (1 - t * 0.45);
           ctx.fillStyle = i % 2 === 0 ? '#ffd700' : '#00f5ff';
-          ctx.fillRect(Math.round(Math.cos(a) * d) - 2, Math.round(Math.sin(a) * d) - 2, 5, 5);
+          ctx.beginPath();
+          ctx.moveTo(sx + ca * shardLen, sy + sa * shardLen);
+          ctx.lineTo(sx - sa * shardW, sy + ca * shardW);
+          ctx.lineTo(sx - ca * shardLen * 0.7, sy - sa * shardLen * 0.7);
+          ctx.lineTo(sx + sa * shardW, sy - ca * shardW);
+          ctx.closePath();
+          ctx.fill();
         }
       } else if (sp.type === 'throwTech') {
-        // Sharp metallic amber/white X-clash burst!
+        // Sharp metallic amber/white X-clash burst with brief dark backing
         const arm = 24 + t * 56;
+        if (t < 0.32) {
+          const backFade = 1 - t / 0.32;
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = backFade * 0.54;
+          ctx.strokeStyle = '#050712';
+          ctx.lineWidth = 13 * (1 - t * 0.4);
+          ctx.beginPath();
+          ctx.moveTo(-arm, -arm);
+          ctx.lineTo(arm, arm);
+          ctx.moveTo(arm, -arm);
+          ctx.lineTo(-arm, arm);
+          ctx.stroke();
+        }
+
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
 
@@ -6589,16 +8803,61 @@ export class ArcadeRenderer {
         ctx.lineTo(-arm * 0.92, arm * 0.92);
         ctx.stroke();
 
-        // Flying metallic sparks
+        // Tapered metallic sparks flying radially
         for (let i = 0; i < 8; i++) {
           const a = (i * Math.PI) / 4 + 0.25;
           const d = 14 + t * 68;
+          const ca = Math.cos(a);
+          const sa = Math.sin(a);
+          const px = ca * d;
+          const py = sa * d;
+          const sLen = 10 * (1 - t * 0.5);
+          const sW = 2.1 * (1 - t * 0.5);
           ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#ffd166';
-          ctx.fillRect(Math.round(Math.cos(a) * d) - 2, Math.round(Math.sin(a) * d) - 2, 4, 4);
+          ctx.beginPath();
+          ctx.moveTo(px + ca * 2, py + sa * 2);
+          ctx.lineTo(px - sa * sW, py + ca * sW);
+          ctx.lineTo(px - ca * sLen, py - sa * sLen);
+          ctx.lineTo(px + sa * sW, py - ca * sW);
+          ctx.closePath();
+          ctx.fill();
         }
       } else if (sp.type === 'wallBounce') {
-        // Vertical impact shockwave + jagged crack lines along the stage wall!
+        // Dark-backed vertical fracture fissure decal + wall shockwave + angular rubble chunks
         const dir = sp.facing; // Points inward away from wall
+        const crackAngles = [-1.15, -0.55, 0.05, 0.65, 1.2];
+
+        // Dark etched wall fracture fissure backing at the wall plane
+        if (t < 0.55) {
+          const crackFade = 1 - t / 0.55;
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = crackFade * 0.66;
+          ctx.strokeStyle = '#050712';
+          ctx.lineWidth = 6.5 * (1 - t * 0.3);
+          for (let i = 0; i < crackAngles.length; i++) {
+            const ang = crackAngles[i];
+            const len = (32 + (i % 3) * 20) * (0.45 + t * 0.65);
+            const midX = dir * Math.cos(ang) * len * 0.5;
+            const midY = Math.sin(ang) * len * 0.5 + (i % 2 === 0 ? 6 : -6);
+            const endX = dir * Math.cos(ang) * len;
+            const endY = Math.sin(ang) * len;
+            ctx.beginPath();
+            ctx.moveTo(-dir * 2, 0);
+            ctx.lineTo(midX, midY);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+          }
+          // Vertical impact fissure seam along wall edge
+          ctx.fillStyle = '#050712';
+          ctx.beginPath();
+          ctx.moveTo(0, -34 * (0.6 + t * 0.5));
+          ctx.lineTo(dir * 7, 0);
+          ctx.lineTo(0, 34 * (0.6 + t * 0.5));
+          ctx.lineTo(-dir * 3, 0);
+          ctx.closePath();
+          ctx.fill();
+        }
+
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
 
@@ -6617,13 +8876,12 @@ export class ArcadeRenderer {
         ctx.ellipse(dir * 4, 0, rx * 0.55, ry * 0.72, 0, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Jagged wall crack lightning lines radiating from wall impact point
-        const crackAngles = [-1.15, -0.55, 0.05, 0.65, 1.2];
+        // Glowing fracture crack veins over the dark fissures
         ctx.strokeStyle = t < 0.35 ? '#ffffff' : '#ff6b1a';
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 2.6;
         for (let i = 0; i < crackAngles.length; i++) {
           const ang = crackAngles[i];
-          const len = (28 + (i % 3) * 18) * (0.45 + t * 0.65);
+          const len = (30 + (i % 3) * 19) * (0.45 + t * 0.65);
           const midX = dir * Math.cos(ang) * len * 0.5;
           const midY = Math.sin(ang) * len * 0.5 + (i % 2 === 0 ? 6 : -6);
           const endX = dir * Math.cos(ang) * len;
@@ -6635,17 +8893,49 @@ export class ArcadeRenderer {
           ctx.stroke();
         }
 
-        // Flying wall rubble pixels
-        for (let i = 0; i < 6; i++) {
-          const vx = dir * (16 + t * (45 + i * 11));
-          const vy = (i - 2.5) * (10 + t * 24);
-          ctx.fillStyle = i % 2 === 0 ? '#ffd166' : '#ff5a1f';
-          ctx.fillRect(Math.round(vx), Math.round(vy), 5, 5);
+        // Angular faceted rubble chunks ejecting inward with parabolic drop
+        ctx.globalCompositeOperation = 'source-over';
+        for (let i = 0; i < 8; i++) {
+          const vx = dir * (14 + t * (48 + ((sp.seed + i * 19) % 36)));
+          const vy = (i - 3.5) * (9 + t * 22) + t * t * 34;
+          const rSz = (4.5 + (i % 3) * 1.8) * (1 - t * 0.35);
+          const rotChunk = (sp.seed + i * 2.1) + t * 5.2;
+          const ca = Math.cos(rotChunk);
+          const sa = Math.sin(rotChunk);
+          ctx.globalAlpha = alpha * 0.92;
+          ctx.fillStyle = i % 3 === 0 ? '#2b2433' : i % 2 === 0 ? '#ff7b29' : '#ffd166';
+          ctx.beginPath();
+          ctx.moveTo(vx + ca * rSz, vy + sa * rSz);
+          ctx.lineTo(vx - sa * rSz * 0.72, vy + ca * rSz * 0.72);
+          ctx.lineTo(vx - ca * rSz * 0.85, vy - sa * rSz * 0.85);
+          ctx.lineTo(vx + sa * rSz * 0.55, vy - ca * rSz * 0.55);
+          ctx.closePath();
+          ctx.fill();
         }
       } else if (sp.type === 'counter') {
-        // Dramatic crimson/gold high-impact elliptical shock-ring + razor needles for COUNTER HIT!
+        // Dramatic crimson/gold high-impact elliptical shock-ring + razor needles for COUNTER HIT
         const r1 = 24 + t * 94;
         const r2 = 15 + t * 62;
+
+        // Dark contrast backing core on first 35% of life
+        if (t < 0.35) {
+          const backFade = 1 - t / 0.35;
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.fillStyle = '#050712';
+          ctx.globalAlpha = backFade * 0.58;
+          ctx.beginPath();
+          for (let i = 0; i < 16; i++) {
+            const r = i % 2 === 0 ? r1 * 0.86 : r2 * 0.52;
+            const a = (i * Math.PI) / 8 + 0.18;
+            const px = Math.cos(a) * r;
+            const py = Math.sin(a) * r;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+
         ctx.globalCompositeOperation = 'lighter';
 
         if (t < 0.35) {
@@ -6697,33 +8987,89 @@ export class ArcadeRenderer {
           ctx.fill();
         }
       } else if (sp.type === 'exFlash') {
-        // Blazing golden EX activation burst
+        // Blazing golden EX activation burst with brief contrast diamond
         const r = 18 + t * 72;
+        if (t < 0.32) {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = (1 - t / 0.32) * 0.48;
+          ctx.strokeStyle = '#050712';
+          ctx.lineWidth = 9 * (1 - t * 0.4);
+          this.strokePolygon(ctx, 0, 0, r, 4, 0);
+        }
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = '#ffd700';
         ctx.lineWidth = 4 * (1 - t * 0.5);
         this.strokePolygon(ctx, 0, 0, r, 4, 0);
         ctx.strokeStyle = '#fff7b2';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
         ctx.stroke();
+
+        // 4 cardinal golden activation needles
+        const arm = r * 1.12;
+        const w = 3.2 * (1 - t * 0.6);
+        ctx.fillStyle = t < 0.35 ? '#ffffff' : '#ffd700';
+        ctx.beginPath();
+        ctx.moveTo(-arm, 0);
+        ctx.lineTo(0, -w);
+        ctx.lineTo(arm, 0);
+        ctx.lineTo(0, w);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(0, -arm);
+        ctx.lineTo(w, 0);
+        ctx.lineTo(0, arm);
+        ctx.lineTo(-w, 0);
+        ctx.closePath();
+        ctx.fill();
       } else if (sp.type === 'armorHit') {
-        // Heavy amber metallic armor absorption spark
+        // Heavy amber metallic armor absorption spark with dark hex backing
         const r = 16 + t * 44;
+        if (t < 0.32) {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = (1 - t / 0.32) * 0.5;
+          ctx.strokeStyle = '#050712';
+          ctx.lineWidth = 8;
+          this.strokeHexagon(ctx, 0, 0, r);
+        }
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = '#ffb703';
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = 3.8 * (1 - t * 0.4);
         this.strokeHexagon(ctx, 0, 0, r);
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         this.strokeHexagon(ctx, 0, 0, r * 0.6);
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2 + Math.PI / 4;
+          const d0 = r * 0.75;
+          const d1 = r * 1.25;
+          ctx.strokeStyle = i % 2 === 0 ? '#ffffff' : '#ffd166';
+          ctx.lineWidth = 2.4 * (1 - t * 0.5);
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * d0, Math.sin(a) * d0);
+          ctx.lineTo(Math.cos(a) * d1, Math.sin(a) * d1);
+          ctx.stroke();
+        }
       } else if (sp.type === 'blockSpark') {
-        // Crisp cyan & gold hexagonal guard barrier rings + directional deflection arc + guard sparks
+        // Crisp cyan & gold hexagonal guard barrier rings + dark contrast ring + 6 angular hex shield shards
         const r1 = 22 + t * 48;
         const r2 = 13 + t * 30;
+        const deflectCenterAng = sp.facing >= 0 ? Math.PI : 0;
+
+        // Subtle obsidian contrast ring behind the cyan/gold lattice on early frames
+        if (t < 0.36) {
+          const backFade = 1 - t / 0.36;
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = backFade * 0.52;
+          ctx.strokeStyle = '#050712';
+          ctx.lineWidth = 8.5 * (1 - t * 0.35);
+          this.strokeHexagon(ctx, 0, 0, r1);
+        }
+
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
 
@@ -6744,9 +9090,8 @@ export class ArcadeRenderer {
         this.strokePolygon(ctx, 0, 0, r2, 6, Math.PI / 6);
 
         // Directional shield deflection arc curving along block impact plane
-        const deflectCenterAng = sp.facing >= 0 ? Math.PI : 0;
         ctx.strokeStyle = '#8ef5ff';
-        ctx.lineWidth = 3 * (1 - t * 0.45);
+        ctx.lineWidth = 3.2 * (1 - t * 0.45);
         ctx.beginPath();
         ctx.arc(0, 0, r1 * 0.88, deflectCenterAng - 0.9, deflectCenterAng + 0.9);
         ctx.stroke();
@@ -6754,7 +9099,7 @@ export class ArcadeRenderer {
         // Crisp 4-point cyan/gold guard glint cross
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2.5;
-        const cl = 28 * (1 - t * 0.45);
+        const cl = 26 * (1 - t * 0.45);
         ctx.beginPath();
         ctx.moveTo(-cl, 0);
         ctx.lineTo(cl, 0);
@@ -6762,18 +9107,28 @@ export class ArcadeRenderer {
         ctx.lineTo(0, cl);
         ctx.stroke();
 
-        // Directional deflecting cyan & gold guard pixel sparks
-        for (let i = 0; i < 8; i++) {
-          const fan = ((i / 7) - 0.5) * 2.4;
+        // 6 outward-drifting angular hex shield shards along the deflection arc
+        for (let i = 0; i < 6; i++) {
+          const fan = ((i / 5) - 0.5) * 1.95;
           const ang = deflectCenterAng + fan;
-          const dist = 16 + t * (48 + (i % 3) * 14);
-          ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffd700' : '#4de8ff';
-          ctx.fillRect(
-            Math.round(Math.cos(ang) * dist) - 2,
-            Math.round(Math.sin(ang) * dist) - 2,
-            4,
-            4,
-          );
+          const dist = 20 + t * (48 + ((sp.seed + i * 13) % 18));
+          const sx = Math.cos(ang) * dist;
+          const sy = Math.sin(ang) * dist;
+          const shardR = (5.5 + (i % 2) * 2) * (1 - t * 0.45);
+          const rotS = ang + t * (i % 2 === 0 ? 1.6 : -1.6);
+          ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffd700' : '#5ef2ff';
+          ctx.globalAlpha = alpha * 0.92;
+          ctx.beginPath();
+          for (let v = 0; v < 6; v++) {
+            const va = rotS + (v * Math.PI) / 3;
+            const vr = v % 2 === 0 ? shardR : shardR * 0.62;
+            const vx = sx + Math.cos(va) * vr;
+            const vy = sy + Math.sin(va) * vr;
+            if (v === 0) ctx.moveTo(vx, vy);
+            else ctx.lineTo(vx, vy);
+          }
+          ctx.closePath();
+          ctx.fill();
         }
       } else if (sp.type === 'dust') {
         ctx.fillStyle = `rgba(195, 225, 255, ${(alpha * 0.36).toFixed(3)})`;
@@ -6785,20 +9140,40 @@ export class ArcadeRenderer {
           ctx.fillRect(dx - sz / 2, dy - sz / 2, sz, sz);
         }
       } else if (sp.type === 'projectileClash') {
-        const rad = 20 + t * 56;
+        const rad = 20 + t * 58;
+        if (t < 0.32) {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.fillStyle = '#050712';
+          ctx.globalAlpha = (1 - t / 0.32) * 0.52;
+          ctx.beginPath();
+          ctx.arc(0, 0, rad * 0.65, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalCompositeOperation = 'lighter';
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 4 * alpha;
+        ctx.lineWidth = 4.2 * alpha;
         ctx.globalAlpha = alpha;
         ctx.beginPath();
         ctx.arc(0, 0, rad, 0, Math.PI * 2);
         ctx.stroke();
         ctx.strokeStyle = '#00e5ff';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.4 * alpha;
         ctx.beginPath();
         ctx.arc(0, 0, rad * 0.68, 0, Math.PI * 2);
         ctx.stroke();
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4 + t * 0.35;
+          const r0 = rad * 0.35;
+          const r1 = rad * (1.05 + (i % 2) * 0.25);
+          ctx.strokeStyle = i % 2 === 0 ? '#ffffff' : '#00f5ff';
+          ctx.lineWidth = 2.2 * alpha;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+          ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+          ctx.stroke();
+        }
       } else if (sp.type === 'mineDetonate') {
-        // NYX Arc Mine cyber shock detonation burst (zero shadowBlur)
+        // Electric shock detonation burst (VOLT impacts, trap blasts; zero shadowBlur)
         const rOuter = 20 + t * 92;
         const rInner = 12 + t * 56;
         ctx.globalAlpha = alpha;
@@ -6848,6 +9223,10 @@ export class ArcadeRenderer {
           ctx.fillStyle = i % 2 === 0 ? '#00e5ff' : sp.color || '#c04dff';
           ctx.fillRect(Math.round(Math.cos(ang) * d) - 2, Math.round(Math.sin(ang) * d) - 2, 5, 5);
         }
+      } else if (sp.type === 'shadowBlink' && sp.fighterId === 'nyx') {
+        this.drawEclipseBlinkSpark(ctx, sp, t, alpha);
+      } else if (sp.type === 'slashTrail' && sp.fighterId === 'nyx') {
+        this.drawStarbladeSpark(ctx, sp, t, alpha);
       } else if (sp.type === 'shadowBlink') {
         // KAGE Shadow Blink emerald smoke puff + diamond shinobi flash (zero shadowBlur)
         const emerald = sp.color || '#10ff88';
@@ -6962,10 +9341,11 @@ export class ArcadeRenderer {
         ctx.lineTo(0, arm);
         ctx.stroke();
       } else if (sp.type === 'burstDash') {
-        // Bright cyan + gold Burst Dash Cancel spark burst & directional speed chevrons!
+        // Bright cyan + gold Burst Dash Cancel spark burst & directional speed chevrons
         const dir = sp.facing;
         const rOuter = 20 + t * 88;
         const rInner = 12 + t * 56;
+        ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
 
         ctx.strokeStyle = '#00f5ff';
@@ -6978,12 +9358,12 @@ export class ArcadeRenderer {
         ctx.lineWidth = 3.5 * (1 - t * 0.45);
         this.strokePolygon(ctx, 0, 0, rInner, 4, Math.PI / 4);
 
-        // Forward kinetic speed chevrons
+        // Forward kinetic speed chevrons with crisp white highlight edge
         for (let i = 0; i < 3; i++) {
           const cx = dir * (i * 20 - 12 + t * 44);
           const ch = 26 + i * 6;
           ctx.strokeStyle = i % 2 === 0 ? '#00f5ff' : '#ffd700';
-          ctx.lineWidth = 3 * (1 - t * 0.5);
+          ctx.lineWidth = 3.4 * (1 - t * 0.5);
           ctx.beginPath();
           ctx.moveTo(cx - dir * 16, -ch);
           ctx.lineTo(cx, 0);
@@ -6991,17 +9371,30 @@ export class ArcadeRenderer {
           ctx.stroke();
         }
 
-        // Scattered cyan & gold pixel sparks
+        // Directional velocity-aligned cyan & gold streaks
         for (let i = 0; i < 10; i++) {
           const a = (i * Math.PI) / 5 + t * 0.35;
           const d = 16 + t * (64 + (i % 3) * 16);
+          const ca = Math.cos(a);
+          const sa = Math.sin(a);
+          const px = ca * d;
+          const py = sa * d;
+          const len = 10 * (1 - t * 0.45);
+          const w = 2.2 * (1 - t * 0.45);
           ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#00f5ff' : '#ffd700';
-          ctx.fillRect(Math.round(Math.cos(a) * d) - 2, Math.round(Math.sin(a) * d) - 2, 5, 5);
+          ctx.beginPath();
+          ctx.moveTo(px + ca * 2, py + sa * 2);
+          ctx.lineTo(px - sa * w, py + ca * w);
+          ctx.lineTo(px - ca * len, py - sa * len);
+          ctx.lineTo(px + sa * w, py - ca * w);
+          ctx.closePath();
+          ctx.fill();
         }
       } else if (sp.type === 'jumpCancel') {
-        // Crisp cyan/white Jump-Cancel launch ring + rising vertical energy streaks!
+        // Crisp cyan/white Jump-Cancel launch ring + tapered rising air-rave needles
         const rx = 24 + t * 62;
         const ry = 8 + t * 18;
+        ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = alpha;
 
         ctx.strokeStyle = '#00f5ff';
@@ -7011,46 +9404,105 @@ export class ArcadeRenderer {
         ctx.stroke();
 
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2 * (1 - t * 0.45);
+        ctx.lineWidth = 2.2 * (1 - t * 0.45);
         ctx.beginPath();
         ctx.ellipse(0, -4 * t, rx * 0.65, ry * 0.65, 0, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Rising vertical air-rave streaks
-        ctx.strokeStyle = '#7cf7ff';
-        ctx.lineWidth = 2.5;
+        // Tapered rising vertical air-rave streaks
         for (let i = -2; i <= 2; i++) {
           const sx = i * 16;
-          const sy = -t * 36;
+          const sy = -t * 38;
+          const len = (28 + Math.abs(i) * 6) * (1 - t * 0.4);
+          const hw = (i === 0 ? 2.4 : 1.8) * (1 - t * 0.5);
+          ctx.fillStyle = i === 0 ? '#ffffff' : '#7cf7ff';
           ctx.beginPath();
-          ctx.moveTo(sx, sy);
-          ctx.lineTo(sx, sy - (26 + Math.abs(i) * 6) * (1 - t * 0.4));
-          ctx.stroke();
+          ctx.moveTo(sx, sy - len);
+          ctx.lineTo(sx + hw, sy - len * 0.3);
+          ctx.lineTo(sx, sy);
+          ctx.lineTo(sx - hw, sy - len * 0.3);
+          ctx.closePath();
+          ctx.fill();
         }
       } else if (sp.type === 'koBurst') {
         const rad = 28 + t * 155;
+        if (t < 0.32) {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.fillStyle = '#050712';
+          ctx.globalAlpha = (1 - t / 0.32) * 0.54;
+          ctx.beginPath();
+          ctx.arc(0, 0, rad * 0.56, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalCompositeOperation = 'lighter';
         ctx.strokeStyle = '#ffe066';
-        ctx.lineWidth = 6 * alpha;
+        ctx.lineWidth = 6.5 * alpha;
         ctx.globalAlpha = alpha;
         ctx.beginPath();
         ctx.arc(0, 0, rad, 0, Math.PI * 2);
         ctx.stroke();
         ctx.strokeStyle = '#ff2a4b';
-        ctx.lineWidth = 3 * alpha;
+        ctx.lineWidth = 3.5 * alpha;
         ctx.beginPath();
         ctx.arc(0, 0, rad * 0.72, 0, Math.PI * 2);
         ctx.stroke();
+        if (t < 0.6) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.globalAlpha = (1 - t / 0.6) * 0.9;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, rad * 0.48, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        // 12 radial KO burst needles
+        for (let i = 0; i < 12; i++) {
+          const a = (i * Math.PI) / 6 + 0.12;
+          const r0 = rad * 0.32;
+          const r1 = rad * (1.02 + (i % 2) * 0.22);
+          const w = (i % 2 === 0 ? 4 : 2.5) * alpha;
+          const nx = -Math.sin(a) * w;
+          const ny = Math.cos(a) * w;
+          ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffe066' : '#ff2a4b';
+          ctx.globalAlpha = alpha * 0.92;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * r0 + nx, Math.sin(a) * r0 + ny);
+          ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+          ctx.lineTo(Math.cos(a) * r0 - nx, Math.sin(a) * r0 - ny);
+          ctx.closePath();
+          ctx.fill();
+        }
       } else if (sp.type === 'moveCallout' && sp.label) {
-        // Subtle floating special move callout text positioned cleanly above fighter
+        // Crisp slanted micro-pill behind floating special move callout text
         const rise = -t * 28;
+        const text = `${sp.label}!`;
         ctx.globalAlpha = Math.min(1, (1 - t) * 1.4);
         ctx.font = 'bold italic 15px Impact, "Arial Narrow", sans-serif';
         ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        let labelW = this.labelWidths.get(text);
+        if (labelW === undefined) {
+          labelW = ctx.measureText(text).width;
+          this.labelWidths.set(text, labelW);
+        }
+        const halfW = labelW / 2 + 10;
+        const pillY = rise - 22;
+        ctx.fillStyle = 'rgba(5, 8, 22, 0.78)';
+        ctx.beginPath();
+        ctx.moveTo(-halfW + 4, pillY - 10);
+        ctx.lineTo(halfW + 4, pillY - 10);
+        ctx.lineTo(halfW - 4, pillY + 10);
+        ctx.lineTo(-halfW - 4, pillY + 10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = sp.color;
+        ctx.fillRect(-halfW - 3, pillY + 8, halfW * 2 + 2, 2);
+
         ctx.strokeStyle = '#050711';
         ctx.lineWidth = 4;
-        ctx.strokeText(`${sp.label}!`, 0, rise - 22);
+        ctx.lineJoin = 'round';
+        ctx.strokeText(text, 0, pillY);
         ctx.fillStyle = sp.color;
-        ctx.fillText(`${sp.label}!`, 0, rise - 22);
+        ctx.fillText(text, 0, pillY);
       }
 
       ctx.restore();
@@ -7092,7 +9544,7 @@ export class ArcadeRenderer {
   ): void {
     if (state.superFlashOwner === null) return;
     const owner = state.fighters[state.superFlashOwner];
-    const def = getFighterDef(owner.fighterId);
+    const def = this.getLook(owner);
     const bounds = this.getWorldBounds();
 
     ctx.save();
@@ -7182,29 +9634,57 @@ export class ArcadeRenderer {
       ctx.stroke();
     }
 
-    // Beat 3 Climax (frames 44..60): blinding core flare + pre-release impact flash on frames 58-59
+    // Beat 3 Climax (frames 44..60): focused radial flare around activating fighter (no full-screen strobe)
+    const calm = this.atmosphereFrame.calm;
     if (elapsed >= 44) {
       const climax = (elapsed - 44) / 16;
-      ctx.globalAlpha = climax * 0.52;
-      ctx.fillStyle = def.accentColor;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 56 + climax * 110, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = climax * 0.7;
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 22 + climax * 48, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalCompositeOperation = 'lighter';
+      drawGlow(
+        ctx,
+        this.glows.hot(def.accentColor),
+        cx,
+        cy,
+        88 + climax * 140,
+        88 + climax * 140,
+        climax * (calm ? 0.34 : 0.62),
+      );
+      drawGlow(
+        ctx,
+        this.glows.hot('#ffffff'),
+        cx,
+        cy,
+        42 + climax * 68,
+        42 + climax * 68,
+        climax * (calm ? 0.38 : 0.72),
+      );
     }
     if (state.superFlashFrames <= 2) {
-      ctx.globalAlpha = state.superFlashFrames === 1 ? 0.55 : 0.3;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(
-        bounds.left,
-        -STAGE_DRAW_PAD,
-        bounds.width,
-        STAGE_HEIGHT + STAGE_DRAW_PAD * 2,
+      const peak = state.superFlashFrames === 1 ? 1 : 0.6;
+      ctx.globalCompositeOperation = 'lighter';
+      drawGlow(
+        ctx,
+        this.glows.hot(def.accentColor),
+        cx,
+        cy,
+        340 * peak + 120,
+        240 * peak + 90,
+        peak * (calm ? 0.24 : 0.58),
       );
+      drawGlow(
+        ctx,
+        this.glows.hot('#ffffff'),
+        cx,
+        cy,
+        210 * peak + 64,
+        160 * peak + 48,
+        peak * (calm ? 0.22 : 0.62),
+      );
+      ctx.globalAlpha = peak * (calm ? 0.25 : 0.72);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 110 + (3 - state.superFlashFrames) * 85, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
     ctx.restore();
@@ -7216,8 +9696,8 @@ export class ArcadeRenderer {
   ): void {
     if (state.superFlashOwner === null) return;
     const owner = state.fighters[state.superFlashOwner];
-    const def = getFighterDef(owner.fighterId);
-    const portrait = this.sheets[owner.fighterId].portrait;
+    const def = this.getLook(owner);
+    const portrait = this.getSheet(owner, 'portrait');
 
     const elapsed = Math.max(0, SUPER_FLASH_FRAMES - state.superFlashFrames);
     // Beat 1 (0..14): dramatic zoom & vacuum gather; Beat 2 (14..38): cut-in banner whip-in & hold;
@@ -7248,7 +9728,7 @@ export class ArcadeRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // Glowing accent top & bottom border stripes
+    // Glowing accent top & bottom border stripes + crisp inner white specular hairlines
     ctx.strokeStyle = def.accentColor;
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -7258,7 +9738,16 @@ export class ArcadeRenderer {
     ctx.lineTo(cw + 24, bandY + bandH - 14);
     ctx.stroke();
 
-    // Diagonal bright anime speedlines clipped inside banner
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-24, bandY + 18);
+    ctx.lineTo(cw + 24, bandY - 10);
+    ctx.moveTo(-24, bandY + bandH + 10);
+    ctx.lineTo(cw + 24, bandY + bandH - 18);
+    ctx.stroke();
+
+    // Diagonal bright anime speedlines + subtle halftone texture clipped inside banner
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(-24, bandY + 14);
@@ -7267,6 +9756,12 @@ export class ArcadeRenderer {
     ctx.lineTo(-24, bandY + bandH + 14);
     ctx.closePath();
     ctx.clip();
+
+    if (this.halftonePattern) {
+      ctx.fillStyle = this.halftonePattern;
+      ctx.globalAlpha = 0.14;
+      ctx.fillRect(-24, bandY - 18, cw + 48, bandH + 36);
+    }
 
     ctx.fillStyle = def.secondaryColor;
     ctx.globalAlpha = 0.28;
@@ -7288,18 +9783,22 @@ export class ArcadeRenderer {
     );
     ctx.restore();
 
-    // Crisp pixel-art fighter portrait cut-in (positioned inside core safe zone)
+    // Crisp pixel-art fighter portrait cut-in with beveled slanted frame and diagonal specular sweep
     if (portrait) {
       const px = owner.playerIndex === 0 ? ox + 70 : cw - ox - 246;
+      const tracePortraitFrame = (): void => {
+        ctx.beginPath();
+        ctx.moveTo(px - 14, bandY + 14);
+        ctx.lineTo(px + 202, bandY - 14);
+        ctx.lineTo(px + 186, bandY + bandH + 14);
+        ctx.lineTo(px - 30, bandY + bandH + 14);
+        ctx.closePath();
+      };
       ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(px - 14, bandY + 14);
-      ctx.lineTo(px + 202, bandY - 14);
-      ctx.lineTo(px + 186, bandY + bandH + 14);
-      ctx.lineTo(px - 30, bandY + bandH + 14);
-      ctx.closePath();
+      tracePortraitFrame();
       ctx.clip();
       ctx.imageSmoothingEnabled = false;
+      ctx.save();
       if (owner.playerIndex === 1) {
         ctx.translate(px + 176, bandY - 16);
         ctx.scale(-1, 1);
@@ -7307,6 +9806,37 @@ export class ArcadeRenderer {
       } else {
         ctx.drawImage(portrait, px, bandY - 16, 176, 176);
       }
+      ctx.restore();
+
+      // Diagonal specular sheen sweeping across the portrait frame
+      if (!this.atmosphereFrame.calm && elapsed >= 14 && elapsed <= 34) {
+        const sweepP = (elapsed - 14) / 20;
+        const sx = px - 40 + sweepP * 260;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = Math.sin(sweepP * Math.PI) * 0.32;
+        ctx.beginPath();
+        ctx.moveTo(sx, bandY - 16);
+        ctx.lineTo(sx + 26, bandY - 16);
+        ctx.lineTo(sx - 6, bandY + bandH + 18);
+        ctx.lineTo(sx - 32, bandY + bandH + 18);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Beveled slanted portrait frame border
+      ctx.save();
+      tracePortraitFrame();
+      ctx.strokeStyle = def.accentColor;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(px - 12, bandY + 15);
+      ctx.lineTo(px + 200, bandY - 12);
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -7330,6 +9860,10 @@ export class ArcadeRenderer {
       : `${state.superFlashMoveName}!`;
 
     ctx.font = 'bold italic 54px Impact, "Arial Narrow", sans-serif';
+    // Crisp dark drop-shadow pass for unmistakable title contrast
+    ctx.fillStyle = 'rgba(2, 4, 12, 0.85)';
+    ctx.fillText(moveTitle, textX + 3, bandY + 94, maxTextW);
+
     ctx.lineWidth = 8;
     ctx.strokeStyle = '#04060e';
     ctx.strokeText(moveTitle, textX, bandY + 90, maxTextW);
@@ -7428,26 +9962,76 @@ export class ArcadeRenderer {
       }
     }
 
-    // Dramatic white -> crimson final-blow impact flash (full ultrawide canvas)
+    // Focused radial final-blow impact bloom around (fx, fy) instead of a raw white screen strobe
     if (this.koFlashAlpha > 0.01) {
       if (beat.flash > 0.01) {
-        ctx.globalAlpha = beat.flash * (calm ? 0.3 : 0.88);
-        ctx.fillStyle = '#fffcf5';
-        ctx.fillRect(0, 0, cw, STAGE_HEIGHT);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        drawGlow(
+          ctx,
+          this.glows.hot('#fff6d6'),
+          fx,
+          fy,
+          cw * 0.46,
+          STAGE_HEIGHT * 0.62,
+          beat.flash * (calm ? 0.26 : 0.78),
+        );
+        ctx.restore();
       }
-      ctx.globalAlpha = this.koFlashAlpha * (calm ? 0.16 : 0.42);
-      ctx.fillStyle = '#ff243e';
-      ctx.fillRect(0, 0, cw, STAGE_HEIGHT);
-
-      // Sharp white impact ring exploding from the defeated fighter
-      const flashProgress = 1 - this.koFlashAlpha;
-      ctx.globalAlpha = this.koFlashAlpha * 0.9;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 8 * this.koFlashAlpha;
-      ctx.beginPath();
-      ctx.arc(fx, fy, 36 + flashProgress * 260, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.globalAlpha = this.koFlashAlpha * (calm ? 0.14 : 0.46);
+      ctx.fillStyle = this.gradients.get(`ko-edge-flash:${cw}`, ctx, (c) => {
+        const grad = c.createRadialGradient(0, 0, 80, 0, 0, cw * 0.75);
+        grad.addColorStop(0, 'rgba(255, 56, 78, 0.15)');
+        grad.addColorStop(0.55, 'rgba(255, 36, 62, 0.55)');
+        grad.addColorStop(1, 'rgba(180, 10, 32, 0.85)');
+        return grad;
+      });
+      ctx.fillRect(-fx, -fy, cw, STAGE_HEIGHT);
+      ctx.restore();
     }
+
+    this.drawKoBurst(ctx, calm);
+    ctx.restore();
+  }
+
+  /** Jagged star and shock ring exploding from the point of impact. */
+  private drawKoBurst(ctx: CanvasRenderingContext2D, calm: boolean): void {
+    const burst = sampleKoBurst(this.koBeatFrame, this.koBurst);
+    if (burst.alpha <= 0.01) return;
+    const at = this.worldToScreen(this.koImpact.x, this.koImpact.y);
+    const alpha = burst.alpha * (calm ? 0.45 : 1);
+
+    ctx.save();
+    ctx.translate(Math.round(at.x), Math.round(at.y));
+    ctx.scale(this.camZoom, this.camZoom);
+    // Crimson edge, gold body, white core
+    const layers = [
+      ['#ff243e', 1],
+      ['#ffd447', 0.78],
+      ['#ffffff', 0.54],
+    ] as const;
+    const points = 14;
+    for (const [color, size] of layers) {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (let i = 0; i < points * 2; i++) {
+        const angle = (i / (points * 2)) * Math.PI * 2 + 0.2;
+        const reach = i % 2 === 0 ? 0.72 + ((i * 37) % 29) / 100 : 0.3;
+        const r = burst.radius * size * reach;
+        ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1 + 9 * burst.alpha;
+    ctx.beginPath();
+    ctx.arc(0, 0, burst.ring, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -7565,8 +10149,8 @@ export class ArcadeRenderer {
 
     const halfH = 13;
 
-    // Slanted arcade obsidian backing pill
-    ctx.fillStyle = emphasized ? 'rgba(4, 6, 18, 0.94)' : 'rgba(5, 8, 22, 0.84)';
+    // Slanted arcade obsidian backing pill with crisp top bevel trim
+    ctx.fillStyle = emphasized ? 'rgba(4, 6, 18, 0.94)' : 'rgba(5, 8, 22, 0.86)';
     ctx.beginPath();
     ctx.moveTo(-halfW + 6, -halfH);
     ctx.lineTo(halfW + 6, -halfH);
@@ -7576,12 +10160,21 @@ export class ArcadeRenderer {
     ctx.fill();
 
     if (emphasized) {
-      // Full colored frame so counters and parries read at a glance
+      // Full colored bevel frame + top specular rim so counters and parries pop at a glance
       ctx.strokeStyle = callout.color;
       ctx.lineWidth = 2.5;
       ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-halfW + 8, -halfH + 1.5);
+      ctx.lineTo(halfW + 4, -halfH + 1.5);
+      ctx.stroke();
     } else {
-      // Accent underline bar
+      // Subtle top rim + accent underline bar
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
       ctx.fillStyle = callout.color;
       ctx.fillRect(-halfW - 4, halfH - 3, halfW * 2 + 4, 3);
     }
@@ -7608,7 +10201,7 @@ export class ArcadeRenderer {
     ctx.save();
 
     for (const f of state.fighters) {
-      const def = getFighterDef(f.fighterId);
+      const def = this.getLook(f);
 
       // 1. Yellow: Pushbox
       const push = getPushbox(f);
@@ -7775,13 +10368,155 @@ export class ArcadeRenderer {
   }
 
   private drawComboImpactFlash(ctx: CanvasRenderingContext2D): void {
+    if (this.atmosphereFrame.calm) return;
+    const cw = this.canvasWidth;
+    const ch = STAGE_HEIGHT;
+    const isPeak = this.comboImpactFlashTimer >= 2;
+    ctx.save();
+
+    // Edge-framed radial impact vignette keeping the center fighter corridor completely clear
+    ctx.globalAlpha = isPeak ? 0.46 : 0.28;
+    ctx.fillStyle = this.gradients.get(
+      `combo-impact-vig:${cw}:${this.comboImpactColor}`,
+      ctx,
+      (c) => {
+        const cx = cw / 2;
+        const cy = ch / 2;
+        const grad = c.createRadialGradient(cx, cy, ch * 0.36, cx, cy, Math.max(cw, ch) * 0.66);
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        grad.addColorStop(0.58, tintedRgba(this.comboImpactColor, 0.14, 0.3));
+        grad.addColorStop(0.86, tintedRgba(this.comboImpactColor, 0.62, isPeak ? 0.45 : 0.15));
+        grad.addColorStop(1, tintedRgba(this.comboImpactColor, 0.92, 0.65));
+        return grad;
+      },
+    );
+    ctx.fillRect(0, 0, cw, ch);
+
+    // Crisp high-contrast diagonal slash-cut accents across the outer third of the viewport
+    ctx.globalCompositeOperation = 'lighter';
+    const cutW = Math.round(cw * 0.3);
+    const band = isPeak ? 18 : 11;
+    ctx.fillStyle = isPeak ? '#ffffff' : this.comboImpactColor;
+    ctx.globalAlpha = isPeak ? 0.56 : 0.34;
+    // Top-left diagonal slash
+    ctx.beginPath();
+    ctx.moveTo(0, ch * 0.24);
+    ctx.lineTo(cutW, 0);
+    ctx.lineTo(cutW + band * 2.2, 0);
+    ctx.lineTo(0, ch * 0.24 + band * 1.4);
+    ctx.closePath();
+    ctx.fill();
+    // Bottom-right diagonal slash
+    ctx.beginPath();
+    ctx.moveTo(cw, ch * 0.76);
+    ctx.lineTo(cw - cutW, ch);
+    ctx.lineTo(cw - cutW - band * 2.2, ch);
+    ctx.lineTo(cw, ch * 0.76 - band * 1.4);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  /**
+   * Localized hitstop focus needles anchored to the screen outer edges and aimed toward the last
+   * heavy/special/super/counter impact point. Read-only visual cue; disabled under reduced motion.
+   */
+  private drawHitstopFocusLines(ctx: CanvasRenderingContext2D, state: GameState): void {
+    if (this.atmosphereFrame.calm) return;
+    if (
+      this.lastImpactStrength === 'light' &&
+      !this.lastImpactIsCounter &&
+      this.hitstopPeakFrames < 6
+    ) {
+      return;
+    }
+
+    const cw = this.canvasWidth;
+    const ch = STAGE_HEIGHT;
+    const decay = clamp(state.hitstopFrames / Math.max(1, this.hitstopPeakFrames), 0, 1);
+    if (decay <= 0.04) return;
+
+    const focus = this.worldToScreen(this.lastImpactX, this.lastImpactY);
+    const fx = clamp(focus.x, 120, cw - 120);
+    const fy = clamp(focus.y, 110, ch - 90);
+    const outerR = Math.max(cw, ch) * 0.86;
+    const needleCount =
+      this.lastImpactStrength === 'super' || this.lastImpactIsCounter ? 14 : 10;
+    const baseAlpha =
+      (this.lastImpactStrength === 'super' || this.lastImpactIsCounter ? 0.26 : 0.18) * decay;
+    const seedAngle = ((Math.round(this.lastImpactX) * 7 + Math.round(this.lastImpactY) * 13) % 360) *
+      (Math.PI / 180);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < needleCount; i++) {
+      const ang = seedAngle + (i / needleCount) * Math.PI * 2 + (i % 3) * 0.04;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const innerR = 175 + ((i * 37) % 68) + (1 - decay) * 44;
+      const spread = i % 3 === 0 ? 0.015 : 0.009;
+      ctx.fillStyle = i % 3 === 0 ? '#ffffff' : this.lastImpactColor;
+      ctx.globalAlpha = clamp(baseAlpha * (i % 2 === 0 ? 1 : 0.72), 0, 0.28);
+      ctx.beginPath();
+      ctx.moveTo(fx + ca * innerR, fy + sa * innerR);
+      ctx.lineTo(fx + Math.cos(ang - spread) * outerR, fy + Math.sin(ang - spread) * outerR);
+      ctx.lineTo(fx + Math.cos(ang + spread) * outerR, fy + Math.sin(ang + spread) * outerR);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Subtle cached radial corner vignette framing the arena edges without darkening the fighter
+   * corridor, plus a slow non-strobing crimson edge breath when a fighter enters danger (<25% HP).
+   */
+  private drawArenaPolishOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
     const cw = this.canvasWidth;
     const ch = STAGE_HEIGHT;
     ctx.save();
-    const isPeak = this.comboImpactFlashTimer >= 2;
-    ctx.fillStyle = isPeak ? '#ffffff' : this.comboImpactColor;
-    ctx.globalAlpha = isPeak ? 0.32 : 0.2;
+
+    // Subtle cached corner vignette (completely transparent across the center combat zone)
+    ctx.fillStyle = this.gradients.get(`arena-vignette:${cw}`, ctx, (c) => {
+      const cx = cw / 2;
+      const cy = ch * 0.52;
+      const grad = c.createRadialGradient(cx, cy, ch * 0.44, cx, cy, Math.max(cw, ch) * 0.72);
+      grad.addColorStop(0, 'rgba(3, 5, 14, 0)');
+      grad.addColorStop(0.62, 'rgba(3, 5, 14, 0)');
+      grad.addColorStop(0.88, 'rgba(3, 5, 14, 0.16)');
+      grad.addColorStop(1, 'rgba(3, 5, 14, 0.34)');
+      return grad;
+    });
     ctx.fillRect(0, 0, cw, ch);
+
+    // Gentle low-health danger edge breath (~0.8Hz sine, max 0.18 alpha, skipped in calm mode)
+    if (state.phase === 'fighting' && !this.atmosphereFrame.calm) {
+      const edgeW = Math.round(cw * 0.2);
+      const breath = 0.5 + 0.5 * Math.sin(this.animTick * 0.085);
+      for (let i = 0; i < 2; i++) {
+        const f = state.fighters[i];
+        if (f.health <= 0 || f.maxHealth <= 0 || f.health > f.maxHealth * 0.25) continue;
+        const urgency = clamp(1 - f.health / (f.maxHealth * 0.25), 0.35, 1);
+        const edgeAlpha = (0.07 + 0.11 * breath) * urgency;
+        ctx.save();
+        if (i === 1) {
+          ctx.translate(cw, 0);
+          ctx.scale(-1, 1);
+        }
+        ctx.globalAlpha = Math.min(0.18, edgeAlpha);
+        ctx.fillStyle = this.gradients.get(`danger-edge:${edgeW}`, ctx, (c) => {
+          const grad = c.createLinearGradient(0, 0, edgeW, 0);
+          grad.addColorStop(0, 'rgba(220, 20, 48, 1)');
+          grad.addColorStop(0.45, 'rgba(180, 12, 36, 0.38)');
+          grad.addColorStop(1, 'rgba(180, 12, 36, 0)');
+          return grad;
+        });
+        ctx.fillRect(0, 0, edgeW, ch);
+        ctx.restore();
+      }
+    }
+
     ctx.restore();
   }
 
@@ -7792,7 +10527,7 @@ export class ArcadeRenderer {
   ): void {
     if (fighter.comboCount < 2 || fighter.comboDisplayTimer <= 0) return;
 
-    const def = getFighterDef(fighter.fighterId);
+    const def = this.getLook(fighter);
     const ci = getComboIntensity(fighter.comboCount);
     const popFrame = this.comboPopFrame[index];
     const scale = comboPunchScale(popFrame) * ci.comboBadgeScale * this.textScale;
@@ -7833,8 +10568,9 @@ export class ArcadeRenderer {
       ctx.globalAlpha = fade;
     }
 
-    // Slanted accent backing bar
-    ctx.fillStyle = 'rgba(6, 10, 26, 0.78)';
+    // Slanted accent backing bar with crisp outer bevel border
+    const accentColor = ci.tier >= 1 ? ci.primaryColor : def.accentColor;
+    ctx.fillStyle = 'rgba(6, 10, 26, 0.82)';
     ctx.beginPath();
     ctx.moveTo(bx + 10, -36);
     ctx.lineTo(bx + bw, -36);
@@ -7843,8 +10579,60 @@ export class ArcadeRenderer {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = ci.tier >= 1 ? ci.primaryColor : def.accentColor;
+    ctx.strokeStyle = isHot ? '#ffffff' : accentColor;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    // Top specular bevel edge
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(bx + 12, -34.5);
+    ctx.lineTo(bx + bw - 2, -34.5);
+    ctx.stroke();
+
+    ctx.fillStyle = accentColor;
     ctx.fillRect(bx, bhBottom - 4, bw - 10, 4);
+
+    // Subtle tier-progress pips beneath the combo accent bar (tiers 1..4: 3 / 6 / 10 / 15 hits)
+    const tierProg = comboTierProgress(fighter.comboCount);
+    const pipW = 16;
+    const pipGap = 4;
+    const pipStartX = index === 0 ? bx + 4 : bx + bw - 14 - (pipW * 4 + pipGap * 3);
+    const pipY = bhBottom + 3;
+    for (let p = 0; p < 4; p++) {
+      const px = pipStartX + p * (pipW + pipGap);
+      const lit = p < ci.tier;
+      const partial = p === ci.tier && ci.tier < 4 && tierProg > 0;
+      ctx.fillStyle = lit
+        ? ci.primaryColor
+        : partial
+          ? tintedRgba(accentColor, 0.35 + tierProg * 0.45)
+          : 'rgba(255, 255, 255, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(px + 2, pipY);
+      ctx.lineTo(px + pipW + 2, pipY);
+      ctx.lineTo(px + pipW, pipY + 3.5);
+      ctx.lineTo(px, pipY + 3.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Brief shock-ring accent when crossing combo tier thresholds (3, 6, 10, 15 hits)
+    const tierPulse = this.comboTierPulseFrame[index];
+    if (tierPulse > 0 && !this.atmosphereFrame.calm) {
+      const pt = 1 - tierPulse / 14;
+      const cxPlate = bx + bw * 0.5;
+      const cyPlate = (-36 + bhBottom) * 0.5;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fade * (1 - pt) * 0.85;
+      ctx.strokeStyle = pt < 0.35 ? '#ffffff' : ci.primaryColor;
+      ctx.lineWidth = 3 * (1 - pt * 0.6);
+      ctx.beginPath();
+      ctx.ellipse(cxPlate, cyPlate, bw * (0.48 + pt * 0.32), (bhBottom + 36) * (0.42 + pt * 0.48), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Big "N HITS!"
     const hitLabel = `${fighter.comboCount} HITS!`;
@@ -7937,27 +10725,26 @@ export class ArcadeRenderer {
   private drawAnnouncerBanner(
     ctx: CanvasRenderingContext2D,
     state: GameState,
+    options?: RenderOptions,
   ): void {
+    const calm = this.atmosphereFrame.calm;
     const t = Math.min(1, this.bannerAnimFrame / 8);
-    // Punchy arcade slam-in curve
-    const scale = t < 1 ? 1.55 - 0.55 * t : 1;
+    // Punchy arcade slam-in curve (softened under reduced motion)
+    const scale = calm ? 1.06 - 0.06 * t : t < 1 ? 1.55 - 0.55 * t : 1;
+
+    const override = state.phase === 'matchEnd' ? options?.matchEndBannerOverride : undefined;
+    const bannerText = override?.text ?? state.bannerText;
+    const bannerSubtext = override ? (override.subtext ?? state.bannerSubtext) : state.bannerSubtext;
 
     const cx = this.canvasWidth / 2;
     const cy = state.phase === 'matchEnd' ? 196 : 246;
+    const topY = -46;
+    const botY = bannerSubtext ? 48 : 32;
+    const midY = (topY + botY) * 0.5;
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(scale, scale);
-
-    // Dark diagonal energy ribbon behind callout
-    ctx.fillStyle = 'rgba(5, 8, 22, 0.72)';
-    ctx.beginPath();
-    ctx.moveTo(-290, -44);
-    ctx.lineTo(310, -44);
-    ctx.lineTo(290, state.bannerSubtext ? 46 : 30);
-    ctx.lineTo(-310, state.bannerSubtext ? 46 : 30);
-    ctx.closePath();
-    ctx.fill();
 
     const accent =
       state.banner === 'fight'
@@ -7970,9 +10757,55 @@ export class ArcadeRenderer {
               ? '#ffd447'
               : '#00e5ff';
 
+    const traceBannerPoly = (inset = 0): void => {
+      const w = 312 - inset;
+      const tip = 336 - inset;
+      const y0 = topY + inset;
+      const y1 = botY - inset;
+      ctx.beginPath();
+      ctx.moveTo(-w + 14, y0);
+      ctx.lineTo(w + 8, y0);
+      ctx.lineTo(tip, midY);
+      ctx.lineTo(w - 14, y1);
+      ctx.lineTo(-w - 8, y1);
+      ctx.lineTo(-tip, midY);
+      ctx.closePath();
+    };
+
+    // Double-beveled arcade chrome dark obsidian ribbon with notched outer tips
+    traceBannerPoly(0);
+    ctx.fillStyle = 'rgba(5, 8, 22, 0.86)';
+    ctx.fill();
+
+    // Clipped subtle halftone stripe texture inside the banner
+    if (this.halftonePattern) {
+      ctx.save();
+      traceBannerPoly(2);
+      ctx.clip();
+      ctx.fillStyle = this.halftonePattern;
+      ctx.globalAlpha = 0.14;
+      ctx.fillRect(-340, topY, 680, botY - topY);
+      ctx.restore();
+    }
+
+    // Outer metallic accent border + inner chrome hairline bevel
+    traceBannerPoly(0);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    traceBannerPoly(4);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Accent rails + bright center specular glints along top and bottom borders
     ctx.fillStyle = accent;
-    ctx.fillRect(-280, -44, 580, 3);
-    ctx.fillRect(-300, state.bannerSubtext ? 43 : 27, 580, 3);
+    ctx.fillRect(-290, topY, 588, 3.5);
+    ctx.fillRect(-298, botY - 3.5, 588, 3.5);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.fillRect(-140, topY, 280, 1.5);
+    ctx.fillRect(-110, botY - 2, 220, 1.5);
 
     // Main bold slanted arcade callout text
     const fontSize = state.banner === 'ko' || state.banner === 'fight' ? 74 : 58;
@@ -7983,7 +10816,7 @@ export class ArcadeRenderer {
     ctx.lineWidth = 10;
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#04060e';
-    ctx.strokeText(state.bannerText, 0, -4);
+    ctx.strokeText(bannerText, 0, -4);
 
     ctx.fillStyle =
       state.banner === 'fight' || state.banner === 'ko' || state.banner === 'doubleKo'
@@ -7991,15 +10824,15 @@ export class ArcadeRenderer {
         : state.banner === 'perfect'
           ? this.gradients.verticalText(ctx, -40, 30, '#ffffff', '#7cf7ff', '#ffd447', 0.5)
           : this.gradients.verticalText(ctx, -40, 30, '#ffffff', '#9bf5ff', '#00b4ff', 0.55);
-    ctx.fillText(state.bannerText, 0, -4);
+    ctx.fillText(bannerText, 0, -4);
 
-    if (state.bannerSubtext) {
+    if (bannerSubtext) {
       ctx.font = 'bold italic 22px Impact, "Arial Narrow", sans-serif';
       ctx.lineWidth = 6;
       ctx.strokeStyle = '#04060e';
-      ctx.strokeText(state.bannerSubtext, 0, 29);
-      ctx.fillStyle = state.bannerSubtext.includes('PERFECT') ? '#ffd447' : '#d6f5ff';
-      ctx.fillText(state.bannerSubtext, 0, 29);
+      ctx.strokeText(bannerSubtext, 0, 29);
+      ctx.fillStyle = bannerSubtext.includes('PERFECT') ? '#ffd447' : '#d6f5ff';
+      ctx.fillText(bannerSubtext, 0, 29);
     }
 
     ctx.restore();

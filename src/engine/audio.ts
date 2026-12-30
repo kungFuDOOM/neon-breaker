@@ -1,3 +1,4 @@
+import { DEFAULT_STAGE_ID, getStageDef } from './stages';
 import {
   FighterActionState,
   FighterId,
@@ -5,6 +6,7 @@ import {
   MoveId,
   MoveStrength,
   ProjectileVisualType,
+  StageId,
   StageMusicTrack,
 } from './types';
 
@@ -16,6 +18,7 @@ const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD_SEC = 0.12;
 
 // Recorded music sits modestly under the fight SFX.
+const SFX_BASE_GAIN = 0.55;
 const MUSIC_TRACK_GAIN = 0.3;
 const MUSIC_DUCK_FACTOR = 0.45;
 const ANNOUNCER_VOICE_GAIN = 0.95;
@@ -56,11 +59,43 @@ const ANNOUNCER_KEYS: readonly AnnouncerKey[] = [
 /** 'menu' for Title / Character Select, otherwise the current stage's configured BGM track. */
 export type MusicTrackId = 'menu' | StageMusicTrack;
 
-const MUSIC_TRACK_URLS: Record<MusicTrackId, string> = {
+export const MUSIC_TRACK_URLS: Record<MusicTrackId, string> = {
   menu: 'audio/music/menu.mp3',
   'neo-tokyo': 'audio/music/neo-tokyo.mp3',
   shibuya: 'audio/music/shibuya.mp3',
+  'crimson-citadel': 'audio/music/crimson-citadel.mp3',
+  'foundry-turbine': 'audio/music/foundry-turbine.mp3',
+  'glacier-observatory': 'audio/music/glacier-observatory.mp3',
+  'kyoto-shrine': 'audio/music/kyoto-shrine.mp3',
 };
+
+/** Tracks used when a stage's own track is missing; the closest in mood comes first. */
+const MUSIC_FALLBACKS: Record<MusicTrackId, readonly MusicTrackId[]> = {
+  menu: [],
+  'neo-tokyo': ['shibuya'],
+  shibuya: ['neo-tokyo'],
+  'crimson-citadel': ['neo-tokyo', 'shibuya'],
+  'foundry-turbine': ['neo-tokyo', 'shibuya'],
+  'glacier-observatory': ['shibuya', 'neo-tokyo'],
+  'kyoto-shrine': ['shibuya', 'neo-tokyo'],
+};
+
+/** Track for a stage. Anything without a known track gets the default stage's track. */
+export function getStageMusicTrack(stageId: StageId): StageMusicTrack {
+  const track = getStageDef(stageId).musicTrack;
+  return track in MUSIC_TRACK_URLS ? track : getStageDef(DEFAULT_STAGE_ID).musicTrack;
+}
+
+/**
+ * First track worth playing for a scene: the scene's own track unless it is known to be missing,
+ * then its fallbacks. Null when every candidate is missing (the built-in synth takes over).
+ */
+export function resolveMusicTrack(
+  scene: MusicTrackId,
+  isMissing: (track: MusicTrackId) => boolean,
+): MusicTrackId | null {
+  return [scene, ...MUSIC_FALLBACKS[scene]].find((track) => !isMissing(track)) ?? null;
+}
 
 function assetUrl(path: string): string {
   const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './';
@@ -239,6 +274,21 @@ export interface AudioFrameSnapshot {
   projectiles: { id: number; visualType: ProjectileVisualType }[];
 }
 
+export function resolveMatchEndAnnouncerKey(
+  mode: GameState['mode'],
+  winner: GameState['matchWinner'],
+  localSlot?: 0 | 1 | null,
+): AnnouncerKey | null {
+  if (winner !== 0 && winner !== 1) return null;
+  if (localSlot === 0 || localSlot === 1) {
+    return winner === localSlot ? 'you_win' : 'you_lose';
+  }
+  if (mode === 'local2p') {
+    return winner === 0 ? 'p1_wins' : 'p2_wins';
+  }
+  return winner === 0 ? 'you_win' : 'you_lose';
+}
+
 export class ArcadeAudio {
   private ctx: AudioContext | null = null;
   private sfxGain: GainNode | null = null;
@@ -247,6 +297,8 @@ export class ArcadeAudio {
 
   private sfxEnabled = true;
   private bgmEnabled = true;
+  private sfxVolume = 1;
+  private musicVolume = 1;
   private bgmPlaying = false;
   private bgmTimerId: number | null = null;
   private nextStepTime = 0;
@@ -326,8 +378,39 @@ export class ArcadeAudio {
     return this.bgmEnabled;
   }
 
+  public getSfxVolume(): number {
+    return this.sfxVolume;
+  }
+
+  public getMusicVolume(): number {
+    return this.musicVolume;
+  }
+
   public isClutchActive(): boolean {
     return this.clutchTarget > 0.5;
+  }
+
+  private clampAudioVolume(volume: number): number {
+    if (!Number.isFinite(volume)) return 1;
+    return Math.max(0, Math.min(1, volume));
+  }
+
+  private applySfxGain(timeConstant = 0.015): void {
+    if (!this.ctx) return;
+    if (this.sfxGain) {
+      this.sfxGain.gain.setTargetAtTime(
+        this.sfxEnabled ? SFX_BASE_GAIN * this.sfxVolume : 0,
+        this.ctx.currentTime,
+        timeConstant,
+      );
+    }
+    if (this.announcerGain) {
+      this.announcerGain.gain.setTargetAtTime(
+        this.sfxEnabled ? ANNOUNCER_VOICE_GAIN * this.sfxVolume : 0,
+        this.ctx.currentTime,
+        timeConstant,
+      );
+    }
   }
 
   public unlock(): void {
@@ -340,17 +423,17 @@ export class ArcadeAudio {
       this.ctx = new AudioCtor();
 
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = this.sfxEnabled ? 0.55 : 0;
+      this.sfxGain.gain.value = this.sfxEnabled ? SFX_BASE_GAIN * this.sfxVolume : 0;
       this.sfxGain.connect(this.ctx.destination);
 
       this.bgmGain = this.ctx.createGain();
-      this.bgmGain.gain.value = this.bgmEnabled ? BGM_NORMAL_GAIN : 0;
+      this.bgmGain.gain.value = this.bgmEnabled ? BGM_NORMAL_GAIN * this.musicVolume : 0;
       this.bgmGain.connect(this.ctx.destination);
 
       this.noiseBuffer = this.createNoiseBuffer(this.ctx);
 
       this.announcerGain = this.ctx.createGain();
-      this.announcerGain.gain.value = this.sfxEnabled ? ANNOUNCER_VOICE_GAIN : 0;
+      this.announcerGain.gain.value = this.sfxEnabled ? ANNOUNCER_VOICE_GAIN * this.sfxVolume : 0;
       this.announcerGain.connect(this.ctx.destination);
 
       this.musicGain = this.ctx.createGain();
@@ -390,17 +473,13 @@ export class ArcadeAudio {
 
   public setSfxEnabled(enabled: boolean): void {
     this.sfxEnabled = enabled;
-    if (this.sfxGain && this.ctx) {
-      this.sfxGain.gain.setTargetAtTime(enabled ? 0.55 : 0, this.ctx.currentTime, 0.015);
-    }
-    if (this.announcerGain && this.ctx) {
-      this.announcerGain.gain.setTargetAtTime(
-        enabled ? ANNOUNCER_VOICE_GAIN : 0,
-        this.ctx.currentTime,
-        0.015,
-      );
-    }
+    this.applySfxGain(0.015);
     if (!enabled) this.stopAnnouncerVoice();
+  }
+
+  public setSfxVolume(volume: number): void {
+    this.sfxVolume = this.clampAudioVolume(volume);
+    this.applySfxGain(0.015);
   }
 
   public toggleSfx(): boolean {
@@ -410,13 +489,14 @@ export class ArcadeAudio {
 
   public setBgmEnabled(enabled: boolean): void {
     this.bgmEnabled = enabled;
-    if (this.bgmGain && this.ctx) {
-      const targetGain = enabled
-        ? BGM_NORMAL_GAIN + (BGM_CLUTCH_GAIN - BGM_NORMAL_GAIN) * this.clutchIntensity
-        : 0;
-      this.bgmGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.02);
-    }
+    this.applySynthBgmGain(0.02);
     this.refreshMusicPlayback();
+  }
+
+  public setMusicVolume(volume: number): void {
+    this.musicVolume = this.clampAudioVolume(volume);
+    this.applyMusicGain(0.02);
+    this.applySynthBgmGain(0.02);
   }
 
   public toggleBgm(): boolean {
@@ -442,6 +522,7 @@ export class ArcadeAudio {
    * or the current stage track during a match. Safe to call every UI sync.
    */
   public setMusicScene(scene: MusicTrackId): void {
+    if (scene !== this.musicScene) this.releaseMusicExcept(scene, this.musicScene);
     this.musicScene = scene;
     this.bgmPlaying = true;
     this.refreshMusicPlayback();
@@ -467,7 +548,10 @@ export class ArcadeAudio {
       (f) => f.health > 0 && f.health / Math.max(1, f.maxHealth) < 0.25,
     );
 
-    const activeFight = state.phase === 'fighting' || state.phase === 'roundIntro';
+    const activeFight =
+      (state.phase === 'fighting' || state.phase === 'roundIntro') &&
+      state.mode !== 'training' &&
+      state.mode !== 'tutorial';
     this.clutchTarget = activeFight && (isFinalRound || lowHealth) ? 1 : 0;
 
     if (this.bgmGain && this.ctx && this.bgmEnabled) {
@@ -1418,7 +1502,7 @@ export class ArcadeAudio {
     osc.stop(now + 0.1);
   }
 
-  /** NYX Arc Mine detonation: crisp cyber shock crackle + sub thump. */
+  /** Electric shock detonation (VOLT impacts, trap blasts): crisp crackle + sub thump. */
   public playMineDetonate(): void {
     if (!this.readyForSfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
@@ -1648,7 +1732,11 @@ export class ArcadeAudio {
     };
   }
 
-  public handleStepEvents(prev: AudioFrameSnapshot, state: GameState): void {
+  public handleStepEvents(
+    prev: AudioFrameSnapshot,
+    state: GameState,
+    localSlot?: 0 | 1 | null,
+  ): void {
     // Dynamic Clutch BGM update (Final Round or <25% HP)
     this.updateBgmIntensity(state);
 
@@ -1658,7 +1746,8 @@ export class ArcadeAudio {
       prev.phase === 'fighting' &&
       prev.roundTimerFrames > 0 &&
       state.roundTimerFrames <= 0 &&
-      state.mode !== 'training';
+      state.mode !== 'training' &&
+      state.mode !== 'tutorial';
     if (timedOut) {
       this.playAnnouncerVoice('time_over', null);
     }
@@ -1684,14 +1773,8 @@ export class ArcadeAudio {
     }
 
     if (prev.phase !== 'matchEnd' && state.phase === 'matchEnd') {
-      const winner = state.matchWinner;
-      if (winner === 0 || winner === 1) {
-        let key: AnnouncerKey;
-        if (state.mode === 'local2p') {
-          key = winner === 0 ? 'p1_wins' : 'p2_wins';
-        } else {
-          key = winner === 0 ? 'you_win' : 'you_lose';
-        }
+      const key = resolveMatchEndAnnouncerKey(state.mode, state.matchWinner, localSlot);
+      if (key) {
         // Let the K.O. / Time Over call finish before the winner call.
         this.playAnnouncerVoice(key, null, true);
       }
@@ -1738,6 +1821,9 @@ export class ArcadeAudio {
         ) {
           this.playExBurst();
           playedExBurst = true;
+        } else if (f.fighterId === 'nyx' && f.currentMove === 'special2') {
+          // Blink wind-up cue; the cut itself sounds off with its slash trail
+          this.playDash(false);
         } else if (
           f.currentMove === 'special2' ||
           f.currentMove === 'specialDown' ||
@@ -1758,7 +1844,7 @@ export class ArcadeAudio {
         } else if (
           f.currentMove === 'specialFwd' ||
           f.currentMove === 'airSpecial1' ||
-          (f.currentMove === 'special1' && f.fighterId === 'raja')
+          (f.currentMove === 'special1' && (f.fighterId === 'raja' || f.fighterId === 'nyx'))
         ) {
           this.playKickWhoosh(true);
         } else if (f.currentMove !== 'super' && f.currentMove !== 'special1') {
@@ -2033,9 +2119,18 @@ export class ArcadeAudio {
     this.musicLoads.set(track, load);
   }
 
+  /** Decoded tracks take tens of megabytes each, so only the menu and the last two scenes stay. */
+  private releaseMusicExcept(...keep: MusicTrackId[]): void {
+    for (const [track, buf] of this.musicBuffers) {
+      if (!buf || track === 'menu' || track === this.musicPlayingTrack || keep.includes(track)) continue;
+      this.musicBuffers.delete(track);
+      this.musicLoads.delete(track);
+    }
+  }
+
   private targetMusicGain(): number {
     if (!this.bgmEnabled || !this.bgmPlaying) return 0;
-    return MUSIC_TRACK_GAIN * (this.ducked ? MUSIC_DUCK_FACTOR : 1);
+    return MUSIC_TRACK_GAIN * this.musicVolume * (this.ducked ? MUSIC_DUCK_FACTOR : 1);
   }
 
   private applyMusicGain(timeConstant = 0.05): void {
@@ -2050,7 +2145,7 @@ export class ArcadeAudio {
         ? BGM_NORMAL_GAIN + (BGM_CLUTCH_GAIN - BGM_NORMAL_GAIN) * this.clutchIntensity
         : 0;
     this.bgmGain.gain.setTargetAtTime(
-      base * (this.ducked ? MUSIC_DUCK_FACTOR : 1),
+      base * this.musicVolume * (this.ducked ? MUSIC_DUCK_FACTOR : 1),
       this.ctx.currentTime,
       timeConstant,
     );
@@ -2070,21 +2165,23 @@ export class ArcadeAudio {
 
   /**
    * Decides between recorded track and the built-in synth fallback.
-   * Recorded tracks that are missing fall back to the synth during matches (menu stays quiet).
+   * A missing stage track falls back to another recorded one, then to the synth (menu stays quiet).
    */
   private refreshMusicPlayback(): void {
     if (!this.ctx) return;
     const scene = this.musicScene;
-    this.ensureMusicLoaded(scene);
+    // A null buffer means the file was tried and could not be loaded.
+    const track = resolveMusicTrack(scene, (t) => this.musicBuffers.get(t) === null);
+    if (track) this.ensureMusicLoaded(track);
 
     const wantAudio = this.bgmEnabled && this.bgmPlaying && this.unlocked;
-    const haveTrack = this.musicTrackAvailable(scene);
+    const haveTrack = track !== null && this.musicTrackAvailable(track);
 
     if (wantAudio && haveTrack) {
       this.stopScheduler();
-      if (this.musicPlayingTrack !== scene) {
+      if (this.musicPlayingTrack !== track) {
         this.stopMusicTrack();
-        const buf = this.musicBuffers.get(scene);
+        const buf = this.musicBuffers.get(track);
         if (buf && this.musicGain) {
           const src = this.ctx.createBufferSource();
           src.buffer = buf;
@@ -2092,7 +2189,7 @@ export class ArcadeAudio {
           src.connect(this.musicGain);
           src.start(0);
           this.musicSource = src;
-          this.musicPlayingTrack = scene;
+          this.musicPlayingTrack = track;
         }
       }
       this.applyMusicGain();
@@ -2100,7 +2197,7 @@ export class ArcadeAudio {
     }
 
     // No recorded track (missing or still loading): stop any recorded music.
-    if (this.musicPlayingTrack !== null && (!haveTrack || this.musicPlayingTrack !== scene || !wantAudio)) {
+    if (this.musicPlayingTrack !== null && (!haveTrack || this.musicPlayingTrack !== track || !wantAudio)) {
       this.stopMusicTrack();
     }
     this.applyMusicGain();

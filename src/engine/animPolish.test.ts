@@ -61,9 +61,9 @@ describe('animPolish', () => {
       const late = computeWakeupTransform(2, 8);
       const done = computeWakeupTransform(0, 8);
 
-      expect(early.scaleY).toBeLessThan(0.82);
+      expect(early.scaleY).toBeLessThan(0.98);
       expect(early.offsetY).toBeGreaterThan(5);
-      expect(late.scaleY).toBeGreaterThan(0.95);
+      expect(late.scaleY).toBeGreaterThan(0.99);
       expect(done).toEqual({ offsetY: 0, scaleX: 1, scaleY: 1, skewX: 0 });
     });
 
@@ -89,8 +89,8 @@ describe('animPolish', () => {
       const bounce = computeKnockdownSettleTransform(3, 8);
       const flat = computeKnockdownSettleTransform(0, 8);
 
-      expect(slam.scaleY).toBeLessThan(0.9);
-      expect(slam.scaleX).toBeGreaterThan(1.1);
+      expect(slam.scaleY).toBeLessThan(0.98);
+      expect(slam.scaleX).toBeGreaterThan(1.02);
       expect(bounce.offsetY).toBeLessThan(0);
       expect(flat).toEqual({ offsetY: 0, scaleX: 1, scaleY: 1 });
     });
@@ -99,8 +99,8 @@ describe('animPolish', () => {
       const rise = computeCrouchExitTransform(4, 4);
       const done = computeCrouchExitTransform(0, 4);
 
-      expect(rise.scaleY).toBeGreaterThan(1.04);
-      expect(rise.scaleX).toBeLessThan(0.97);
+      expect(rise.scaleY).toBeGreaterThan(1.02);
+      expect(rise.scaleX).toBeLessThan(0.98);
       expect(done).toEqual({ scaleX: 1, scaleY: 1 });
     });
 
@@ -141,7 +141,7 @@ describe('animPolish', () => {
       const thrownB = computeSpecialStatePose('thrown', 2, 11);
       const tech = computeSpecialStatePose('throwTech', 1, 10);
 
-      expect(parry.scaleX).toBeGreaterThan(1.05);
+      expect(parry.scaleX).toBeGreaterThan(1.02);
       expect(throwReach.offsetX).toBeGreaterThan(6);
       expect(thrownA.offsetX).toBe(-thrownB.offsetX);
       expect(tech.offsetX).toBeLessThan(-5);
@@ -195,7 +195,7 @@ describe('animPolish', () => {
   });
 
   describe('STAGE_ATMOSPHERE_PROFILES', () => {
-    it('covers all 10 stages with valid reflection tints and particle modes', () => {
+    it('covers all 10 stages with valid reflection tints, directional key lighting, and particle modes', () => {
       expect(STAGE_ORDER.length).toBe(10);
       for (const stageId of STAGE_ORDER) {
         const profile = getStageAtmosphereProfile(stageId);
@@ -204,6 +204,11 @@ describe('animPolish', () => {
         expect(profile.reflectionBaseAlpha).toBeGreaterThan(0.1);
         expect(profile.reflectionBaseAlpha).toBeLessThan(0.3);
         expect(profile.groundBounceAlpha).toBeGreaterThan(0.1);
+        expect([-1, 0, 1]).toContain(profile.keyLightDirX);
+        expect(profile.rimColor.startsWith('#')).toBe(true);
+        expect(profile.rimAlpha).toBeGreaterThanOrEqual(0.16);
+        expect(profile.rimAlpha).toBeLessThanOrEqual(0.28);
+        expect(profile.shadeTint.startsWith('#')).toBe(true);
       }
     });
   });

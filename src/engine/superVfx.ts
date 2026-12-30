@@ -1235,17 +1235,37 @@ function gaiusFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperC
 }
 
 // ---------------------------------------------------------------------------
-// 4. NYX — ORBITAL SINGULARITY
+// 4. NYX: STARFALL REQUIEM
 // ---------------------------------------------------------------------------
 
-const NYX_RX = 170;
-const NYX_RY = -132;
+/** Orbit radius of the starblade shards: wide through the flurry, pulled in for the finisher. */
+function nyxShardRadius(sf: SuperAnimFrame): number {
+  if (sf.timeline < 9) return 60 + 50 * easeOut(rangeT(sf, 0, 9));
+  if (sf.timeline < 31) return 110;
+  return 110 * (1 - easeOut(rangeT(sf, 31, 36))) + 8;
+}
 
-function nyxRiftOpen(sf: SuperAnimFrame): number {
-  if (sf.timeline < 0) return 0;
-  if (sf.timeline < 7) return easeOut(rangeT(sf, 0, 7));
-  if (sf.timeline < 24) return 1;
-  return 1 - rangeT(sf, 24, 30);
+/** Half of the shard orbit: the far side draws behind the body, the near side in front. */
+function nyxShards(
+  ctx: CanvasRenderingContext2D,
+  sf: SuperAnimFrame,
+  c: SuperChoreography,
+  front: boolean,
+): void {
+  if (!inRange(sf, 0, 36)) return;
+  const p = c.palette;
+  const radius = nyxShardRadius(sf);
+  const n = c.vfx.ringCount;
+  for (let i = 0; i < n; i++) {
+    const ang = sf.spin * 1.6 + (i * TAU) / n;
+    const sn = Math.sin(ang);
+    if (front ? sn < 0 : sn >= 0) continue;
+    const px = sf.offsetX + Math.cos(ang) * radius;
+    const py = sf.offsetY - 116 + sn * radius * 0.36;
+    const tilt = -Math.PI / 2 + Math.cos(ang) * 0.5;
+    fillDiamond(ctx, px, py, 36, 10, tilt, i % 2 === 0 ? p.primary : p.secondary, 0.8);
+    fillDiamond(ctx, px, py, 22, 4, tilt, p.hot, 0.95);
+  }
 }
 
 function nyxBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
@@ -1323,124 +1343,95 @@ function nyxBack(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChor
     }
   }
 
-  // Swirling dark-matter void rift.
-  const open = nyxRiftOpen(sf);
-  if (open > 0.02) {
-    const H = 130 * open;
-    const W = 46 * open;
-    const wob = Math.sin(t * 0.7) * 6 * open;
-    ctx.globalCompositeOperation = 'source-over';
-    if (alpha(ctx, 0.95)) {
-      ctx.fillStyle = p.shadow;
-      ctx.beginPath();
-      ctx.moveTo(NYX_RX, NYX_RY - H);
-      ctx.quadraticCurveTo(NYX_RX + W + wob, NYX_RY, NYX_RX, NYX_RY + H);
-      ctx.quadraticCurveTo(NYX_RX - W + wob, NYX_RY, NYX_RX, NYX_RY - H);
-      ctx.fill();
-    }
-    ctx.globalCompositeOperation = 'lighter';
-    if (alpha(ctx, 0.9)) {
-      ctx.lineWidth = 5;
-      ctx.strokeStyle = p.primary;
-      ctx.beginPath();
-      ctx.moveTo(NYX_RX, NYX_RY - H);
-      ctx.quadraticCurveTo(NYX_RX + W + wob, NYX_RY, NYX_RX, NYX_RY + H);
-      ctx.quadraticCurveTo(NYX_RX - W + wob, NYX_RY, NYX_RX, NYX_RY - H);
-      ctx.stroke();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = p.secondary;
-      ctx.stroke();
-    }
-    for (let r = 0; r < 3; r++) {
-      const rx = (80 + r * 34) * open;
-      const a0 = sf.spin * (1.5 + r * 0.4);
-      strokeEllipse(ctx, NYX_RX, NYX_RY, rx, rx * 0.34, -0.35 + r * 0.25, 3, r === 1 ? p.secondary : p.primary, 0.7 * open, a0, a0 + 4.2);
-    }
-  }
+  nyxShards(ctx, sf, c, false);
 
-  // Orbiting astral crystal blades converging on the rift.
-  if (inRange(sf, 0, 10)) {
-    const conv = sf.timeline < 7 ? 0 : easeOut(rangeT(sf, 7, 10));
-    const radius = 150 * (1 - conv) + 6;
-    for (let b = 0; b < c.vfx.ringCount; b++) {
-      const ang = sf.spin * 2 + (b * TAU) / c.vfx.ringCount;
-      const px = NYX_RX + Math.cos(ang) * radius;
-      const py = NYX_RY + Math.sin(ang) * radius * 0.7;
-      if (Math.sin(ang) >= 0) continue;
-      fillDiamond(ctx, px, py, 40, 11, ang + Math.PI, p.primary, 0.75);
-      fillDiamond(ctx, px, py, 26, 4, ang + Math.PI, p.hot, 0.9);
+  // Comet tails streaming behind the glide and flurry.
+  if (inRange(sf, 2, 44)) {
+    const k = sf.timeline < 36 ? 1 : 1 - rangeT(sf, 36, 44);
+    for (let i = 0; i < 5; i++) {
+      const y = sf.offsetY - 48 - i * 32;
+      const len = 90 + hash(i + Math.floor(t / 2) * 5) * 90;
+      fillRibbon(ctx, bx - len, y + 10, bx + 16, y, 4, 10 - i * 5, i % 2 === 0 ? p.primary : p.secondary, 0.55 * k);
     }
   }
 }
 
 function nyxFront(ctx: CanvasRenderingContext2D, sf: SuperAnimFrame, c: SuperChoreography): void {
   const p = c.palette;
-  const t = tt(sf);
+  nyxShards(ctx, sf, c, true);
 
-  // Front half of the crystal blade orbit.
-  if (inRange(sf, 0, 10)) {
-    const conv = sf.timeline < 7 ? 0 : easeOut(rangeT(sf, 7, 10));
-    const radius = 150 * (1 - conv) + 6;
-    for (let b = 0; b < c.vfx.ringCount; b++) {
-      const ang = sf.spin * 2 + (b * TAU) / c.vfx.ringCount;
-      if (Math.sin(ang) < 0) continue;
-      const px = NYX_RX + Math.cos(ang) * radius;
-      const py = NYX_RY + Math.sin(ang) * radius * 0.7;
-      fillDiamond(ctx, px, py, 44, 12, ang + Math.PI, p.secondary, 0.8);
-      fillDiamond(ctx, px, py, 28, 4, ang + Math.PI, p.hot, 0.95);
+  // One sweeping starblade crescent per strike, alternating down and up cuts.
+  const last = c.strikes.length - 1;
+  for (let i = 0; i <= last; i++) {
+    const age = strikeAge(sf, i);
+    if (age < 0) continue;
+    const st = c.strikes[i];
+    const u = (age + 1) / st.life;
+    const fade = 1 - age / st.life;
+    const big = i === last;
+    const from = st.angle - st.side * (big ? 1.7 : 1.35);
+    const to = from + st.side * (big ? 3.1 : 2.6) * easeOut(u * 1.5);
+    const a0 = Math.min(from, to);
+    const a1 = Math.max(from, to);
+    const thick = (big ? 58 : 34) * (0.5 + 0.5 * fade);
+    fillCrescent(ctx, st.x, st.y, st.reach, thick, a0, a1, p.primary, 0.6 * fade);
+    fillCrescent(ctx, st.x, st.y, st.reach * 0.98, thick * 0.6, a0, a1, p.secondary, 0.85 * fade);
+    fillCrescent(ctx, st.x, st.y, st.reach * 0.96, thick * 0.26, a0, a1, p.hot, fade);
+    // Star riding the blade tip.
+    const tx = st.x + Math.cos(to) * st.reach * 0.95;
+    const ty = st.y + Math.sin(to) * st.reach * 0.95;
+    fillStar(ctx, tx, ty, 4, (big ? 64 : 34) * fade + 6, 4, 0, p.hot, 0.95 * fade);
+    // Constellation line joining the cut's stars.
+    if (alpha(ctx, 0.7 * fade)) {
+      ctx.strokeStyle = p.hot;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let k = 0; k < 5; k++) {
+        const ang = a0 + ((a1 - a0) * k) / 4;
+        const r = st.reach * (0.72 + hash(i * 9 + k) * 0.36);
+        const px = st.x + Math.cos(ang) * r;
+        const py = st.y + Math.sin(ang) * r;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
     }
-    if (conv > 0.6) fillStar(ctx, NYX_RX, NYX_RY, 6, 60 * conv, 6, sf.spin, p.hot, 0.9);
+    for (let k = 0; k < 5; k++) {
+      const ang = a0 + ((a1 - a0) * k) / 4;
+      const r = st.reach * (0.72 + hash(i * 9 + k) * 0.36);
+      fillStar(ctx, st.x + Math.cos(ang) * r, st.y + Math.sin(ang) * r, 2, 11 * fade + 3, 4, 0, k % 2 === 0 ? p.hot : p.accent, 0.95 * fade);
+    }
   }
 
-  // Colossal dimensional singularity beam.
-  if (inRange(sf, 9, 24)) {
-    const u = rangeT(sf, 9, 24);
-    const grow = easeOut(clamp01((sf.timeline - 9 + 1) / 3));
-    const tail = sf.timeline >= 21 ? 1 - rangeT(sf, 21, 24) : 1;
-    const pulse = 0.9 + 0.1 * Math.sin(t * 1.6);
-    const k = grow * tail;
-    const ox = sf.offsetX + 46;
-    const oy = sf.offsetY - 134;
-    const L = c.vfx.reach * grow;
-    const W = 96 * k * pulse;
-    if (alpha(ctx, 0.3 * k)) {
-      ctx.fillStyle = p.primary;
-      ctx.fillRect(ox, oy - W * 0.5, L, W);
-    }
-    if (alpha(ctx, 0.55 * k)) {
-      ctx.fillStyle = p.secondary;
-      ctx.fillRect(ox, oy - W * 0.3, L, W * 0.6);
-    }
-    if (alpha(ctx, 0.95 * k)) {
-      ctx.fillStyle = p.hot;
-      ctx.fillRect(ox, oy - W * 0.11, L, W * 0.22);
-    }
-    fillDisc(ctx, ox, oy, W * 0.62, p.primary, 0.5 * k);
-    fillDisc(ctx, ox, oy, W * 0.34, p.hot, 0.9 * k);
-    // Starlight rings scrolling down the beam.
-    for (let r = 0; r < 6; r++) {
-      const rx = ox + ((t * 34 + r * 90) % Math.max(1, L));
-      strokeEllipse(ctx, rx, oy, 9, W * 0.75, 0, 3, r % 2 === 0 ? p.hot : p.secondary, 0.75 * k);
-    }
-    for (let s = 0; s < 10; s++) {
-      const sx = ox + hash(s + Math.floor(t / 2) * 3) * L;
-      const sy = oy + (hash(s + 50 + Math.floor(t / 2)) - 0.5) * W * 1.6;
-      fillStar(ctx, sx, sy, 1.5, 8, 4, 0, p.hot, 0.9 * k);
-    }
-    fillStar(ctx, ox + L, oy, 12, 50 * k + 10, 8, sf.spin * 2, p.hot, 0.7 * k * (1 - u * 0.5));
+  // Zenith coil: starlight gathers on the blade hand, a clear tell before the last cut.
+  if (inRange(sf, 31, 36)) {
+    const k = rangeT(sf, 30, 36);
+    const hx = sf.offsetX + 46;
+    const hy = sf.offsetY - 150;
+    strokeRing(ctx, hx, hy, 90 * (1 - k) + 14, 4, p.secondary, 0.9 * k);
+    fillStar(ctx, hx, hy, 6, 30 + 56 * k, 4, 0, p.hot, 0.95 * k);
+    radialLines(ctx, hx, hy, 14, 30 + 60 * (1 - k), 120 * (1 - k * 0.4), sf.spin, 2, p.primary, 0.7 * k, 41);
   }
 
-  // Collapsing supernova shock-ring.
+  // Supernova on the final cut, with stars raining onto the point of impact.
   if (sf.burstActive) {
     const b = sf.burst;
     const fade = 1 - b;
     const R = burstR(c);
-    strokeRing(ctx, NYX_RX, NYX_RY, R * (1 - b) * (1 - b) + 6, 8 * fade + 2, p.hot, fade);
-    strokeRing(ctx, NYX_RX, NYX_RY, R * 1.5 * easeOut(b), 14 * fade + 2, p.primary, 0.85 * fade);
-    strokeRing(ctx, NYX_RX, NYX_RY, R * 1.2 * easeOut(b), 5, p.secondary, 0.85 * fade);
-    fillStar(ctx, NYX_RX, NYX_RY, 10, R * (0.4 + 0.9 * b), 8, sf.spin, p.hot, 0.75 * fade);
-    if (b < 0.3) fillDisc(ctx, NYX_RX, NYX_RY, R * 0.5, p.hot, 0.6 * (1 - b / 0.3));
-    radialDebris(ctx, NYX_RX, NYX_RY, pc(c.vfx.particleCount), R * 1.6 * easeOut(b), 0, 0, 5, p.hot, p.secondary, 0.9 * fade, 91);
+    const ix = c.vfx.impactX;
+    const iy = c.vfx.impactY;
+    strokeRing(ctx, ix, iy, R * easeOut(b), 14 * fade + 2, p.primary, 0.85 * fade);
+    strokeRing(ctx, ix, iy, R * 0.76 * easeOut(b), 5, p.secondary, 0.85 * fade);
+    fillStar(ctx, ix, iy, 10, R * (0.35 + 0.6 * b), 8, sf.spin, p.hot, 0.75 * fade);
+    for (let i = 0; i < 9; i++) {
+      const sx = ix + (hash(i + 3) - 0.5) * R * 1.3;
+      const drop = clamp01(b * 1.7 - hash(i + 21) * 0.5);
+      if (drop <= 0) continue;
+      const sy = -330 + 326 * drop;
+      fillRibbon(ctx, sx + 46, sy - 120, sx, sy, 5, 0, i % 2 === 0 ? p.secondary : p.primary, 0.8 * fade);
+      fillStar(ctx, sx, sy, 3, 15, 4, 0, p.hot, 0.95 * fade);
+    }
+    radialDebris(ctx, ix, iy, pc(c.vfx.particleCount), R * 1.1 * easeOut(b), 0, 0, 5, p.hot, p.secondary, 0.9 * fade, 91);
   }
 }
 
@@ -2951,7 +2942,7 @@ function nyxSupernovaWave(
   const fade = 1 - u;
   const cx = wx(sf, scene, c.vfx.impactX);
   const cy = scene.fighterY + c.vfx.impactY;
-  const R = scene.boundsWidth * 0.7 * easeOut(u) * finisherMul;
+  const R = scene.boundsWidth * 0.45 * easeOut(u) * finisherMul;
   strokeRing(ctx, cx, cy, R, 26 * fade + 2, p.primary, 0.85 * fade);
   strokeRing(ctx, cx, cy, R * 0.82, 10 * fade + 1, p.hot, 0.9 * fade);
   strokeEllipse(ctx, cx, cy, R * 1.1, R * 0.28, -0.1, 6 * fade + 1, p.secondary, 0.8 * fade);

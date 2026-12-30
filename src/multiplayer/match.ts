@@ -2,16 +2,51 @@
 // simulation, show results and handle rematch / disconnects. Rendering uses the offline fight view via OnlineHost.
 
 import { createGameState } from '../engine/combat';
-import { getFighterDef, ROSTER_ORDER } from '../engine/fighters';
+import { getFighterDef } from '../engine/fighters';
+import type { GamepadMenuAction } from '../engine/input';
 import { STAGE_LIST } from '../engine/stages';
 import { createEmptyInput, type FighterId, type GameState, type StageId } from '../engine/types';
 import { Conn } from './conn';
 import type { OnlineHost } from './host';
 import { hashSimState, LockstepSync, type SyncOut } from './shared/lockstep';
 import {
-  encode, packInput, unpackInput, type MatchServerMsg, type Slot,
+  encode, packInput, unpackInput, type FinalReason, type MatchServerMsg, type Slot,
 } from './shared/protocol';
-import { esc } from './ui';
+import { isOnlineFighter, ONLINE_FIGHTERS } from './shared/roster';
+import { esc, OnlineGamepadNav } from './ui';
+
+export interface OnlineResultDisplay {
+  title: 'YOU WIN' | 'YOU LOSE' | 'NO CONTEST';
+  sub: string;
+  outcome: 'win' | 'lose' | 'void';
+}
+
+export function formatOnlineResult(
+  winner: Slot | -1,
+  localSlot: Slot,
+  reason: FinalReason,
+): OnlineResultDisplay {
+  if (winner === -1) {
+    return {
+      title: 'NO CONTEST',
+      sub: 'The game could not be verified, so it does not count.',
+      outcome: 'void',
+    };
+  }
+  const won = winner === localSlot;
+  if (won) {
+    return {
+      title: 'YOU WIN',
+      sub: reason === 'forfeit' ? 'Your opponent forfeited.' : 'You win the match!',
+      outcome: 'win',
+    };
+  }
+  return {
+    title: 'YOU LOSE',
+    sub: reason === 'forfeit' ? 'You forfeited.' : 'Your opponent wins the match.',
+    outcome: 'lose',
+  };
+}
 
 export interface MatchedInfo {
   room: string; ticket: string; slot: Slot; friend: boolean;
@@ -56,12 +91,14 @@ export class OnlineMatch {
   private leaveConfirm = false;
   private closing = false;
   private gameNo = 1;
+  private view: 'status' | 'select' | 'fight' | 'results' = 'status';
+  private gpNav = new OnlineGamepadNav();
 
   constructor(private readonly o: MatchOptions) {
     this.slot = o.matched.slot;
     let saved: string | null = null;
     try { saved = localStorage.getItem(LAST_FIGHTER_KEY); } catch { /* ignore */ }
-    this.pickFighter = (ROSTER_ORDER as readonly string[]).includes(saved ?? '') ? (saved as FighterId) : 'kael';
+    this.pickFighter = isOnlineFighter(saved) ? (saved as FighterId) : 'kael';
     this.pickStage = STAGE_LIST[Math.floor(Math.random() * STAGE_LIST.length)].id;
   }
 
@@ -75,6 +112,7 @@ export class OnlineMatch {
     const conn = new Conn(`${this.o.wsBase}/ws/match/${this.o.matched.room}`, {
       onMessage: (m) => this.onMessage(m as unknown as Msg),
       onClose: () => this.onClosed(conn),
+      pingIntervalMs: 3000,
     });
     this.conn = conn;
     try {
@@ -174,12 +212,15 @@ export class OnlineMatch {
   private showSelect(): void {
     this.locked = false;
     this.oppLocked = false;
+    this.view = 'select';
+    this.gpNav.reset(this.pickFighter);
     this.startTimer(30_000);
     this.renderSelect();
   }
 
   private renderSelect(): void {
-    const fighters = ROSTER_ORDER.map((id) => {
+    this.view = 'select';
+    const fighters = ONLINE_FIGHTERS.map((id) => {
       const d = getFighterDef(id);
       return `<button class="nbo-tile ${id === this.pickFighter ? 'is-sel' : ''}" data-f="${id}" style="--acc:${d.accentColor}" ${this.locked ? 'disabled' : ''}>
         <span class="nbo-tile-name">${esc(d.name)}</span><span class="nbo-tile-sub">${esc(d.archetype)}</span></button>`;
@@ -198,13 +239,14 @@ export class OnlineMatch {
           <button class="nbo-btn nbo-primary" id="nbo-lock" ${this.locked ? 'disabled' : ''}>${this.locked ? 'LOCKED IN · WAITING…' : 'LOCK IN'}</button>
         </div>
         <p class="nbo-note">${this.oppLocked ? 'Opponent is locked in.' : 'Opponent is choosing…'} Unchosen picks are random when time runs out.</p>
-        <div class="nbo-row"><button class="nbo-btn nbo-ghost" id="nbo-leave">LEAVE MATCH</button></div>
+        <div class="nbo-row"><button class="nbo-btn nbo-ghost" id="nbo-leave" data-gp-back>LEAVE MATCH</button></div>
       </div></div>`;
     this.o.ui.querySelectorAll<HTMLElement>('[data-f]').forEach((b) => b.addEventListener('click', () => { this.pickFighter = b.dataset.f as FighterId; this.renderSelect(); }));
     this.o.ui.querySelectorAll<HTMLElement>('[data-s]').forEach((b) => b.addEventListener('click', () => { this.pickStage = b.dataset.s as StageId; this.renderSelect(); }));
     this.o.ui.querySelector('#nbo-lock')?.addEventListener('click', () => this.lockIn());
     this.o.ui.querySelector('#nbo-leave')?.addEventListener('click', () => this.leaveNow());
     this.tickTimer();
+    this.gpNav.syncFocus(this.o.ui);
   }
 
   private lockIn(): void {
@@ -224,8 +266,9 @@ export class OnlineMatch {
     this.desyncSent = false;
     this.rematchMine = false;
     this.rematchOpp = false;
-    this.fightActive = false;
+    this.fightActive = true;
     this.leaveConfirm = false;
+    this.view = 'fight';
     this.sync = new LockstepSync(this.slot);
     const [f0, f1] = m.fighters as [FighterId, FighterId];
     this.state = createGameState(f0, f1, { mode: 'local2p', stageId: m.stage as StageId, skipIntro: false });
@@ -236,30 +279,9 @@ export class OnlineMatch {
       tags,
       tick: () => this.tick(),
       onEscape: () => this.toggleLeaveConfirm(),
+      getPingMs: () => this.conn?.pingMs ?? null,
     });
     this.renderFightUi();
-    this.runCountdown(m.countdownMs);
-  }
-
-  private runCountdown(ms: number): void {
-    const end = performance.now() + ms;
-    const el = () => this.o.ui.querySelector<HTMLElement>('#nbo-count');
-    const step = () => {
-      if (this.disposed || this.fightActive) return;
-      const left = end - performance.now();
-      const c = el();
-      if (left <= 0) {
-        this.fightActive = true;
-        if (c) c.textContent = '';
-        return;
-      }
-      if (c) {
-        const n = Math.ceil(left / 1000 / (ms / 3000));
-        c.textContent = n >= 1 ? String(Math.min(3, n)) : 'FIGHT!';
-      }
-      setTimeout(step, 80);
-    };
-    step();
   }
 
   private tick(): void {
@@ -320,24 +342,29 @@ export class OnlineMatch {
       if (!st || st.phase !== 'matchEnd') return;
       if (!this.finalShownAt) {
         this.finalShownAt = -performance.now();
-        setTimeout(() => { this.finalShownAt = performance.now(); this.renderResults(); }, RESULT_DELAY_MS);
+        setTimeout(() => {
+          if (this.disposed) return;
+          this.finalShownAt = performance.now();
+          this.gpNav.reset('nbo-rematch');
+          this.renderResults();
+        }, RESULT_DELAY_MS);
       }
       return;
     }
     this.finalShownAt = performance.now();
+    this.gpNav.reset('nbo-rematch');
     this.renderResults();
   }
 
   private renderFightUi(): void {
     this.o.ui.innerHTML = `
       <div class="nbo-fight">
-        <div class="nbo-count" id="nbo-count"></div>
         <div class="nbo-banner" id="nbo-banner" hidden></div>
         <button class="nbo-leave" id="nbo-leave">✕ LEAVE</button>
         <div class="nbo-confirm" id="nbo-confirm" hidden>
           <div class="nbo-panel"><h2 class="nbo-h2">LEAVE MATCH?</h2>
           <p class="nbo-note">Leaving counts as a forfeit.</p>
-          <div class="nbo-row"><button class="nbo-btn nbo-danger" id="nbo-yes">FORFEIT</button><button class="nbo-btn" id="nbo-no">KEEP FIGHTING</button></div></div>
+          <div class="nbo-row"><button class="nbo-btn nbo-danger" id="nbo-yes">FORFEIT</button><button class="nbo-btn" id="nbo-no" data-gp-back>KEEP FIGHTING</button></div></div>
         </div>
       </div>`;
     this.o.ui.querySelector('#nbo-leave')?.addEventListener('click', () => this.toggleLeaveConfirm());
@@ -349,30 +376,30 @@ export class OnlineMatch {
     if (this.finalShown()) return;
     this.leaveConfirm = force ?? !this.leaveConfirm;
     const c = this.o.ui.querySelector<HTMLElement>('#nbo-confirm');
-    if (c) c.hidden = !this.leaveConfirm;
+    if (c) {
+      c.hidden = !this.leaveConfirm;
+      if (this.leaveConfirm) {
+        this.gpNav.reset('nbo-no');
+        this.gpNav.syncFocus(c);
+      }
+    }
   }
 
   // ---------- results ----------
   private renderResults(): void {
     const f = this.finalMsg;
     if (!f) return;
-    const won = f.winner === this.slot;
-    const void_ = f.winner === -1;
-    const title = void_ ? 'NO CONTEST' : won ? 'VICTORY' : 'DEFEAT';
-    const sub = void_
-      ? 'The game could not be verified, so it does not count.'
-      : f.reason === 'forfeit'
-        ? won ? 'Your opponent forfeited.' : 'You forfeited.'
-        : won ? 'You win the match!' : 'Your opponent wins the match.';
+    this.view = 'results';
+    const res = formatOnlineResult(f.winner, this.slot, f.reason);
     const rematchLabel = this.rematchMine ? 'WAITING FOR OPPONENT…' : this.rematchOpp ? 'ACCEPT REMATCH' : 'REMATCH';
     this.o.ui.innerHTML = `
       <div class="nbo-screen nbo-results"><div class="nbo-panel">
-        <h1 class="nbo-title ${won ? 'win' : void_ ? '' : 'lose'}">${title}</h1>
-        <p class="nbo-sub">${esc(sub)}</p>
+        <h1 class="nbo-title ${res.outcome === 'win' ? 'win' : res.outcome === 'lose' ? 'lose' : ''}">${res.title}</h1>
+        <p class="nbo-sub">${esc(res.sub)}</p>
         <p class="nbo-note" id="nbo-rm-note">${this.rematchOpp && !this.rematchMine ? 'Opponent wants a rematch!' : ''} <span id="nbo-timer"></span></p>
         <div class="nbo-row">
           <button class="nbo-btn nbo-primary" id="nbo-rematch" ${this.rematchMine ? 'disabled' : ''}>${rematchLabel}</button>
-          <button class="nbo-btn" id="nbo-hub">BACK TO ONLINE</button>
+          <button class="nbo-btn" id="nbo-hub" data-gp-back>BACK TO ONLINE</button>
         </div>
       </div></div>`;
     this.o.ui.querySelector('#nbo-rematch')?.addEventListener('click', () => {
@@ -385,13 +412,63 @@ export class OnlineMatch {
       this.finish('');
     });
     this.tickTimer();
+    this.gpNav.syncFocus(this.o.ui);
   }
 
   // ---------- banner / status / timer ----------
   private renderStatus(text: string): void {
+    this.view = 'status';
+    this.gpNav.reset('nbo-leave');
     this.o.ui.innerHTML = `<div class="nbo-screen"><div class="nbo-panel"><div class="nbo-spinner"></div><h2 class="nbo-h2">${esc(text)}</h2>
-      <div class="nbo-row"><button class="nbo-btn nbo-ghost" id="nbo-leave">CANCEL</button></div></div></div>`;
+      <div class="nbo-row"><button class="nbo-btn nbo-ghost" id="nbo-leave" data-gp-back>CANCEL</button></div></div></div>`;
     this.o.ui.querySelector('#nbo-leave')?.addEventListener('click', () => this.leaveNow());
+    this.gpNav.syncFocus(this.o.ui);
+  }
+
+  handleGamepadAction(action: GamepadMenuAction): boolean {
+    if (this.disposed) return false;
+    if (this.view === 'fight') {
+      if (!this.leaveConfirm) {
+        if (action === 'start') {
+          this.o.host.audio.playUiSelect();
+          this.toggleLeaveConfirm(true);
+          return true;
+        }
+        return false;
+      }
+      const confirmEl = this.o.ui.querySelector<HTMLElement>('#nbo-confirm');
+      if (!confirmEl) return true;
+      if (action === 'back' || action === 'start') {
+        this.o.host.audio.playUiSelect();
+        this.toggleLeaveConfirm(false);
+        return true;
+      }
+      return this.gpNav.handleAction(confirmEl, action, {
+        onSelectSound: () => this.o.host.audio.playUiSelect(),
+      });
+    }
+
+    if (this.view === 'select') {
+      return this.gpNav.handleAction(this.o.ui, action, {
+        onSelectSound: () => this.o.host.audio.playUiSelect(),
+        onBack: () => {
+          this.o.host.audio.playUiSelect();
+          this.leaveNow();
+          return true;
+        },
+        onStart: () => {
+          if (!this.locked) {
+            this.o.host.audio.playUiConfirm();
+            this.lockIn();
+          }
+          return true;
+        },
+      });
+    }
+
+    return this.gpNav.handleAction(this.o.ui, action, {
+      onSelectSound: () => this.o.host.audio.playUiSelect(),
+    });
   }
   private setBanner(text: string): void {
     const b = this.o.ui.querySelector<HTMLElement>('#nbo-banner');

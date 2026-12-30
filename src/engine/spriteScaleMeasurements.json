@@ -1,0 +1,2018 @@
+{
+  "version": 1,
+  "description": "Independent raw head-and-torso body scale relative to each fighter idle stance, measured from public/sprites PNGs.",
+  "sheetSha256Prefix": {
+    "kael": {
+      "idle": "b523a8ee988ab7bf",
+      "walk": "3304f27ca46e6bfa",
+      "attacks": "10279cd5994753fc",
+      "specials": "293f6899eeaef523",
+      "reactions": "a49377235ff82b1e"
+    },
+    "yumi": {
+      "idle": "eed9fa464ef4b7d3",
+      "walk": "94a7a458130fa558",
+      "attacks": "d5c259413903c7a2",
+      "specials": "a5f8f10b2c93206a",
+      "reactions": "6bd3026efcd3f790"
+    },
+    "gaius": {
+      "idle": "80646df3c978cf03",
+      "walk": "fa41f4ca65c73cfd",
+      "attacks": "bfcc2832a22664e9",
+      "specials": "01581b54527334db",
+      "reactions": "a488bb65eb46da5a"
+    },
+    "nyx": {
+      "idle": "388081b5fbc9b34e",
+      "walk": "48d68ed4cf9db04b",
+      "attacks": "c63d3c7ddef3889a",
+      "specials": "28c573a682ab4128",
+      "reactions": "bda21273ac7afcb5"
+    },
+    "kage": {
+      "idle": "022c1fa9500a7416",
+      "walk": "f8e33cc8c6f175f2",
+      "attacks": "3ff2eb41acffb0ad",
+      "specials": "3234e8de0e7d290a",
+      "reactions": "c1c2d8bc852b7d14"
+    },
+    "raja": {
+      "idle": "7a4b77e11ef18446",
+      "walk": "44c6abdd87b643d3",
+      "attacks": "cc5f1a701d5c957d",
+      "specials": "9a4eb36d7c80963a",
+      "reactions": "efe8b37580402ed4"
+    },
+    "kurogane": {
+      "idle": "4507aa17c0456266",
+      "walk": "a6e5d4179f9ac643",
+      "attacks": "776b84a097681794",
+      "specials": "75297344b7e2e6d0",
+      "reactions": "36e2cdca48a350f2"
+    },
+    "volt": {
+      "idle": "1e587b52d4e09ec1",
+      "walk": "51d2e34a76998870",
+      "attacks": "e28329cfeb6b9645",
+      "specials": "24e879d820cb0bbc",
+      "reactions": "00284e3f29eb6cb2"
+    },
+    "hana": {
+      "idle": "2eae93161837b4e2",
+      "walk": "9bf22c85af47553a",
+      "attacks": "64dc5639cca20066",
+      "specials": "2e8dbca3bf171f2b",
+      "reactions": "e444d27b790284c2"
+    },
+    "rexx": {
+      "idle": "61db24cc20a14557",
+      "walk": "0b44ff850189145b",
+      "attacks": "d57b20a93a43be2b",
+      "specials": "feca70949f01bc64",
+      "reactions": "0e84d042d480c818"
+    }
+  },
+  "fighters": {
+    "kael": {
+      "idle[0]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9987,
+        "rawTorsoScale": 1.0176,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[1]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0018,
+        "rawTorsoScale": 0.987,
+        "rawTop": 34,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[2]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9997,
+        "rawTorsoScale": 1.0043,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[3]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9997,
+        "rawTorsoScale": 0.9911,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "walk[0]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9567,
+        "rawTorsoScale": 0.9361,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      },
+      "walk[1]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9567,
+        "rawTorsoScale": 0.929,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      },
+      "walk[2]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9607,
+        "rawTorsoScale": 0.9311,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      },
+      "walk[3]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9537,
+        "rawTorsoScale": 0.9351,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      },
+      "walk[4]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9627,
+        "rawTorsoScale": 0.9433,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      },
+      "walk[5]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9467,
+        "rawTorsoScale": 0.9453,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      },
+      "walk[6]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9557,
+        "rawTorsoScale": 0.9361,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      },
+      "walk[7]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9607,
+        "rawTorsoScale": 0.9361,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      },
+      "attacks[0]": {
+        "rawBodyScale": 0.943,
+        "rawHeadScale": 0.9357,
+        "rawTorsoScale": 0.9565,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[1]": {
+        "rawBodyScale": 0.923,
+        "rawHeadScale": 0.9307,
+        "rawTorsoScale": 0.9087,
+        "rawTop": 45,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[2]": {
+        "rawBodyScale": 0.8237,
+        "rawHeadScale": 0.8516,
+        "rawTorsoScale": 0.7398,
+        "rawTop": 43,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[3]": {
+        "rawBodyScale": 0.8909,
+        "rawHeadScale": 0.9087,
+        "rawTorsoScale": 0.8374,
+        "rawTop": 56,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[0]": {
+        "rawBodyScale": 0.8586,
+        "rawHeadScale": 0.8586,
+        "rawTorsoScale": 0.7489,
+        "rawTop": 53,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[1]": {
+        "rawBodyScale": 0.8071,
+        "rawHeadScale": 0.8146,
+        "rawTorsoScale": 0.7845,
+        "rawTop": 29,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[2]": {
+        "rawBodyScale": 0.8317,
+        "rawHeadScale": 0.8586,
+        "rawTorsoScale": 0.751,
+        "rawTop": 46,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[3]": {
+        "rawBodyScale": 0.8547,
+        "rawHeadScale": 0.8767,
+        "rawTorsoScale": 0.814,
+        "rawTop": 46,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "reactions[0]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 1.0588,
+        "rawTorsoScale": 0.9718,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      },
+      "reactions[1]": {
+        "rawBodyScale": 0.92,
+        "rawHeadScale": 0.8867,
+        "rawTorsoScale": 0.8802,
+        "rawTop": 42,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      },
+      "reactions[2]": {
+        "rawBodyScale": 0.94,
+        "rawHeadScale": 0.6835,
+        "rawTorsoScale": 0.6919,
+        "rawTop": 80,
+        "rawBottom": 111,
+        "method": "visual_landmark:prone_head_and_torso"
+      },
+      "reactions[3]": {
+        "rawBodyScale": 0.95,
+        "rawHeadScale": 0.9067,
+        "rawTorsoScale": 0.988,
+        "rawTop": 24,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso"
+      }
+    },
+    "yumi": {
+      "idle[0]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.004,
+        "rawTorsoScale": 1.0228,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[1]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.998,
+        "rawTorsoScale": 0.9818,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[2]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.997,
+        "rawTorsoScale": 1.0136,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[3]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.001,
+        "rawTorsoScale": 0.9818,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "walk[0]": {
+        "rawBodyScale": 0.9837,
+        "rawHeadScale": 0.982,
+        "rawTorsoScale": 0.989,
+        "rawTop": 41,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[1]": {
+        "rawBodyScale": 0.9806,
+        "rawHeadScale": 0.985,
+        "rawTorsoScale": 0.9675,
+        "rawTop": 42,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[2]": {
+        "rawBodyScale": 1.0036,
+        "rawHeadScale": 1.004,
+        "rawTorsoScale": 1.0023,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[3]": {
+        "rawBodyScale": 1.0731,
+        "rawHeadScale": 1.019,
+        "rawTorsoScale": 1.0432,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "auto_head_stride_height"
+      },
+      "walk[4]": {
+        "rawBodyScale": 0.9975,
+        "rawHeadScale": 1.001,
+        "rawTorsoScale": 0.987,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[5]": {
+        "rawBodyScale": 1.0088,
+        "rawHeadScale": 1.011,
+        "rawTorsoScale": 1.0023,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[6]": {
+        "rawBodyScale": 0.9991,
+        "rawHeadScale": 0.998,
+        "rawTorsoScale": 1.0023,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[7]": {
+        "rawBodyScale": 1.0762,
+        "rawHeadScale": 1.014,
+        "rawTorsoScale": 1.0176,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "auto_head_stride_height"
+      },
+      "attacks[0]": {
+        "rawBodyScale": 0.8536,
+        "rawHeadScale": 0.8517,
+        "rawTorsoScale": 0.8591,
+        "rawTop": 50,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[1]": {
+        "rawBodyScale": 0.8287,
+        "rawHeadScale": 0.8287,
+        "rawTorsoScale": 0.766,
+        "rawTop": 55,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[2]": {
+        "rawBodyScale": 0.7538,
+        "rawHeadScale": 0.7695,
+        "rawTorsoScale": 0.7067,
+        "rawTop": 50,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[3]": {
+        "rawBodyScale": 0.7985,
+        "rawHeadScale": 0.8056,
+        "rawTorsoScale": 0.7773,
+        "rawTop": 63,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[0]": {
+        "rawBodyScale": 0.7976,
+        "rawHeadScale": 0.7976,
+        "rawTorsoScale": 0.7977,
+        "rawTop": 59,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[1]": {
+        "rawBodyScale": 0.782,
+        "rawHeadScale": 0.7836,
+        "rawTorsoScale": 0.7773,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[2]": {
+        "rawBodyScale": 0.7969,
+        "rawHeadScale": 0.7986,
+        "rawTorsoScale": 0.7916,
+        "rawTop": 53,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[3]": {
+        "rawBodyScale": 0.8214,
+        "rawHeadScale": 0.8176,
+        "rawTorsoScale": 0.8325,
+        "rawTop": 47,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "reactions[0]": {
+        "rawBodyScale": 0.9608,
+        "rawHeadScale": 0.9609,
+        "rawTorsoScale": 0.9604,
+        "rawTop": 31,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "reactions[1]": {
+        "rawBodyScale": 0.9609,
+        "rawHeadScale": 0.9609,
+        "rawTorsoScale": 0.8949,
+        "rawTop": 55,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "reactions[2]": {
+        "rawBodyScale": 0.92,
+        "rawHeadScale": 0.7675,
+        "rawTorsoScale": 0.7527,
+        "rawTop": 90,
+        "rawBottom": 111,
+        "method": "visual_landmark:prone_head_and_torso"
+      },
+      "reactions[3]": {
+        "rawBodyScale": 0.9705,
+        "rawHeadScale": 0.9599,
+        "rawTorsoScale": 1.0023,
+        "rawTop": 36,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      }
+    },
+    "gaius": {
+      "idle[0]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0085,
+        "rawTorsoScale": 1.0243,
+        "rawTop": 23,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[1]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0025,
+        "rawTorsoScale": 0.9956,
+        "rawTop": 24,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[2]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9835,
+        "rawTorsoScale": 0.9967,
+        "rawTop": 27,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[3]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0055,
+        "rawTorsoScale": 0.9834,
+        "rawTop": 25,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "walk[0]": {
+        "rawBodyScale": 1.0456,
+        "rawHeadScale": 1.0456,
+        "rawTorsoScale": 1.0858,
+        "rawTop": 24,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[1]": {
+        "rawBodyScale": 1.0566,
+        "rawHeadScale": 1.0566,
+        "rawTorsoScale": 1.0878,
+        "rawTop": 23,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[2]": {
+        "rawBodyScale": 1.0456,
+        "rawHeadScale": 1.0456,
+        "rawTorsoScale": 1.0755,
+        "rawTop": 23,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[3]": {
+        "rawBodyScale": 1.0607,
+        "rawHeadScale": 1.0607,
+        "rawTorsoScale": 1.0878,
+        "rawTop": 21,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[4]": {
+        "rawBodyScale": 1.0481,
+        "rawHeadScale": 1.0376,
+        "rawTorsoScale": 1.0796,
+        "rawTop": 23,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[5]": {
+        "rawBodyScale": 1.0375,
+        "rawHeadScale": 1.0286,
+        "rawTorsoScale": 1.0643,
+        "rawTop": 23,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[6]": {
+        "rawBodyScale": 1.0466,
+        "rawHeadScale": 1.0336,
+        "rawTorsoScale": 1.0858,
+        "rawTop": 23,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[7]": {
+        "rawBodyScale": 1.0316,
+        "rawHeadScale": 1.0316,
+        "rawTorsoScale": 1.0725,
+        "rawTop": 22,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[0]": {
+        "rawBodyScale": 0.9,
+        "rawHeadScale": 0.9764,
+        "rawTorsoScale": 0.8727,
+        "rawTop": 38,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_and_head"
+      },
+      "attacks[1]": {
+        "rawBodyScale": 0.89,
+        "rawHeadScale": 0.9333,
+        "rawTorsoScale": 0.8092,
+        "rawTop": 41,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_and_head"
+      },
+      "attacks[2]": {
+        "rawBodyScale": 0.87,
+        "rawHeadScale": 0.8782,
+        "rawTorsoScale": 0.7293,
+        "rawTop": 43,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_and_head"
+      },
+      "attacks[3]": {
+        "rawBodyScale": 0.9,
+        "rawHeadScale": 0.9183,
+        "rawTorsoScale": 0.758,
+        "rawTop": 60,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_and_head"
+      },
+      "specials[0]": {
+        "rawBodyScale": 0.9,
+        "rawHeadScale": 0.9724,
+        "rawTorsoScale": 0.7211,
+        "rawTop": 41,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_and_head"
+      },
+      "specials[1]": {
+        "rawBodyScale": 0.92,
+        "rawHeadScale": 1.0085,
+        "rawTorsoScale": 0.6965,
+        "rawTop": 38,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_and_head"
+      },
+      "specials[2]": {
+        "rawBodyScale": 0.92,
+        "rawHeadScale": 0.9865,
+        "rawTorsoScale": 0.7068,
+        "rawTop": 30,
+        "rawBottom": 101,
+        "method": "visual_landmark:torso_and_head"
+      },
+      "specials[3]": {
+        "rawBodyScale": 0.91,
+        "rawHeadScale": 0.9474,
+        "rawTorsoScale": 0.9014,
+        "rawTop": 26,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_and_head"
+      },
+      "reactions[0]": {
+        "rawBodyScale": 0.93,
+        "rawHeadScale": 0.8602,
+        "rawTorsoScale": 0.8461,
+        "rawTop": 31,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_and_head"
+      },
+      "reactions[1]": {
+        "rawBodyScale": 0.92,
+        "rawHeadScale": 0.799,
+        "rawTorsoScale": 0.9157,
+        "rawTop": 34,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_and_head"
+      },
+      "reactions[2]": {
+        "rawBodyScale": 0.93,
+        "rawHeadScale": 0.7128,
+        "rawTorsoScale": 0.7846,
+        "rawTop": 80,
+        "rawBottom": 111,
+        "method": "visual_landmark:prone_torso_and_head"
+      },
+      "reactions[3]": {
+        "rawBodyScale": 0.9684,
+        "rawHeadScale": 0.9684,
+        "rawTorsoScale": 0.9875,
+        "rawTop": 3,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      }
+    },
+    "nyx": {
+      "idle[0]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0339,
+        "rawTorsoScale": 1.0204,
+        "rawTop": 28,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[1]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.007,
+        "rawTorsoScale": 1.0,
+        "rawTop": 30,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[2]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9625,
+        "rawTorsoScale": 1.0,
+        "rawTop": 28,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[3]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9966,
+        "rawTorsoScale": 0.9796,
+        "rawTop": 29,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "walk[0]": {
+        "rawBodyScale": 1.0701,
+        "rawHeadScale": 1.0638,
+        "rawTorsoScale": 1.0816,
+        "rawTop": 29,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[1]": {
+        "rawBodyScale": 1.0714,
+        "rawHeadScale": 1.0659,
+        "rawTorsoScale": 1.0816,
+        "rawTop": 29,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[2]": {
+        "rawBodyScale": 1.0687,
+        "rawHeadScale": 1.0618,
+        "rawTorsoScale": 1.0816,
+        "rawTop": 29,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[3]": {
+        "rawBodyScale": 1.0896,
+        "rawHeadScale": 1.0835,
+        "rawTorsoScale": 1.101,
+        "rawTop": 28,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[4]": {
+        "rawBodyScale": 1.1049,
+        "rawHeadScale": 1.1021,
+        "rawTorsoScale": 1.1102,
+        "rawTop": 27,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[5]": {
+        "rawBodyScale": 1.086,
+        "rawHeadScale": 1.0856,
+        "rawTorsoScale": 1.0867,
+        "rawTop": 28,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[6]": {
+        "rawBodyScale": 1.0795,
+        "rawHeadScale": 1.0783,
+        "rawTorsoScale": 1.0816,
+        "rawTop": 28,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[7]": {
+        "rawBodyScale": 1.0869,
+        "rawHeadScale": 1.0897,
+        "rawTorsoScale": 1.0816,
+        "rawTop": 27,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[0]": {
+        "rawBodyScale": 0.9698,
+        "rawHeadScale": 0.9646,
+        "rawTorsoScale": 0.9796,
+        "rawTop": 34,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[1]": {
+        "rawBodyScale": 0.9234,
+        "rawHeadScale": 0.9377,
+        "rawTorsoScale": 0.8969,
+        "rawTop": 36,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[2]": {
+        "rawBodyScale": 0.9203,
+        "rawHeadScale": 0.9356,
+        "rawTorsoScale": 0.8918,
+        "rawTop": 37,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[3]": {
+        "rawBodyScale": 0.9193,
+        "rawHeadScale": 0.9243,
+        "rawTorsoScale": 0.9102,
+        "rawTop": 51,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[0]": {
+        "rawBodyScale": 0.9175,
+        "rawHeadScale": 0.9336,
+        "rawTorsoScale": 0.8878,
+        "rawTop": 38,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[1]": {
+        "rawBodyScale": 0.9292,
+        "rawHeadScale": 0.9201,
+        "rawTorsoScale": 0.9459,
+        "rawTop": 37,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[2]": {
+        "rawBodyScale": 0.9272,
+        "rawHeadScale": 0.9232,
+        "rawTorsoScale": 0.9347,
+        "rawTop": 36,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[3]": {
+        "rawBodyScale": 0.9105,
+        "rawHeadScale": 0.9139,
+        "rawTorsoScale": 0.9041,
+        "rawTop": 41,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "reactions[0]": {
+        "rawBodyScale": 0.9583,
+        "rawHeadScale": 0.9594,
+        "rawTorsoScale": 0.9561,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "reactions[1]": {
+        "rawBodyScale": 0.9884,
+        "rawHeadScale": 0.9822,
+        "rawTorsoScale": 1.0,
+        "rawTop": 34,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "reactions[2]": {
+        "rawBodyScale": 0.9559,
+        "rawHeadScale": 0.9553,
+        "rawTorsoScale": 0.9571,
+        "rawTop": 29,
+        "rawBottom": 105,
+        "method": "auto_head_torso_ncc"
+      },
+      "reactions[3]": {
+        "rawBodyScale": 0.95,
+        "rawHeadScale": 0.703,
+        "rawTorsoScale": 0.6939,
+        "rawTop": 46,
+        "rawBottom": 111,
+        "method": "visual_landmark:prone_head_and_torso"
+      }
+    },
+    "kage": {
+      "idle[0]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.001,
+        "rawTorsoScale": 1.0101,
+        "rawTop": 52,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[1]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.003,
+        "rawTorsoScale": 0.9596,
+        "rawTop": 54,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[2]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.008,
+        "rawTorsoScale": 1.0707,
+        "rawTop": 49,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[3]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.988,
+        "rawTorsoScale": 0.9596,
+        "rawTop": 55,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "walk[0]": {
+        "rawBodyScale": 0.96,
+        "rawHeadScale": 0.9022,
+        "rawTorsoScale": 0.8687,
+        "rawTop": 45,
+        "rawBottom": 111,
+        "method": "visual_landmark:upright_head_torso"
+      },
+      "walk[1]": {
+        "rawBodyScale": 0.96,
+        "rawHeadScale": 0.8772,
+        "rawTorsoScale": 0.8687,
+        "rawTop": 45,
+        "rawBottom": 111,
+        "method": "visual_landmark:upright_head_torso"
+      },
+      "walk[2]": {
+        "rawBodyScale": 0.96,
+        "rawHeadScale": 0.8822,
+        "rawTorsoScale": 0.7848,
+        "rawTop": 45,
+        "rawBottom": 111,
+        "method": "visual_landmark:upright_head_torso"
+      },
+      "walk[3]": {
+        "rawBodyScale": 0.96,
+        "rawHeadScale": 0.8663,
+        "rawTorsoScale": 0.7394,
+        "rawTop": 45,
+        "rawBottom": 111,
+        "method": "visual_landmark:upright_head_torso"
+      },
+      "walk[4]": {
+        "rawBodyScale": 0.96,
+        "rawHeadScale": 0.8782,
+        "rawTorsoScale": 0.8687,
+        "rawTop": 45,
+        "rawBottom": 111,
+        "method": "visual_landmark:upright_head_torso"
+      },
+      "walk[5]": {
+        "rawBodyScale": 0.96,
+        "rawHeadScale": 0.8513,
+        "rawTorsoScale": 0.8232,
+        "rawTop": 46,
+        "rawBottom": 111,
+        "method": "visual_landmark:upright_head_torso"
+      },
+      "walk[6]": {
+        "rawBodyScale": 0.96,
+        "rawHeadScale": 0.8553,
+        "rawTorsoScale": 0.7293,
+        "rawTop": 45,
+        "rawBottom": 111,
+        "method": "visual_landmark:upright_head_torso"
+      },
+      "walk[7]": {
+        "rawBodyScale": 0.96,
+        "rawHeadScale": 0.8573,
+        "rawTorsoScale": 0.7273,
+        "rawTop": 45,
+        "rawBottom": 111,
+        "method": "visual_landmark:upright_head_torso"
+      },
+      "attacks[0]": {
+        "rawBodyScale": 1.006,
+        "rawHeadScale": 1.006,
+        "rawTorsoScale": 1.0505,
+        "rawTop": 53,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[1]": {
+        "rawBodyScale": 0.9551,
+        "rawHeadScale": 0.9551,
+        "rawTorsoScale": 1.098,
+        "rawTop": 54,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[2]": {
+        "rawBodyScale": 0.8593,
+        "rawHeadScale": 0.8593,
+        "rawTorsoScale": 0.6869,
+        "rawTop": 49,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[3]": {
+        "rawBodyScale": 0.9721,
+        "rawHeadScale": 0.9721,
+        "rawTorsoScale": 0.8283,
+        "rawTop": 65,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[0]": {
+        "rawBodyScale": 0.9421,
+        "rawHeadScale": 0.9421,
+        "rawTorsoScale": 1.0414,
+        "rawTop": 49,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[1]": {
+        "rawBodyScale": 0.9271,
+        "rawHeadScale": 0.9271,
+        "rawTorsoScale": 1.2293,
+        "rawTop": 54,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[2]": {
+        "rawBodyScale": 0.9271,
+        "rawHeadScale": 0.9271,
+        "rawTorsoScale": 0.9556,
+        "rawTop": 41,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[3]": {
+        "rawBodyScale": 0.9571,
+        "rawHeadScale": 0.9571,
+        "rawTorsoScale": 0.6869,
+        "rawTop": 41,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "reactions[0]": {
+        "rawBodyScale": 1.013,
+        "rawHeadScale": 1.013,
+        "rawTorsoScale": 0.7071,
+        "rawTop": 43,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "reactions[1]": {
+        "rawBodyScale": 1.03,
+        "rawHeadScale": 0.6876,
+        "rawTorsoScale": 0.7636,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "visual_landmark:profile_hood_and_torso"
+      },
+      "reactions[2]": {
+        "rawBodyScale": 1.0289,
+        "rawHeadScale": 1.0289,
+        "rawTorsoScale": 1.1303,
+        "rawTop": 38,
+        "rawBottom": 105,
+        "method": "auto_head_ncc"
+      },
+      "reactions[3]": {
+        "rawBodyScale": 0.98,
+        "rawHeadScale": 1.1527,
+        "rawTorsoScale": 0.7384,
+        "rawTop": 69,
+        "rawBottom": 111,
+        "method": "visual_landmark:kneeling_knockdown"
+      }
+    },
+    "raja": {
+      "idle[0]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0153,
+        "rawTorsoScale": 1.0272,
+        "rawTop": 20,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[1]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9807,
+        "rawTorsoScale": 1.0005,
+        "rawTop": 23,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[2]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.002,
+        "rawTorsoScale": 1.0067,
+        "rawTop": 22,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[3]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.002,
+        "rawTorsoScale": 0.9656,
+        "rawTop": 24,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "walk[0]": {
+        "rawBodyScale": 0.9705,
+        "rawHeadScale": 0.9705,
+        "rawTorsoScale": 1.0663,
+        "rawTop": 20,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[1]": {
+        "rawBodyScale": 0.9715,
+        "rawHeadScale": 0.9715,
+        "rawTorsoScale": 0.9553,
+        "rawTop": 20,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[2]": {
+        "rawBodyScale": 0.9613,
+        "rawHeadScale": 0.9613,
+        "rawTorsoScale": 0.9153,
+        "rawTop": 20,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[3]": {
+        "rawBodyScale": 0.9664,
+        "rawHeadScale": 0.9664,
+        "rawTorsoScale": 1.0683,
+        "rawTop": 20,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[4]": {
+        "rawBodyScale": 0.9786,
+        "rawHeadScale": 0.9786,
+        "rawTorsoScale": 0.942,
+        "rawTop": 20,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[5]": {
+        "rawBodyScale": 0.9715,
+        "rawHeadScale": 0.9715,
+        "rawTorsoScale": 0.9594,
+        "rawTop": 20,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[6]": {
+        "rawBodyScale": 0.9705,
+        "rawHeadScale": 0.9705,
+        "rawTorsoScale": 0.8701,
+        "rawTop": 19,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[7]": {
+        "rawBodyScale": 0.9705,
+        "rawHeadScale": 0.9705,
+        "rawTorsoScale": 1.0344,
+        "rawTop": 20,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[0]": {
+        "rawBodyScale": 0.8374,
+        "rawHeadScale": 0.8381,
+        "rawTorsoScale": 0.8362,
+        "rawTop": 36,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[1]": {
+        "rawBodyScale": 0.8281,
+        "rawHeadScale": 0.835,
+        "rawTorsoScale": 0.8074,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[2]": {
+        "rawBodyScale": 0.7851,
+        "rawHeadScale": 0.7851,
+        "rawTorsoScale": 0.6985,
+        "rawTop": 38,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[3]": {
+        "rawBodyScale": 0.8075,
+        "rawHeadScale": 0.8075,
+        "rawTorsoScale": 0.7191,
+        "rawTop": 58,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[0]": {
+        "rawBodyScale": 0.8971,
+        "rawHeadScale": 0.8971,
+        "rawTorsoScale": 0.8629,
+        "rawTop": 30,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[1]": {
+        "rawBodyScale": 0.9094,
+        "rawHeadScale": 0.9094,
+        "rawTorsoScale": 0.8012,
+        "rawTop": 27,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[2]": {
+        "rawBodyScale": 0.8822,
+        "rawHeadScale": 0.8961,
+        "rawTorsoScale": 0.8403,
+        "rawTop": 13,
+        "rawBottom": 97,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[3]": {
+        "rawBodyScale": 0.9278,
+        "rawHeadScale": 0.9185,
+        "rawTorsoScale": 0.945,
+        "rawTop": 25,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "reactions[0]": {
+        "rawBodyScale": 0.9532,
+        "rawHeadScale": 0.9532,
+        "rawTorsoScale": 0.8762,
+        "rawTop": 33,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "reactions[1]": {
+        "rawBodyScale": 0.85,
+        "rawHeadScale": 0.6976,
+        "rawTorsoScale": 0.7036,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "visual_landmark:tilted_head_and_torso"
+      },
+      "reactions[2]": {
+        "rawBodyScale": 0.88,
+        "rawHeadScale": 0.7067,
+        "rawTorsoScale": 0.6985,
+        "rawTop": 87,
+        "rawBottom": 111,
+        "method": "visual_landmark:prone_head_and_torso"
+      },
+      "reactions[3]": {
+        "rawBodyScale": 0.93,
+        "rawHeadScale": 0.7739,
+        "rawTorsoScale": 0.9492,
+        "rawTop": 15,
+        "rawBottom": 111,
+        "method": "visual_landmark:upright_head_and_torso"
+      }
+    },
+    "kurogane": {
+      "idle[0]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0088,
+        "rawTorsoScale": 0.9975,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[1]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0088,
+        "rawTorsoScale": 0.9875,
+        "rawTop": 31,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[2]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9866,
+        "rawTorsoScale": 0.9776,
+        "rawTop": 31,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[3]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9957,
+        "rawTorsoScale": 1.0374,
+        "rawTop": 31,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "walk[0]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9502,
+        "rawTorsoScale": 0.9377,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "walk[1]": {
+        "rawBodyScale": 0.98,
+        "rawHeadScale": 0.934,
+        "rawTorsoScale": 0.9506,
+        "rawTop": 34,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "walk[2]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9664,
+        "rawTorsoScale": 0.9496,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "walk[3]": {
+        "rawBodyScale": 1.02,
+        "rawHeadScale": 0.9371,
+        "rawTorsoScale": 0.9596,
+        "rawTop": 29,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "walk[4]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9421,
+        "rawTorsoScale": 0.9426,
+        "rawTop": 31,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "walk[5]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.933,
+        "rawTorsoScale": 0.9347,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "walk[6]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.9108,
+        "rawTorsoScale": 0.9297,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "walk[7]": {
+        "rawBodyScale": 1.03,
+        "rawHeadScale": 0.9532,
+        "rawTorsoScale": 0.9576,
+        "rawTop": 27,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "attacks[0]": {
+        "rawBodyScale": 0.81,
+        "rawHeadScale": 0.834,
+        "rawTorsoScale": 0.6793,
+        "rawTop": 51,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "attacks[1]": {
+        "rawBodyScale": 0.77,
+        "rawHeadScale": 0.748,
+        "rawTorsoScale": 0.781,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "attacks[2]": {
+        "rawBodyScale": 0.78,
+        "rawHeadScale": 0.7804,
+        "rawTorsoScale": 0.7182,
+        "rawTop": 52,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "attacks[3]": {
+        "rawBodyScale": 0.77,
+        "rawHeadScale": 0.7359,
+        "rawTorsoScale": 0.7062,
+        "rawTop": 68,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "specials[0]": {
+        "rawBodyScale": 0.8432,
+        "rawHeadScale": 0.8582,
+        "rawTorsoScale": 0.798,
+        "rawTop": 46,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[1]": {
+        "rawBodyScale": 0.8663,
+        "rawHeadScale": 0.8663,
+        "rawTorsoScale": 0.6783,
+        "rawTop": 46,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[2]": {
+        "rawBodyScale": 0.78,
+        "rawHeadScale": 0.7177,
+        "rawTorsoScale": 0.6783,
+        "rawTop": 10,
+        "rawBottom": 97,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "specials[3]": {
+        "rawBodyScale": 0.8696,
+        "rawHeadScale": 0.8602,
+        "rawTorsoScale": 0.8978,
+        "rawTop": 38,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "reactions[0]": {
+        "rawBodyScale": 0.9906,
+        "rawHeadScale": 0.9906,
+        "rawTorsoScale": 0.9576,
+        "rawTop": 26,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "reactions[1]": {
+        "rawBodyScale": 0.95,
+        "rawHeadScale": 0.8481,
+        "rawTorsoScale": 0.6783,
+        "rawTop": 30,
+        "rawBottom": 111,
+        "method": "visual_landmark:helmet_and_armor_torso"
+      },
+      "reactions[2]": {
+        "rawBodyScale": 0.88,
+        "rawHeadScale": 0.7015,
+        "rawTorsoScale": 0.785,
+        "rawTop": 74,
+        "rawBottom": 111,
+        "method": "visual_landmark:prone_armor_torso"
+      },
+      "reactions[3]": {
+        "rawBodyScale": 0.9785,
+        "rawHeadScale": 0.9785,
+        "rawTorsoScale": 0.9656,
+        "rawTop": 19,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      }
+    },
+    "volt": {
+      "idle[0]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0145,
+        "rawTorsoScale": 1.0191,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[1]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0094,
+        "rawTorsoScale": 1.0191,
+        "rawTop": 37,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[2]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9789,
+        "rawTorsoScale": 0.9834,
+        "rawTop": 41,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[3]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9972,
+        "rawTorsoScale": 0.9783,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "walk[0]": {
+        "rawBodyScale": 1.07,
+        "rawHeadScale": 1.2389,
+        "rawTorsoScale": 1.0222,
+        "rawTop": 33,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      },
+      "walk[1]": {
+        "rawBodyScale": 1.07,
+        "rawHeadScale": 1.2389,
+        "rawTorsoScale": 0.9916,
+        "rawTop": 33,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      },
+      "walk[2]": {
+        "rawBodyScale": 1.07,
+        "rawHeadScale": 1.2389,
+        "rawTorsoScale": 0.9987,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      },
+      "walk[3]": {
+        "rawBodyScale": 1.07,
+        "rawHeadScale": 1.2389,
+        "rawTorsoScale": 0.9987,
+        "rawTop": 33,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      },
+      "walk[4]": {
+        "rawBodyScale": 1.07,
+        "rawHeadScale": 1.2389,
+        "rawTorsoScale": 1.0487,
+        "rawTop": 33,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      },
+      "walk[5]": {
+        "rawBodyScale": 1.07,
+        "rawHeadScale": 1.2389,
+        "rawTorsoScale": 1.0527,
+        "rawTop": 33,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      },
+      "walk[6]": {
+        "rawBodyScale": 1.07,
+        "rawHeadScale": 1.2379,
+        "rawTorsoScale": 1.0161,
+        "rawTop": 31,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      },
+      "walk[7]": {
+        "rawBodyScale": 1.07,
+        "rawHeadScale": 1.2389,
+        "rawTorsoScale": 1.011,
+        "rawTop": 33,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      },
+      "attacks[0]": {
+        "rawBodyScale": 0.9386,
+        "rawHeadScale": 0.9282,
+        "rawTorsoScale": 0.958,
+        "rawTop": 44,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[1]": {
+        "rawBodyScale": 0.9378,
+        "rawHeadScale": 0.9576,
+        "rawTorsoScale": 0.9009,
+        "rawTop": 50,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[2]": {
+        "rawBodyScale": 0.9093,
+        "rawHeadScale": 0.983,
+        "rawTorsoScale": 0.7725,
+        "rawTop": 45,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[3]": {
+        "rawBodyScale": 0.9665,
+        "rawHeadScale": 1.0277,
+        "rawTorsoScale": 0.853,
+        "rawTop": 60,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[0]": {
+        "rawBodyScale": 0.9602,
+        "rawHeadScale": 1.0003,
+        "rawTorsoScale": 0.9274,
+        "rawTop": 53,
+        "rawBottom": 111,
+        "method": "auto_head_torso_volt"
+      },
+      "specials[1]": {
+        "rawBodyScale": 0.8967,
+        "rawHeadScale": 0.9962,
+        "rawTorsoScale": 0.8153,
+        "rawTop": 30,
+        "rawBottom": 111,
+        "method": "auto_head_torso_volt"
+      },
+      "specials[2]": {
+        "rawBodyScale": 0.9796,
+        "rawHeadScale": 1.0622,
+        "rawTorsoScale": 0.9121,
+        "rawTop": 48,
+        "rawBottom": 111,
+        "method": "auto_head_torso_volt"
+      },
+      "specials[3]": {
+        "rawBodyScale": 0.9619,
+        "rawHeadScale": 1.0602,
+        "rawTorsoScale": 0.8815,
+        "rawTop": 49,
+        "rawBottom": 111,
+        "method": "auto_head_torso_volt"
+      },
+      "reactions[0]": {
+        "rawBodyScale": 1.03,
+        "rawHeadScale": 1.2389,
+        "rawTorsoScale": 0.9783,
+        "rawTop": 41,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      },
+      "reactions[1]": {
+        "rawBodyScale": 1.03,
+        "rawHeadScale": 1.2237,
+        "rawTorsoScale": 0.9997,
+        "rawTop": 42,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      },
+      "reactions[2]": {
+        "rawBodyScale": 0.99,
+        "rawHeadScale": 0.6926,
+        "rawTorsoScale": 0.693,
+        "rawTop": 81,
+        "rawBottom": 111,
+        "method": "visual_landmark:prone_torso_weighted"
+      },
+      "reactions[3]": {
+        "rawBodyScale": 1.04,
+        "rawHeadScale": 1.1434,
+        "rawTorsoScale": 1.0364,
+        "rawTop": 28,
+        "rawBottom": 111,
+        "method": "visual_landmark:torso_weighted_over_oversized_head"
+      }
+    },
+    "hana": {
+      "idle[0]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9995,
+        "rawTorsoScale": 0.9864,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[1]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9995,
+        "rawTorsoScale": 1.0062,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[2]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0015,
+        "rawTorsoScale": 1.0259,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[3]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9995,
+        "rawTorsoScale": 0.9815,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "walk[0]": {
+        "rawBodyScale": 0.9841,
+        "rawHeadScale": 0.9965,
+        "rawTorsoScale": 0.947,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[1]": {
+        "rawBodyScale": 0.9914,
+        "rawHeadScale": 0.9835,
+        "rawTorsoScale": 1.0062,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[2]": {
+        "rawBodyScale": 0.9882,
+        "rawHeadScale": 0.9865,
+        "rawTorsoScale": 0.9933,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[3]": {
+        "rawBodyScale": 0.9691,
+        "rawHeadScale": 0.9765,
+        "rawTorsoScale": 0.947,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[4]": {
+        "rawBodyScale": 1.0023,
+        "rawHeadScale": 1.0115,
+        "rawTorsoScale": 0.9746,
+        "rawTop": 40,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[5]": {
+        "rawBodyScale": 0.9917,
+        "rawHeadScale": 0.9945,
+        "rawTorsoScale": 0.9864,
+        "rawTop": 41,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[6]": {
+        "rawBodyScale": 1.0054,
+        "rawHeadScale": 1.0015,
+        "rawTorsoScale": 1.017,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "walk[7]": {
+        "rawBodyScale": 0.9973,
+        "rawHeadScale": 1.0035,
+        "rawTorsoScale": 0.9785,
+        "rawTop": 41,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[0]": {
+        "rawBodyScale": 0.7913,
+        "rawHeadScale": 0.7986,
+        "rawTorsoScale": 0.7694,
+        "rawTop": 56,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "attacks[1]": {
+        "rawBodyScale": 0.7936,
+        "rawHeadScale": 0.7936,
+        "rawTorsoScale": 0.6905,
+        "rawTop": 52,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[2]": {
+        "rawBodyScale": 0.7806,
+        "rawHeadScale": 0.7806,
+        "rawTorsoScale": 0.7102,
+        "rawTop": 67,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[3]": {
+        "rawBodyScale": 0.7656,
+        "rawHeadScale": 0.7656,
+        "rawTorsoScale": 0.7102,
+        "rawTop": 65,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[0]": {
+        "rawBodyScale": 0.7621,
+        "rawHeadScale": 0.7596,
+        "rawTorsoScale": 0.7694,
+        "rawTop": 57,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "specials[1]": {
+        "rawBodyScale": 0.7736,
+        "rawHeadScale": 0.7736,
+        "rawTorsoScale": 0.7694,
+        "rawTop": 36,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[2]": {
+        "rawBodyScale": 0.7696,
+        "rawHeadScale": 0.7696,
+        "rawTorsoScale": 0.7102,
+        "rawTop": 64,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[3]": {
+        "rawBodyScale": 0.8399,
+        "rawHeadScale": 0.8486,
+        "rawTorsoScale": 0.8138,
+        "rawTop": 53,
+        "rawBottom": 111,
+        "method": "auto_head_torso_ncc"
+      },
+      "reactions[0]": {
+        "rawBodyScale": 0.9395,
+        "rawHeadScale": 0.9395,
+        "rawTorsoScale": 0.8996,
+        "rawTop": 47,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "reactions[1]": {
+        "rawBodyScale": 0.9115,
+        "rawHeadScale": 0.9115,
+        "rawTorsoScale": 0.8286,
+        "rawTop": 56,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "reactions[2]": {
+        "rawBodyScale": 0.89,
+        "rawHeadScale": 0.7456,
+        "rawTorsoScale": 0.7546,
+        "rawTop": 89,
+        "rawBottom": 111,
+        "method": "visual_landmark:prone_head_and_torso"
+      },
+      "reactions[3]": {
+        "rawBodyScale": 0.9705,
+        "rawHeadScale": 0.9705,
+        "rawTorsoScale": 1.0062,
+        "rawTop": 37,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      }
+    },
+    "rexx": {
+      "idle[0]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.0224,
+        "rawTorsoScale": 0.9862,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[1]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9997,
+        "rawTorsoScale": 1.0256,
+        "rawTop": 38,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[2]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 0.9679,
+        "rawTorsoScale": 1.0414,
+        "rawTop": 36,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "idle[3]": {
+        "rawBodyScale": 1.0,
+        "rawHeadScale": 1.01,
+        "rawTorsoScale": 0.9467,
+        "rawTop": 39,
+        "rawBottom": 111,
+        "method": "idle_baseline"
+      },
+      "walk[0]": {
+        "rawBodyScale": 1.154,
+        "rawHeadScale": 1.154,
+        "rawTorsoScale": 1.216,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[1]": {
+        "rawBodyScale": 1.1509,
+        "rawHeadScale": 1.1509,
+        "rawTorsoScale": 1.2179,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[2]": {
+        "rawBodyScale": 1.153,
+        "rawHeadScale": 1.153,
+        "rawTorsoScale": 1.212,
+        "rawTop": 31,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[3]": {
+        "rawBodyScale": 1.1468,
+        "rawHeadScale": 1.1468,
+        "rawTorsoScale": 1.2179,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[4]": {
+        "rawBodyScale": 1.1551,
+        "rawHeadScale": 1.1551,
+        "rawTorsoScale": 1.213,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[5]": {
+        "rawBodyScale": 1.1499,
+        "rawHeadScale": 1.1499,
+        "rawTorsoScale": 1.2209,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[6]": {
+        "rawBodyScale": 1.1499,
+        "rawHeadScale": 1.1499,
+        "rawTorsoScale": 1.212,
+        "rawTop": 31,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "walk[7]": {
+        "rawBodyScale": 1.1458,
+        "rawHeadScale": 1.1458,
+        "rawTorsoScale": 1.2199,
+        "rawTop": 32,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[0]": {
+        "rawBodyScale": 0.9349,
+        "rawHeadScale": 0.9349,
+        "rawTorsoScale": 0.9053,
+        "rawTop": 46,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[1]": {
+        "rawBodyScale": 0.8979,
+        "rawHeadScale": 0.8979,
+        "rawTorsoScale": 0.929,
+        "rawTop": 42,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[2]": {
+        "rawBodyScale": 0.8825,
+        "rawHeadScale": 0.8825,
+        "rawTorsoScale": 0.6726,
+        "rawTop": 60,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "attacks[3]": {
+        "rawBodyScale": 0.8146,
+        "rawHeadScale": 0.8146,
+        "rawTorsoScale": 0.7692,
+        "rawTop": 37,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[0]": {
+        "rawBodyScale": 0.8331,
+        "rawHeadScale": 0.8331,
+        "rawTorsoScale": 0.7347,
+        "rawTop": 54,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[1]": {
+        "rawBodyScale": 0.79,
+        "rawHeadScale": 0.7056,
+        "rawTorsoScale": 0.8215,
+        "rawTop": 33,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso_in_flame"
+      },
+      "specials[2]": {
+        "rawBodyScale": 0.7837,
+        "rawHeadScale": 0.7837,
+        "rawTorsoScale": 0.6706,
+        "rawTop": 57,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "specials[3]": {
+        "rawBodyScale": 0.81,
+        "rawHeadScale": 0.758,
+        "rawTorsoScale": 0.8274,
+        "rawTop": 31,
+        "rawBottom": 111,
+        "method": "visual_landmark:head_and_torso_in_flame"
+      },
+      "reactions[0]": {
+        "rawBodyScale": 0.9668,
+        "rawHeadScale": 0.9668,
+        "rawTorsoScale": 0.927,
+        "rawTop": 43,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      },
+      "reactions[1]": {
+        "rawBodyScale": 0.91,
+        "rawHeadScale": 0.7817,
+        "rawTorsoScale": 0.8688,
+        "rawTop": 44,
+        "rawBottom": 111,
+        "method": "visual_landmark:tilted_head_and_torso"
+      },
+      "reactions[2]": {
+        "rawBodyScale": 0.94,
+        "rawHeadScale": 0.7035,
+        "rawTorsoScale": 0.6923,
+        "rawTop": 77,
+        "rawBottom": 111,
+        "method": "visual_landmark:prone_head_and_torso"
+      },
+      "reactions[3]": {
+        "rawBodyScale": 0.9679,
+        "rawHeadScale": 0.9679,
+        "rawTorsoScale": 0.7288,
+        "rawTop": 35,
+        "rawBottom": 111,
+        "method": "auto_head_ncc"
+      }
+    }
+  }
+}

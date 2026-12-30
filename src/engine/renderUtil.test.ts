@@ -66,6 +66,17 @@ describe('GlowSpriteCache', () => {
     for (let i = 0; i < 20; i++) cache.soft(`#0000${(16 + i).toString(16)}`);
     expect(cache.size).toBe(4);
   });
+
+  it('caches a soft transparent-edge contactShadow sprite once', () => {
+    const { ctx, calls } = fakeContext();
+    const cache = new GlowSpriteCache(8, () => ({ getContext: () => ctx }) as unknown as HTMLCanvasElement);
+    const first = cache.contactShadow();
+    expect(cache.contactShadow()).toBe(first);
+    expect(calls.gradients).toBe(1);
+    const lastStop = calls.stops[calls.stops.length - 1];
+    expect(lastStop[0]).toBe(1);
+    expect(lastStop[1]).toBe('rgba(2, 4, 12, 0)');
+  });
 });
 
 describe('drawGlow', () => {

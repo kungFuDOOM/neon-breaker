@@ -106,6 +106,16 @@ export class GlowSpriteCache {
     return this.sprites.get(fullKey) ?? this.build(fullKey, stops);
   }
 
+  /** Soft dark radial occlusion disc for grounded contact and directional cast shadows. */
+  contactShadow(): HTMLCanvasElement {
+    return this.ramp('contact-shadow', [
+      [0, 'rgba(2, 4, 12, 0.84)'],
+      [0.38, 'rgba(2, 4, 12, 0.52)'],
+      [0.72, 'rgba(2, 4, 12, 0.16)'],
+      [1, 'rgba(2, 4, 12, 0)'],
+    ]);
+  }
+
   private build(key: string, stops: GlowStops): HTMLCanvasElement {
     if (this.sprites.size >= this.capacity) {
       const oldest = this.sprites.keys().next().value;

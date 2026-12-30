@@ -42,6 +42,14 @@ export interface StageAtmosphereProfile {
   groundBounceColor: string;
   /** Opacity of the subtle ambient ground bounce disc. */
   groundBounceAlpha: number;
+  /** Horizontal direction of dominant stage key light (-1 = left, 0 = overhead, 1 = right). */
+  keyLightDirX: -1 | 0 | 1;
+  /** Directional 1-texel ambient rim highlight color cast by the stage onto fighters. */
+  rimColor: string;
+  /** Opacity of the directional stage rim highlight (bounded <= 0.28). */
+  rimAlpha: number;
+  /** Deep atmospheric tint used for subtle mid-ground fighter separation. */
+  shadeTint: string;
   /** Atmospheric particle motion mode. */
   particleMode: StageParticleMode;
   /** Horizontal drift multiplier for ambient particles. */
@@ -136,11 +144,11 @@ export function computeWakeupTransform(
   const inv = 1 - progress;
   const easeInv = inv * inv;
   // The pop starts from zero at 0.35, so the rise has no visible jump when it kicks in
-  const pop = progress > 0.35 ? Math.sin(((progress - 0.35) / 0.65) * Math.PI) * 0.045 : 0;
+  const pop = progress > 0.35 ? Math.sin(((progress - 0.35) / 0.65) * Math.PI) * 0.02 : 0;
   return {
     offsetY: Math.round((8 * easeInv - pop * 36) * 10) / 10,
-    scaleX: 1 + 0.14 * easeInv - pop * 0.65,
-    scaleY: 1 - 0.22 * easeInv + pop,
+    scaleX: 1 + 0.03 * easeInv - pop * 0.65,
+    scaleY: 1 - 0.03 * easeInv + pop,
     skewX: -0.06 * easeInv,
   };
 }
@@ -161,8 +169,8 @@ export function computeKnockdownSettleTransform(
     const u = 1 - progress / 0.35;
     return {
       offsetY: 3 * u,
-      scaleX: 1 + 0.16 * u,
-      scaleY: 1 - 0.18 * u,
+      scaleX: 1 + 0.03 * u,
+      scaleY: 1 - 0.03 * u,
     };
   }
   // Subtle damped ground micro-bounce then settle flat
@@ -170,8 +178,8 @@ export function computeKnockdownSettleTransform(
   const bounce = Math.sin(u * Math.PI) * (1 - u * 0.45);
   return {
     offsetY: -5.5 * bounce,
-    scaleX: 1 - 0.04 * bounce,
-    scaleY: 1 + 0.05 * bounce,
+    scaleX: 1 - 0.02 * bounce,
+    scaleY: 1 + 0.025 * bounce,
   };
 }
 
@@ -187,8 +195,8 @@ export function computeCrouchExitTransform(
   }
   const t = clamp(framesRemaining / maxFrames, 0, 1);
   return {
-    scaleX: 1 - 0.05 * t,
-    scaleY: 1 + 0.065 * t,
+    scaleX: 1 - 0.025 * t,
+    scaleY: 1 + 0.03 * t,
   };
 }
 
@@ -214,8 +222,8 @@ export function computeDashTransform(
       return {
         offsetX: (8 + 4 * launch) * burstMul,
         offsetY: 0,
-        scaleX: 1 + (0.09 + 0.045 * launch) * burstMul,
-        scaleY: 1 - (0.07 + 0.03 * launch) * burstMul,
+        scaleX: 1 + (0.018 + 0.008 * launch) * burstMul,
+        scaleY: 1 - (0.018 + 0.006 * launch) * burstMul,
         skewX: -(0.19 + 0.05 * launch) * burstMul,
         rotate: 0,
       };
@@ -228,8 +236,8 @@ export function computeDashTransform(
       return {
         offsetX: 6 * carry,
         offsetY: 1 * brake,
-        scaleX: 1 + 0.04 * carry + 0.03 * brake,
-        scaleY: 1 - 0.05 * carry - 0.035 * brake,
+        scaleX: 1 + 0.016 * carry + 0.012 * brake,
+        scaleY: 1 - 0.016 * carry - 0.012 * brake,
         skewX: -0.17 * carry + 0.06 * brake,
         rotate: 0,
       };
@@ -237,8 +245,8 @@ export function computeDashTransform(
     return {
       offsetX: 6 * burstMul,
       offsetY: 0,
-      scaleX: 1 + 0.07 * burstMul,
-      scaleY: 1 - 0.06 * burstMul,
+      scaleX: 1 + 0.018 * burstMul,
+      scaleY: 1 - 0.018 * burstMul,
       skewX: -0.17 * burstMul,
       rotate: 0,
     };
@@ -252,8 +260,8 @@ export function computeDashTransform(
   return {
     offsetX: -6 - 3 * launch,
     offsetY: -7.5 * hopArc,
-    scaleX: 1 + 0.05 * hopArc + 0.03 * launch,
-    scaleY: 1 - 0.05 * hopArc - 0.02 * launch,
+    scaleX: 1 + 0.018 * hopArc + 0.01 * launch,
+    scaleY: 1 - 0.018 * hopArc - 0.01 * launch,
     skewX: 0.16 * (0.45 + 0.55 * hopArc),
     rotate: 0.03 * hopArc,
   };
@@ -294,8 +302,8 @@ export function computeSpecialStatePose(
       return {
         offsetX: 6 * ease,
         offsetY: 0,
-        scaleX: 1 + 0.075 * ease,
-        scaleY: 1 - 0.05 * ease,
+        scaleX: 1 + 0.03 * ease,
+        scaleY: 1 - 0.025 * ease,
         skewX: -0.11 * ease,
         rotate: -0.03 * ease,
       };
@@ -305,8 +313,8 @@ export function computeSpecialStatePose(
       return {
         offsetX: 10 * reach,
         offsetY: 1 * reach,
-        scaleX: 1 + 0.06 * reach,
-        scaleY: 1 - 0.04 * reach,
+        scaleX: 1 + 0.025 * reach,
+        scaleY: 1 - 0.02 * reach,
         skewX: -0.12 * reach,
         rotate: 0,
       };
@@ -316,8 +324,8 @@ export function computeSpecialStatePose(
       return {
         offsetX: tremble * 2.5,
         offsetY: -2,
-        scaleX: 0.96,
-        scaleY: 1.04,
+        scaleX: 0.98,
+        scaleY: 1.02,
         skewX: 0.07,
         rotate: 0.08 + tremble * 0.025,
       };
@@ -328,8 +336,8 @@ export function computeSpecialStatePose(
       return {
         offsetX: -10 * ease,
         offsetY: 0,
-        scaleX: 1 - 0.06 * ease,
-        scaleY: 1 + 0.05 * ease,
+        scaleX: 1 - 0.025 * ease,
+        scaleY: 1 + 0.025 * ease,
         skewX: 0.14 * ease,
         rotate: 0.05 * ease,
       };
@@ -348,16 +356,17 @@ export function computeAttackRecoveryPose(
 ): PoseTransform {
   const p = clamp(recProg, 0, 1);
   const ease = (1 - p) * (1 - p);
+  const scaleMult = Math.min(mult, 1.15);
   // Subtle follow-through settle near the middle of recovery
-  const settle = Math.sin(p * Math.PI) * 0.02 * mult;
+  const settle = Math.sin(p * Math.PI) * 0.008 * scaleMult;
 
   switch (kind) {
     case 'launcher':
       return {
         offsetX: (4 + 2 * mult) * ease,
         offsetY: -6 * ease,
-        scaleX: 1 - 0.03 * ease + settle,
-        scaleY: 1 + 0.075 * ease - settle,
+        scaleX: 1 - 0.02 * ease + settle,
+        scaleY: 1 + 0.025 * ease - settle,
         skewX: -(0.05 + 0.02 * mult) * ease,
         rotate: 0,
       };
@@ -365,8 +374,8 @@ export function computeAttackRecoveryPose(
       return {
         offsetX: 8 * ease,
         offsetY: 2 * ease,
-        scaleX: 1 + 0.055 * ease - settle * 0.5,
-        scaleY: 1 - 0.045 * ease + settle * 0.5,
+        scaleX: 1 + 0.02 * ease - settle * 0.5,
+        scaleY: 1 - 0.02 * ease + settle * 0.5,
         skewX: -0.1 * ease,
         rotate: 0,
       };
@@ -374,8 +383,8 @@ export function computeAttackRecoveryPose(
       return {
         offsetX: 9 * ease,
         offsetY: 2.5 * ease,
-        scaleX: 1 + 0.07 * ease,
-        scaleY: 1 - 0.05 * ease,
+        scaleX: 1 + 0.025 * ease,
+        scaleY: 1 - 0.02 * ease,
         skewX: -0.095 * ease,
         rotate: 0,
       };
@@ -383,8 +392,8 @@ export function computeAttackRecoveryPose(
       return {
         offsetX: 4.5 * mult * ease,
         offsetY: 0,
-        scaleX: 1 + 0.03 * mult * ease - settle * 0.4,
-        scaleY: 1 - 0.02 * mult * ease + settle * 0.4,
+        scaleX: 1 + 0.018 * scaleMult * ease - settle * 0.4,
+        scaleY: 1 - 0.016 * scaleMult * ease + settle * 0.4,
         skewX: -0.045 * mult * ease,
         rotate: 0,
       };
@@ -466,6 +475,20 @@ export function computeSmearArcWindow(
   };
 }
 
+/** Body opacity around each teleport of a move: fades out over 3 frames, back in over 3. */
+export function sampleBlinkAlpha(
+  move: { readonly teleports?: readonly { readonly frame: number }[] },
+  moveFrame: number,
+): number {
+  let alpha = 1;
+  for (const tp of move.teleports ?? []) {
+    const d = moveFrame - tp.frame;
+    const a = d < 0 ? (d >= -3 ? 0.15 - 0.25 * (d + 1) : 1) : d < 3 ? 0.3 + 0.25 * d : 1;
+    alpha = Math.min(alpha, a);
+  }
+  return alpha;
+}
+
 /**
  * Tailored per-stage lighting, floor reflection tint, ambient ground bounce, and atmospheric
  * particle drift profiles across all 10 stages.
@@ -477,6 +500,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.19,
     groundBounceColor: 'rgba(0, 229, 255, 0.14)',
     groundBounceAlpha: 0.16,
+    keyLightDirX: -1,
+    rimColor: '#5ceeff',
+    rimAlpha: 0.22,
+    shadeTint: '#0b1938',
     particleMode: 'rain',
     driftVx: -1.8,
     driftVy: 1,
@@ -488,6 +515,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.15,
     groundBounceColor: 'rgba(255, 174, 82, 0.16)',
     groundBounceAlpha: 0.18,
+    keyLightDirX: -1,
+    rimColor: '#ffc06b',
+    rimAlpha: 0.24,
+    shadeTint: '#261430',
     particleMode: 'sunset_drift',
     driftVx: -0.65,
     driftVy: -0.45,
@@ -499,6 +530,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.15,
     groundBounceColor: 'rgba(255, 118, 36, 0.2)',
     groundBounceAlpha: 0.22,
+    keyLightDirX: 0,
+    rimColor: '#ffa84c',
+    rimAlpha: 0.24,
+    shadeTint: '#1f0c08',
     particleMode: 'foundry_rise',
     driftVx: 0.12,
     driftVy: -1.15,
@@ -510,6 +545,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.2,
     groundBounceColor: 'rgba(139, 232, 255, 0.16)',
     groundBounceAlpha: 0.18,
+    keyLightDirX: 0,
+    rimColor: '#a6e9ff',
+    rimAlpha: 0.22,
+    shadeTint: '#111033',
     particleMode: 'astral_drift',
     driftVx: 0.18,
     driftVy: -0.22,
@@ -521,6 +560,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.18,
     groundBounceColor: 'rgba(52, 232, 158, 0.14)',
     groundBounceAlpha: 0.16,
+    keyLightDirX: 0,
+    rimColor: '#6ef5c2',
+    rimAlpha: 0.2,
+    shadeTint: '#061a1c',
     particleMode: 'rain',
     driftVx: -1.4,
     driftVy: 0.9,
@@ -532,6 +575,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.16,
     groundBounceColor: 'rgba(255, 188, 72, 0.17)',
     groundBounceAlpha: 0.19,
+    keyLightDirX: 1,
+    rimColor: '#ffd97d',
+    rimAlpha: 0.23,
+    shadeTint: '#1a0d24',
     particleMode: 'bangkok_sparks',
     driftVx: -0.25,
     driftVy: -0.78,
@@ -543,6 +590,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.18,
     groundBounceColor: 'rgba(255, 42, 76, 0.18)',
     groundBounceAlpha: 0.2,
+    keyLightDirX: 0,
+    rimColor: '#ff526d',
+    rimAlpha: 0.24,
+    shadeTint: '#240710',
     particleMode: 'citadel_ash',
     driftVx: -0.55,
     driftVy: 0.38,
@@ -554,6 +605,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.19,
     groundBounceColor: 'rgba(0, 245, 212, 0.16)',
     groundBounceAlpha: 0.18,
+    keyLightDirX: 1,
+    rimColor: '#48ffea',
+    rimAlpha: 0.23,
+    shadeTint: '#061c24',
     particleMode: 'voltaic_sparks',
     driftVx: 0.15,
     driftVy: -0.95,
@@ -565,6 +620,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.2,
     groundBounceColor: 'rgba(125, 211, 252, 0.16)',
     groundBounceAlpha: 0.17,
+    keyLightDirX: 1,
+    rimColor: '#a5e4ff',
+    rimAlpha: 0.22,
+    shadeTint: '#0b1d38',
     particleMode: 'glacier_snow',
     driftVx: -0.42,
     driftVy: 0.55,
@@ -576,6 +635,10 @@ export const STAGE_ATMOSPHERE_PROFILES: Readonly<Record<StageId, StageAtmosphere
     reflectionBaseAlpha: 0.2,
     groundBounceColor: 'rgba(255, 118, 48, 0.16)',
     groundBounceAlpha: 0.18,
+    keyLightDirX: 1,
+    rimColor: '#ffa864',
+    rimAlpha: 0.22,
+    shadeTint: '#1e101c',
     particleMode: 'rain',
     driftVx: -1.5,
     driftVy: 0.95,
