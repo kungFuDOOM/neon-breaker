@@ -8,6 +8,7 @@ import {
   type CutsceneSpeaker,
 } from '../engine/cutscene';
 import { getFighterDef } from '../engine/fighters';
+import type { NarrationClip } from '../engine/narration';
 import { getFighterPalette, type PaletteId } from '../engine/palettes';
 import { prefersReducedMotion } from '../engine/renderUtil';
 import type { FighterId } from '../engine/types';
@@ -25,6 +26,13 @@ export interface CutscenePlayerOptions {
   onSfx?: (sfx: CutsceneSfx) => void;
   /** Track for the scene that just started, and the one the next scene will ask for. */
   onMusic?: (track: MusicTrackId, next: MusicTrackId | null) => void;
+  /**
+   * A voiced narrator line has started typing. Its clip fits on screen when it starts within
+   * `maxDelay` seconds.
+   */
+  onNarration?: (clip: NarrationClip, maxDelay: number) => void;
+  /** The line on screen is gone, or an unvoiced one took over. Any clip has to stop now. */
+  onNarrationStop?: () => void;
   /** Fired exactly once, after the cutscene plays out or is skipped. Never after dispose(). */
   onComplete: () => void;
 }
@@ -169,6 +177,13 @@ export class CutscenePlayer {
               if (music) opts.onMusic?.(music, next);
             },
             onCue: (sfx) => opts.onSfx?.(sfx),
+            onLine: (line) => {
+              if (line?.clip) {
+                opts.onNarration?.(line.clip, line.end - line.start - line.clip.duration);
+              } else {
+                opts.onNarrationStop?.();
+              }
+            },
             onComplete: () => this.finish(),
           },
     );

@@ -3,6 +3,7 @@
 // can be seeked, frozen, and tested without a DOM. Drawing lives in src/ui/cutscenePlayer.ts.
 
 import type { MusicTrackId } from './audio';
+import { findNarrationClip, type NarrationClip } from './narration';
 import type { FighterId, SpriteSheetKey, StageId } from './types';
 
 // ---------- World space ----------
@@ -285,6 +286,8 @@ export const TYPE_CHARS_PER_SECOND = 42;
 const DEFAULT_LEAD = 0.8;
 const DEFAULT_TAIL = 0.45;
 const DEFAULT_TRANSITION = 0.4;
+/** Quiet seconds a voiced line stays up after its clip. Also covers a clip that starts a bit late. */
+export const NARRATION_TAIL = 0.4;
 
 /** Reading time after a line has finished typing. */
 export function defaultHold(text: string): number {
@@ -298,6 +301,12 @@ export interface CompiledBeat {
   start: number;
   typeEnd: number;
   end: number;
+  /** Seconds of reading time after the last letter. */
+  hold: number;
+  /** Recorded voice of a narrator line. */
+  clip: NarrationClip | null;
+  /** The line must stay up until here so its clip can finish. Same as `start` without a clip. */
+  voicedUntil: number;
 }
 
 interface Channel {
@@ -463,8 +472,21 @@ export function compileCutscene(script: CutsceneScript): CutsceneTimeline {
     const beats: CompiledBeat[] = scene.beats.map((beat, i) => {
       const beatStart = cursor;
       const typeEnd = beatStart + beat.text.length / TYPE_CHARS_PER_SECOND;
-      cursor = typeEnd + (beat.hold ?? defaultHold(beat.text));
-      return { index: i, beat, start: start + beatStart, typeEnd: start + typeEnd, end: start + cursor };
+      const hold = beat.hold ?? defaultHold(beat.text);
+      const clip =
+        beat.speaker === 'narrator' ? findNarrationClip(script.fighterId, beat.text) : null;
+      const voicedUntil = clip ? beatStart + clip.duration + NARRATION_TAIL : beatStart;
+      cursor = Math.max(typeEnd + hold, voicedUntil);
+      return {
+        index: i,
+        beat,
+        start: start + beatStart,
+        typeEnd: start + typeEnd,
+        end: start + cursor,
+        hold,
+        clip,
+        voicedUntil: start + voicedUntil,
+      };
     });
     const duration = cursor + (scene.tail ?? DEFAULT_TAIL);
     const sceneStart = start;
@@ -836,6 +858,8 @@ export interface CutsceneCallbacks {
   /** A scene has started; also fired for the first one. */
   onScene?: (scene: CompiledScene) => void;
   onCue?: (sfx: CutsceneSfx) => void;
+  /** A line has started typing, or null once the line on screen is gone for any reason. */
+  onLine?: (line: CompiledBeat | null) => void;
   /** Fired exactly once, when the cutscene plays out or is skipped. */
   onComplete?: () => void;
 }
@@ -861,6 +885,8 @@ export class CutsceneController {
   private sceneIdx = 0;
   /** Line the player asked to see in full, and when it moves on by itself. */
   private revealed: { beat: CompiledBeat; until: number } | null = null;
+  /** Line last reported through onLine. */
+  private line: CompiledBeat | null = null;
 
   constructor(script: CutsceneScript, callbacks: CutsceneCallbacks = {}) {
     this.timeline = compileCutscene(script);
@@ -885,7 +911,7 @@ export class CutsceneController {
 
   /** The line on screen, or null between lines. */
   getDialogue(): DialogueState | null {
-    const beat = this.scene.beats.find((b) => this.now >= b.start && this.now < b.end);
+    const beat = this.currentBeat();
     if (!beat) return null;
     const total = beat.beat.text.length;
     const typed = this.revealed?.beat === beat || this.now >= beat.typeEnd;
@@ -912,6 +938,7 @@ export class CutsceneController {
     target = Math.min(target, this.timeline.duration);
     this.playThrough(target);
     if (target >= this.timeline.duration) this.complete();
+    else this.setLine(this.currentBeat());
   }
 
   /** First call finishes the line being typed; the next one moves on. */
@@ -921,7 +948,7 @@ export class CutsceneController {
     const dialogue = this.getDialogue();
     if (dialogue && !dialogue.typed) {
       const { beat } = dialogue;
-      this.revealed = { beat, until: this.now + (beat.end - beat.typeEnd) };
+      this.revealed = { beat, until: Math.max(this.now + beat.hold, beat.voicedUntil) };
       return 'revealed';
     }
     const next = this.scene.beats.find((b) => b.start > this.now + 1e-6);
@@ -943,7 +970,8 @@ export class CutsceneController {
   seek(time: number, freeze = false): void {
     if (this.completed || !Number.isFinite(time)) return;
     this.begin();
-    this.jumpTo(Math.min(this.timeline.duration, Math.max(0, time)));
+    this.setLine(null);
+    this.jumpTo(Math.min(this.timeline.duration, Math.max(0, time)), true);
     this.paused = freeze;
   }
 
@@ -954,6 +982,17 @@ export class CutsceneController {
   /** Stops playback for good without reporting completion. */
   dispose(): void {
     this.completed = true;
+    this.setLine(null);
+  }
+
+  private currentBeat(): CompiledBeat | null {
+    return this.scene.beats.find((b) => this.now >= b.start && this.now < b.end) ?? null;
+  }
+
+  private setLine(line: CompiledBeat | null, silent = false): void {
+    if (line === this.line) return;
+    this.line = line;
+    if (!silent) this.callbacks.onLine?.(line);
   }
 
   private begin(): void {
@@ -978,13 +1017,15 @@ export class CutsceneController {
     this.now = target;
   }
 
-  private jumpTo(target: number): void {
+  private jumpTo(target: number, silent = false): void {
     this.now = target;
     this.revealed = null;
     const index = sceneIndexAt(this.timeline, target);
-    if (index === this.sceneIdx) return;
-    this.sceneIdx = index;
-    this.callbacks.onScene?.(this.scene);
+    if (index !== this.sceneIdx) {
+      this.sceneIdx = index;
+      this.callbacks.onScene?.(this.scene);
+    }
+    this.setLine(this.currentBeat(), silent);
   }
 
   private complete(): void {
@@ -992,6 +1033,7 @@ export class CutsceneController {
     this.completed = true;
     this.now = this.timeline.duration;
     this.sceneIdx = this.timeline.scenes.length - 1;
+    this.setLine(null);
     this.callbacks.onComplete?.();
   }
 }

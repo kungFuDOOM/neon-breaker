@@ -17,6 +17,7 @@ import { pickWinQuote } from './engine/fighterStory';
 import { syncVolumeSliderVisual } from './engine/hudPolish';
 import { GameMode, GamepadMenuAction, InputManager } from './engine/input';
 import { koFrame, koTimeScale } from './engine/koCinematic';
+import { getNarrationClips } from './engine/narration';
 import { resolveMatchPalettes, type PaletteId } from './engine/palettes';
 import { formatClearTime, ProgressStore, type ArcadeClearResult } from './engine/progress';
 import { ArcadeRenderer } from './engine/renderer';
@@ -1209,6 +1210,7 @@ class NeonBreakerApp {
   ): void {
     this.cutscene?.dispose();
     this.input.clearAllInputs();
+    if (freezeAt === undefined) this.audio.preloadNarration(getNarrationClips(id));
     this.cutscene = new CutscenePlayer({
       mount: this.shellEl,
       script: ARCADE_CUTSCENES[id],
@@ -1221,6 +1223,8 @@ class NeonBreakerApp {
         this.audio.cueMusicScene(track);
         if (next) void this.audio.preloadMusic(next);
       },
+      onNarration: (clip, maxDelay) => this.audio.playNarration(clip, maxDelay),
+      onNarrationStop: () => this.audio.stopNarration(),
       onComplete: () => {
         this.cutscene = null;
         this.input.clearAllInputs();

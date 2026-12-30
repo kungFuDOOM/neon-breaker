@@ -1,3 +1,4 @@
+import type { NarrationClip } from './narration';
 import { DEFAULT_STAGE_ID, getStageDef } from './stages';
 import {
   FighterActionState,
@@ -316,6 +317,13 @@ export class ArcadeAudio {
   private announcerLoading = false;
   private announcerSource: AudioBufferSourceNode | null = null;
   private announcerToken = 0;
+  private announcerDucking = false;
+
+  // Narrator clips of the current ending cutscene, by file. They share the announcer's voice gain.
+  private narrationClips: readonly NarrationClip[] = [];
+  private narrationLoads = new Map<string, Promise<AudioBuffer | null>>();
+  private narrationSource: AudioBufferSourceNode | null = null;
+  private narrationToken = 0;
 
   // Recorded looping music tracks (null = tried and missing, undefined = not tried)
   private musicGain: GainNode | null = null;
@@ -413,6 +421,7 @@ export class ArcadeAudio {
         timeConstant,
       );
     }
+    this.refreshDucking();
   }
 
   public unlock(): void {
@@ -445,6 +454,7 @@ export class ArcadeAudio {
       this.bindLifecycleHandlers();
       void this.preloadAnnouncer();
       void this.preloadSfxClips();
+      this.preloadNarration(this.narrationClips);
     }
 
     // iOS Safari: playing a tiny silent buffer inside the gesture fully unlocks Web Audio.
@@ -2124,7 +2134,89 @@ export class ArcadeAudio {
     return true;
   }
 
+  /**
+   * Loads the narrator clips of the ending that is about to play and lets go of any others.
+   * Before the first gesture there is nothing to decode with, so unlock() asks again.
+   */
+  public preloadNarration(clips: readonly NarrationClip[]): void {
+    this.narrationClips = clips;
+    for (const file of this.narrationLoads.keys()) {
+      if (!clips.some((clip) => clip.file === file)) this.narrationLoads.delete(file);
+    }
+    for (const clip of clips) void this.loadNarration(clip);
+  }
+
+  private loadNarration(clip: NarrationClip): Promise<AudioBuffer | null> {
+    const known = this.narrationLoads.get(clip.file);
+    if (known) return known;
+    if (!this.ctx) return Promise.resolve(null);
+    const load = this.decodeUrl(assetUrl(clip.file)).then((buf) => {
+      // Forget a failed load, so a rewatch can try again
+      if (!buf && this.narrationLoads.get(clip.file) === load) this.narrationLoads.delete(clip.file);
+      return buf;
+    });
+    this.narrationLoads.set(clip.file, load);
+    return load;
+  }
+
+  /**
+   * Plays a narrator clip once, in place of any other. A clip that cannot start within `maxDelay`
+   * seconds stays silent, because its line would leave the screen before the clip is over.
+   */
+  public playNarration(clip: NarrationClip, maxDelay: number): void {
+    this.stopNarration();
+    void this.startNarration(clip, this.narrationToken, performance.now() + maxDelay * 1000);
+  }
+
+  private async startNarration(clip: NarrationClip, token: number, deadline: number): Promise<void> {
+    const buf = await this.loadNarration(clip);
+    if (!buf || !this.ctx || !this.announcerGain || token !== this.narrationToken) return;
+    if (this.ctx.state !== 'running') {
+      if (this.suspendedByLifecycleHidden()) return;
+      try {
+        await this.ctx.resume();
+      } catch {
+        return;
+      }
+    }
+    if (token !== this.narrationToken || performance.now() > deadline) return;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.announcerGain);
+    src.onended = () => {
+      if (this.narrationSource !== src) return;
+      this.narrationSource = null;
+      this.refreshDucking();
+    };
+    src.start();
+    this.narrationSource = src;
+    this.refreshDucking();
+  }
+
+  /** Silences the narrator now. A clip that is still loading will not start. */
+  public stopNarration(): void {
+    this.narrationToken += 1;
+    const src = this.narrationSource;
+    if (!src) return;
+    this.narrationSource = null;
+    try {
+      src.stop();
+    } catch {
+      /* ignore */
+    }
+    this.refreshDucking();
+  }
+
   private setDucked(ducked: boolean): void {
+    this.announcerDucking = ducked;
+    this.refreshDucking();
+  }
+
+  /** Music makes room for the announcer, and for the narrator while the voice can be heard. */
+  private refreshDucking(): void {
+    const narrating = this.narrationSource !== null && this.sfxEnabled && this.sfxVolume > 0;
+    const ducked = this.announcerDucking || narrating;
     if (this.ducked === ducked) return;
     this.ducked = ducked;
     this.applyMusicGain(0.12);
