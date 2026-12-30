@@ -115,7 +115,10 @@ const ub = (n: number): number => U_T_DROP + n * U_BEAT;
 const V_BEAT = 60 / 150;
 const V_FROM = 32 * 4 * V_BEAT;
 const V_LOGO_FROM = 40 * 4 * V_BEAT;
-const U_T_SPLICE = ub(68);
+/** The "new look" chapter takes the first 22 beats after the drop; every later chapter counts from its end. */
+const U_LOOK = 22;
+const uc = (n: number): number => ub(U_LOOK + n);
+const U_T_SPLICE = uc(68);
 const vb = (n: number): number => U_T_SPLICE + n * V_BEAT;
 const U_T_KO = vb(22);
 const U_T_LOGO = vb(29);
@@ -646,13 +649,19 @@ function scheduleUpdateMusic(): void {
   // THE / BIGGEST / UPDATE / YET
   for (const n of [-8, -6, -4, -2]) slam(ub(n), 0.8);
   riser(ub(-4), U_T_DROP, 0.16);
+  // New look: a hit a beat, the super, then each fighter locking in on the select screen
+  big(ub(0));
+  slam(ub(2), 0.6);
+  for (let n = 17; n < 21; n++) stinger('ex_flash', ub(n), { gain: 0.45, rate: 1 + (n - 17) * 0.08 });
+  slam(ub(16), 0.6);
+  slam(ub(21), 0.9);
   // Chapter slams: throws, Nyx, outfits
-  for (const n of [0, 22, 34]) big(ub(n));
+  for (const n of [0, 22, 34]) big(uc(n));
   // Outfit tiers climb in pitch up to gold, then the gold line-up
-  for (let k = 0; k < 5; k++) stinger('ex_flash', ub(36 + k * 2), { gain: 0.55 + k * 0.1, rate: 0.85 + k * 0.12 });
-  slam(ub(44), 0.8);
-  big(ub(46));
-  for (const n of [54, 58, 62]) slam(ub(n), 0.6);
+  for (let k = 0; k < 5; k++) stinger('ex_flash', uc(36 + k * 2), { gain: 0.55 + k * 0.1, rate: 0.85 + k * 0.12 });
+  slam(uc(44), 0.8);
+  big(uc(46));
+  for (const n of [54, 58, 62]) slam(uc(n), 0.6);
   // Survival
   big(vb(0));
   for (const n of [2, 4, 6]) slam(vb(n), 0.6);
@@ -2688,8 +2697,8 @@ document.body.appendChild(domHost);
 function endingShot(n0: number, n1: number, id: FighterId): DomShot {
   return {
     kind: 'dom',
-    start: ub(n0),
-    end: ub(n1),
+    start: uc(n0),
+    end: uc(n1),
     scale: 1.75,
     mount: (host) => {
       const scene = new ArcadeEndingScene({
@@ -2712,7 +2721,7 @@ function endingShot(n0: number, n1: number, id: FighterId): DomShot {
       });
       let turned = false;
       return (tl) => {
-        if (!turned && tl >= (ub(n1) - ub(n0)) / 2) {
+        if (!turned && tl >= (uc(n1) - uc(n0)) / 2) {
           turned = true;
           scene.advance();
         }
@@ -2723,6 +2732,79 @@ function endingShot(n0: number, n1: number, id: FighterId): DomShot {
       scanlines(0.05);
       topSlab('10 STORY ENDINGS', getFighterDef(id).accentColor, tl + (n0 > 54 ? 1 : 0));
       flash('#ffffff', 0.8 - clamp01(tl / 0.1) * 0.8);
+    },
+  };
+}
+
+/** Steps a scripted match until its first hit lands, trying closer starts for short-range fighters. */
+function framesToFirstHit(cfg: MatchCfg): number {
+  for (const gap of [110, 95, 80, 65]) {
+    cfg.x = [480 - gap / 2, 480 + gap / 2];
+    const m = new Match(cfg, 1);
+    for (let f = 1; f < 100; f++) {
+      m.step();
+      if (m.state.hitstopFrames > 0) return f;
+    }
+  }
+  throw new Error(`${cfg.p1}: scripted hit never landed`);
+}
+
+/** The game's real character select, with a new pick locking in on every beat. */
+function selectShot(start: number, end: number): DomShot {
+  const picks: Array<[FighterId, FighterId, PaletteId, PaletteId]> = [
+    ['kael', 'yumi', 'default', 'default'],
+    ['rexx', 'yumi', 'default', 'default'],
+    ['rexx', 'nyx', 'default', 'ex'],
+    ['hana', 'nyx', 'apex', 'ex'],
+    ['hana', 'kurogane', 'apex', 'default'],
+    ['kael', 'kurogane', 'gold', 'default'],
+  ];
+  return {
+    kind: 'dom',
+    start,
+    end,
+    mount: (host) => {
+      const fightLayer = document.createElement('div');
+      fightLayer.style.display = 'none';
+      const layer = document.createElement('div');
+      layer.className = 'overlay-layer';
+      host.append(fightLayer, layer);
+      const menu = new ArcadeHud(document.createElement('div'), fightLayer, layer, document.createElement('div'), hudCallbacks);
+      const base = hudSnapshot(createGameState('kael', 'yumi', { mode: 'vsCpu' }), false);
+      const clearCounts = Object.fromEntries(ROSTER_ORDER.map((id) => [id, 10]));
+      let shown = -1;
+      const tick = (tl: number): void => {
+        const beat = (end - start) / picks.length;
+        const k = Math.min(picks.length - 1, Math.floor(tl / beat + 1e-6));
+        const [p1, p2, pal1, pal2] = picks[k];
+        if (k !== shown) {
+          menu.syncOverlaysAndControls({
+            ...base,
+            screen: 'select',
+            p1Fighter: p1,
+            p2Fighter: p2,
+            arcadePreviewOpponent: p2,
+            activeSelectSlot: k % 2 === 0 && k > 0 ? 1 : 0,
+            stageId: getFighterDef(p2).homeStageId,
+            palettes: [pal1, pal2],
+            clearCounts,
+            clearedFighters: [...ROSTER_ORDER],
+          });
+        }
+        shown = k;
+        const frame = Math.floor(tl * 60);
+        const inBeat = Math.floor((tl - k * beat) * 60);
+        const { p1: c1, p2: c2 } = menu.getPreviewCanvases();
+        const p1Changed = k === 0 || picks[k][0] !== picks[k - 1][0];
+        if (c1) renderer.renderFighterPreview(c1, p1, 1, p1Changed ? inBeat : frame, p1Changed ? 'attack' : 'idle', pal1);
+        if (c2) renderer.renderFighterPreview(c2, p2, -1, p1Changed ? frame : inBeat, p1Changed ? 'idle' : 'attack', pal2);
+      };
+      tick(0);
+      return tick;
+    },
+    overlay: (tl) => {
+      const beat = (end - start) / picks.length;
+      flash('#ffffff', (tl < beat ? 0.8 : 0.22) * (1 - clamp01((tl % beat) / 0.1)));
     },
   };
 }
@@ -2764,10 +2846,39 @@ function buildUpdateShots(): Shot[] {
     }),
   );
 
+  // ---- New look: every fighter's hit effect on their own stage, a super, the select screen ----
+  word(ub(0), ub(2), 'NEW LOOK', '#00e5ff', 'HITS, SUPERS, STAGES + MENUS REDRAWN');
+  ROSTER_ORDER.forEach((id, k) => {
+    const def = getFighterDef(id);
+    const rival = ROSTER_ORDER[(k + 3) % ROSTER_ORDER.length];
+    const match: MatchCfg = { p1: id, p2: rival, stage: def.homeStageId, script: [[40, 'heavy']] };
+    shots.push({
+      kind: 'game',
+      start: ub(2 + k),
+      end: ub(3 + k),
+      match,
+      seed: 1,
+      warmup: framesToFirstHit(match) - 1,
+      hud: false,
+      sfx: true,
+      cutFlash: false,
+      cam: { zoom: (tl) => 1.45 + tl * 0.2, focus: 'mid', anchorY: 0.52 },
+      overlay: (tl) => {
+        grit();
+        lowerThird(def.name, def.title, def.accentColor, tl + 0.05, k % 2 === 0);
+      },
+    });
+  });
+  const cutIn = superShot(ub(12), ub(16), 'hana', 'raja', 'glacier_sanctum', 5201);
+  cutIn.cam = { zoom: () => 1, focus: 'mid' };
+  cutIn.overlay = () => scanlines(0.05);
+  shots.push(cutIn);
+  shots.push(selectShot(ub(16), ub(22)));
+
   // ---- Throws: old vs new, then six more ----
-  word(ub(0), ub(2), 'NEW THROWS', '#ff264d', 'REBUILT FOR ALL 10 FIGHTERS');
-  shots.push({ kind: 'compare', start: ub(2), end: ub(6), scene: 0 });
-  shots.push({ kind: 'compare', start: ub(6), end: ub(10), scene: 1 });
+  word(uc(0), uc(2), 'NEW THROWS', '#ff264d', 'REBUILT FOR ALL 10 FIGHTERS');
+  shots.push({ kind: 'compare', start: uc(2), end: uc(6), scene: 0 });
+  shots.push({ kind: 'compare', start: uc(6), end: uc(10), scene: 1 });
   const throwers: Array<[FighterId, FighterId]> = [
     ['volt', 'gaius'],
     ['yumi', 'rexx'],
@@ -2780,8 +2891,8 @@ function buildUpdateShots(): Shot[] {
     const def = getFighterDef(id);
     shots.push({
       kind: 'game',
-      start: ub(10 + k * 2),
-      end: ub(12 + k * 2),
+      start: uc(10 + k * 2),
+      end: uc(12 + k * 2),
       match: { p1: id, p2: rival, stage: def.homeStageId, x: [440, 520], script: [[40, 'throwBtn']] },
       seed: 1,
       warmup: 46,
@@ -2797,15 +2908,15 @@ function buildUpdateShots(): Shot[] {
   });
 
   // ---- NYX ----
-  word(ub(22), ub(24), 'NYX REBORN', '#c04dff', 'STARBLADE DUELIST');
+  word(uc(22), uc(24), 'NYX REBORN', '#c04dff', 'STARBLADE DUELIST');
   shots.push({
     kind: 'game',
-    start: ub(24),
-    end: ub(28),
+    start: uc(24),
+    end: uc(28),
     match: { p1: 'nyx', p2: 'raja', stage: 'astral_observatory', meter: [80, 20], diff: ['hard', 'easy'] },
     seed: 5301,
     want: { kind: 'combo', min: 5, owner: 0 },
-    eventAt: ub(24) + 0.15,
+    eventAt: uc(24) + 0.15,
     hud: false,
     sfx: true,
     cutFlash: true,
@@ -2815,13 +2926,13 @@ function buildUpdateShots(): Shot[] {
       lowerThird('NYX', 'ALL-NEW SPECIALS + SUPER', '#c04dff', tl, true);
     },
   });
-  shots.push({ kind: 'compare', start: ub(28), end: ub(34), scene: 2, zoom: 1.2 });
+  shots.push({ kind: 'compare', start: uc(28), end: uc(34), scene: 2, zoom: 1.2 });
 
   // ---- Mastery outfits ----
-  word(ub(34), ub(36), '40 OUTFITS', '#ffb52e', 'CLEAR ARCADE MODE. UNLOCK THEM ALL.');
-  shots.push({ kind: 'card', start: ub(36), end: ub(46), draw: outfitCard('kael', 2 * U_BEAT) });
-  shots.push({ kind: 'card', start: ub(46), end: ub(50), draw: goldLineup });
-  const gold = superShot(ub(50), ub(54), 'gaius', 'nyx', 'ironclad_foundry', 5401);
+  word(uc(34), uc(36), '40 OUTFITS', '#ffb52e', 'CLEAR ARCADE MODE. UNLOCK THEM ALL.');
+  shots.push({ kind: 'card', start: uc(36), end: uc(46), draw: outfitCard('kael', 2 * U_BEAT) });
+  shots.push({ kind: 'card', start: uc(46), end: uc(50), draw: goldLineup });
+  const gold = superShot(uc(50), uc(54), 'gaius', 'nyx', 'ironclad_foundry', 5401);
   gold.match.palettes = ['gold', 'apex'];
   gold.overlay = grit;
   shots.push(gold);
@@ -2833,8 +2944,8 @@ function buildUpdateShots(): Shot[] {
   // ---- Training lab ----
   shots.push({
     kind: 'game',
-    start: ub(62),
-    end: ub(68),
+    start: uc(62),
+    end: uc(68),
     match: {
       p1: 'kael',
       p2: 'hana',

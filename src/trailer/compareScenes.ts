@@ -23,7 +23,7 @@ export interface CompareScene {
 export const COMPARE_SCENES: CompareScene[] = [
   { p1: 'gaius', p2: 'kael', stage: 'ironclad_foundry', x: [440, 520], presses: [[40, 'throwBtn']], from: 38, frames: 100 },
   { p1: 'kage', p2: 'raja', stage: 'midnight_bamboo_shrine', x: [440, 520], presses: [[40, 'throwBtn']], from: 38, frames: 100 },
-  { p1: 'nyx', p2: 'yumi', stage: 'astral_observatory', x: [400, 520], presses: [[40, 'heavy'], [56, 'super']], meter: 100, from: 94, frames: 145 },
+  { p1: 'nyx', p2: 'yumi', stage: 'astral_observatory', x: [400, 520], presses: [[40, 'heavy'], [56, 'super']], meter: 100, from: 99, frames: 142 },
 ];
 
 export function setupScene(state: GameState, scene: CompareScene): void {
