@@ -324,6 +324,11 @@ export class ArcadeAudio {
   private narrationLoads = new Map<string, Promise<AudioBuffer | null>>();
   private narrationSource: AudioBufferSourceNode | null = null;
   private narrationToken = 0;
+  private deferredNarration: {
+    clip: NarrationClip;
+    token: number;
+    remainingDelayMs: number;
+  } | null = null;
 
   // Recorded looping music tracks (null = tried and missing, undefined = not tried)
   private musicGain: GainNode | null = null;
@@ -336,6 +341,8 @@ export class ArcadeAudio {
   private cuedMusic: MusicTrackId | null = null;
   private ducked = false;
   private suspendedByLifecycle = false;
+  private pausedByCutscene = false;
+  private cutscenePausedAt = 0;
 
   private sfxBuffers = new Map<SfxClipKey, AudioBuffer>();
   private sfxLoading = false;
@@ -468,7 +475,7 @@ export class ArcadeAudio {
       /* ignore */
     }
 
-    if (this.ctx.state !== 'running' && !this.suspendedByLifecycleHidden()) {
+    if (this.ctx.state !== 'running' && !this.isAudioSuspended()) {
       void this.ctx.resume();
     }
     this.unlocked = true;
@@ -481,6 +488,52 @@ export class ArcadeAudio {
       this.suspendedByLifecycle ||
       (typeof document !== 'undefined' && document.visibilityState === 'hidden')
     );
+  }
+
+  private isAudioSuspended(): boolean {
+    return this.suspendedByLifecycleHidden() || this.pausedByCutscene;
+  }
+
+  public isCutsceneAudioPaused(): boolean {
+    return this.pausedByCutscene;
+  }
+
+  /** Pauses cutscene music and narration in place without losing narration playback position. */
+  public pauseCutsceneAudio(): void {
+    if (this.pausedByCutscene) return;
+    this.pausedByCutscene = true;
+    this.cutscenePausedAt = performance.now();
+    this.stopScheduler();
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend();
+    }
+  }
+
+  /** Resumes cutscene audio cleanly after a user resume, skip, or cutscene teardown. */
+  public resumeCutsceneAudio(): void {
+    if (!this.pausedByCutscene) return;
+    this.pausedByCutscene = false;
+    const deferred = this.deferredNarration;
+    this.deferredNarration = null;
+    if (this.suspendedByLifecycleHidden()) return;
+
+    const finishResume = () => {
+      if (this.pausedByCutscene || this.suspendedByLifecycleHidden()) return;
+      this.refreshMusicPlayback();
+      if (deferred && deferred.token === this.narrationToken) {
+        void this.startNarration(
+          deferred.clip,
+          deferred.token,
+          performance.now() + deferred.remainingDelayMs,
+        );
+      }
+    };
+
+    if (this.ctx && this.unlocked && this.ctx.state !== 'running') {
+      void this.ctx.resume().then(finishResume);
+    } else {
+      finishResume();
+    }
   }
 
   public setSfxEnabled(enabled: boolean): void {
@@ -898,7 +951,7 @@ export class ArcadeAudio {
 
   private readyForSfx(): boolean {
     if (!this.sfxEnabled || !this.ctx || !this.sfxGain) return false;
-    if (this.ctx.state === 'suspended' && !this.suspendedByLifecycleHidden()) {
+    if (this.ctx.state === 'suspended' && !this.isAudioSuspended()) {
       void this.ctx.resume();
     }
     return this.ctx.state === 'running';
@@ -2090,7 +2143,7 @@ export class ArcadeAudio {
       return fallback !== null;
     }
     if (this.ctx.state !== 'running') {
-      if (!this.suspendedByLifecycleHidden()) void this.ctx.resume();
+      if (!this.isAudioSuspended()) void this.ctx.resume();
     }
 
     const now = this.ctx.currentTime;
@@ -2171,15 +2224,23 @@ export class ArcadeAudio {
   private async startNarration(clip: NarrationClip, token: number, deadline: number): Promise<void> {
     const buf = await this.loadNarration(clip);
     if (!buf || !this.ctx || !this.announcerGain || token !== this.narrationToken) return;
+    if (this.pausedByCutscene) {
+      this.deferredNarration = {
+        clip,
+        token,
+        remainingDelayMs: Math.max(0, deadline - this.cutscenePausedAt),
+      };
+      return;
+    }
     if (this.ctx.state !== 'running') {
-      if (this.suspendedByLifecycleHidden()) return;
+      if (this.isAudioSuspended()) return;
       try {
         await this.ctx.resume();
       } catch {
         return;
       }
     }
-    if (token !== this.narrationToken || performance.now() > deadline) return;
+    if (token !== this.narrationToken || this.pausedByCutscene || performance.now() > deadline) return;
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -2197,6 +2258,7 @@ export class ArcadeAudio {
   /** Silences the narrator now. A clip that is still loading will not start. */
   public stopNarration(): void {
     this.narrationToken += 1;
+    this.deferredNarration = null;
     const src = this.narrationSource;
     if (!src) return;
     this.narrationSource = null;
@@ -2285,7 +2347,7 @@ export class ArcadeAudio {
    * A missing stage track falls back to another recorded one, then to the synth (menu stays quiet).
    */
   private refreshMusicPlayback(): void {
-    if (!this.ctx) return;
+    if (!this.ctx || this.pausedByCutscene) return;
     const scene = this.musicScene;
     // A null buffer means the file was tried and could not be loaded.
     const track = resolveMusicTrack(scene, (t) => this.musicBuffers.get(t) === null);
@@ -2345,6 +2407,7 @@ export class ArcadeAudio {
         return;
       }
       this.suspendedByLifecycle = false;
+      if (this.pausedByCutscene) return;
       if (this.ctx && this.unlocked && this.ctx.state !== 'running') {
         void this.ctx.resume().then(() => this.refreshMusicPlayback());
       } else {

@@ -175,6 +175,8 @@ export class ArcadeMapScene {
   private hasBackdrop = false;
   private raf = 0;
   private startTime = 0;
+  private paused = false;
+  private pausedAt = 0;
   private cssW = 0;
   private cssH = 0;
   private dpr = 1;
@@ -230,7 +232,10 @@ export class ArcadeMapScene {
           <span class="amap-head-title">ARCADE ROUTE</span>
           <span class="amap-head-sub">${esc(getFighterDef(opts.playerId).name)} // WORLD TOUR</span>
         </div>
-        <div class="amap-canvas-wrap"><canvas class="amap-canvas" aria-hidden="true"></canvas></div>
+        <div class="amap-canvas-wrap">
+          <canvas class="amap-canvas" aria-hidden="true"></canvas>
+          <div class="amap-pause-pill" aria-live="assertive">PAUSED · TAP TO RESUME</div>
+        </div>
       </div>
       <aside class="amap-card">
         <div class="amap-progress">
@@ -263,7 +268,11 @@ export class ArcadeMapScene {
     this.ctx = this.canvas.getContext('2d');
     this.root.querySelector('.amap-skip')?.addEventListener('click', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       this.skip();
+    });
+    this.root.addEventListener('click', () => {
+      if (this.paused) this.resume();
     });
     document.body.appendChild(this.root);
 
@@ -319,7 +328,7 @@ export class ArcadeMapScene {
   }
 
   private tick = (now: number): void => {
-    if (this.disposed || this.done) return;
+    if (this.disposed || this.done || this.paused) return;
     const p = this.currentProgress(now);
     if (!this.departed && p >= TRAVEL_START) {
       this.departed = true;
@@ -337,6 +346,28 @@ export class ArcadeMapScene {
     }
     this.raf = requestAnimationFrame(this.tick);
   };
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public pause(): void {
+    if (this.disposed || this.done || this.paused || this.opts.freeze !== undefined) return;
+    this.paused = true;
+    this.pausedAt = performance.now();
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.root.classList.add('amap-paused');
+  }
+
+  public resume(): void {
+    if (this.disposed || this.done || !this.paused) return;
+    this.startTime += performance.now() - this.pausedAt;
+    this.paused = false;
+    this.pausedAt = 0;
+    this.root.classList.remove('amap-paused');
+    this.raf = requestAnimationFrame(this.tick);
+  }
 
   /** Ends the cutscene immediately; the done callback fires exactly once. */
   public skip(): void {
@@ -390,7 +421,7 @@ export class ArcadeMapScene {
   }
 
   private redraw(): void {
-    const now = performance.now();
+    const now = this.paused ? this.pausedAt : performance.now();
     const p = this.currentProgress(now);
     this.draw(p, this.opts.freeze !== undefined ? p * ARCADE_TRAVEL_MS : now - this.startTime);
   }

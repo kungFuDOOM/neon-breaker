@@ -22,6 +22,13 @@ import {
   getUnlockedTiersForClears,
   isTierUnlockedForClears,
 } from '../engine/progress';
+import {
+  formatArcadeResumeSubtitle,
+  formatSurvivalResumeSubtitle,
+  resolveSavedPalette,
+  type SavedArcadeRun,
+  type SavedSurvivalRun,
+} from '../engine/runSave';
 import { getStageDef, STAGE_LIST } from '../engine/stages';
 import { getTitleStageForPair } from '../engine/titleRotation';
 import type { TutorialHudSnapshot } from '../engine/tutorial';
@@ -62,6 +69,14 @@ export interface PreviewCanvasRefs {
   splashRight: HTMLCanvasElement | null;
 }
 
+export interface ConfirmModalSnapshot {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  danger?: boolean;
+}
+
 export interface HudCallbacks {
   onEnterModeSelect: (mode: GameMode) => void;
   /** Starts the 6-step Guided Basics Tutorial directly from the Title screen. */
@@ -72,6 +87,12 @@ export interface HudCallbacks {
   onOpenOnline: () => void;
   /** Opens the Endings Replay menu. */
   onOpenEndings: () => void;
+  onResumeArcadeRun: () => void;
+  onAbandonArcadeRun: () => void;
+  onResumeSurvivalRun: () => void;
+  onAbandonSurvivalRun: () => void;
+  onConfirmModalOk: () => void;
+  onConfirmModalCancel: () => void;
   onBackToTitle: () => void;
   onSelectMode: (mode: GameMode) => void;
   onSelectDifficulty: (diff: AiDifficulty) => void;
@@ -196,6 +217,12 @@ export interface UiConfigSnapshot {
   onlineTags?: [string, string];
   /** Set only during an online match: latest measured ping in ms, or null while pending. */
   onlinePingMs?: number | null;
+  /** Saved offline Arcade run available to resume from Title. */
+  savedArcadeRun?: SavedArcadeRun | null;
+  /** Saved offline Survival run available to resume from Title. */
+  savedSurvivalRun?: SavedSurvivalRun | null;
+  /** Active confirmation modal (abandon or replace saved run). */
+  confirmModal?: ConfirmModalSnapshot | null;
 }
 
 export interface PingBadgeState {
@@ -426,14 +453,19 @@ export function renderAudioSettingsMarkup(
 export function getTitleStartHint(opts: {
   touchUiEnabled: boolean;
   gamepadConnectedCount: number;
+  hasSavedArcade?: boolean;
 }): string {
   if (opts.touchUiEnabled) {
-    return 'TAP TO START · CHOOSE A MODE';
+    return opts.hasSavedArcade ? 'TAP CONTINUE OR CHOOSE A MODE' : 'TAP TO START · CHOOSE A MODE';
   }
   if (opts.gamepadConnectedCount > 0) {
-    return 'CHOOSE A MODE · PRESS <strong>A</strong> OR <strong>START</strong>';
+    return opts.hasSavedArcade
+      ? 'PRESS <strong>A</strong> OR <strong>START</strong> TO CONTINUE · CHOOSE ANY MODE'
+      : 'CHOOSE A MODE · PRESS <strong>A</strong> OR <strong>START</strong>';
   }
-  return 'CHOOSE A MODE TO ENTER CHARACTER SELECT · PRESS <strong>ENTER</strong> FOR ARCADE';
+  return opts.hasSavedArcade
+    ? 'PRESS <strong>ENTER</strong> TO CONTINUE · OR CHOOSE ANY MODE'
+    : 'CHOOSE A MODE TO ENTER CHARACTER SELECT · PRESS <strong>ENTER</strong> FOR ARCADE';
 }
 
 export function getPauseResumeHint(opts: {
@@ -1754,10 +1786,18 @@ export class ArcadeHud {
       survivalBest: config.survivalBest,
       unlockedEndings: config.unlockedEndings,
       survival: config.survival,
+      savedArcadeRun: config.savedArcadeRun ?? null,
+      savedSurvivalRun: config.savedSurvivalRun ?? null,
+      confirmModal: config.confirmModal ?? null,
     });
 
     if (sig === this.lastOverlaySignature) {
-      if (config.screen === 'title' && !config.showMoveList && !config.showSettings) {
+      if (
+        config.screen === 'title' &&
+        !config.showMoveList &&
+        !config.showSettings &&
+        !config.confirmModal
+      ) {
         this.updatePreloadProgress(config.preloadLoaded, config.preloadTotal, config.preloadReady);
       }
       return;
@@ -1765,7 +1805,10 @@ export class ArcadeHud {
     this.lastOverlaySignature = sig;
     this.clearOverlayRefs();
 
-    if (config.showMoveList) {
+    if (config.confirmModal) {
+      this.overlayLayer.classList.add('active');
+      this.renderConfirmModal(config.confirmModal);
+    } else if (config.showMoveList) {
       this.overlayLayer.classList.add('active');
       this.renderMoveListModal(config);
     } else if (config.showSettings) {
@@ -1861,9 +1904,88 @@ export class ArcadeHud {
         </button>
       `;
 
+    const savedArcade = config.savedArcadeRun ?? null;
+    const savedSurvival = config.savedSurvivalRun ?? null;
+    const hasAnySave = Boolean(savedArcade || savedSurvival);
+    const hasDualSaves = Boolean(savedArcade && savedSurvival);
+
+    const resolveSavedPortrait = (fighterId: FighterId, palette: PaletteId): string => {
+      const effective = resolveSavedPalette(fighterId, palette, (id, pal) =>
+        isTierUnlockedForClears(config.clearCounts[id] ?? 0, pal),
+      );
+      return config.portraitSrc(fighterId, effective);
+    };
+
+    const resumeCardsHtml: string[] = [];
+    if (savedArcade) {
+      const portrait = resolveSavedPortrait(savedArcade.fighterId, savedArcade.palette);
+      resumeCardsHtml.push(`
+        <div class="splash-resume-card is-arcade">
+          <button
+            type="button"
+            class="splash-resume-btn is-arcade"
+            data-splash-action="resume-arcade"
+            data-nav-key="resume:arcade"
+          >
+            <span class="splash-resume-inner">
+              <img class="splash-resume-portrait" src="${portrait}" alt="" draggable="false" />
+              <span class="splash-resume-copy">
+                <span class="splash-resume-title">CONTINUE ARCADE</span>
+                <span class="splash-resume-sub splash-resume-sub-full">${formatArcadeResumeSubtitle(savedArcade, false)}</span>
+                <span class="splash-resume-sub splash-resume-sub-compact">${formatArcadeResumeSubtitle(savedArcade, true)}</span>
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="splash-abandon-btn"
+            data-splash-action="abandon-arcade"
+            data-nav-key="abandon:arcade"
+            aria-label="Abandon Saved Arcade Run"
+          >
+            <span class="splash-abandon-inner">ABANDON</span>
+          </button>
+        </div>
+      `);
+    }
+    if (savedSurvival) {
+      const portrait = resolveSavedPortrait(savedSurvival.fighterId, savedSurvival.palette);
+      resumeCardsHtml.push(`
+        <div class="splash-resume-card is-survival">
+          <button
+            type="button"
+            class="splash-resume-btn is-survival"
+            data-splash-action="resume-survival"
+            data-nav-key="resume:survival"
+          >
+            <span class="splash-resume-inner">
+              <img class="splash-resume-portrait" src="${portrait}" alt="" draggable="false" />
+              <span class="splash-resume-copy">
+                <span class="splash-resume-title">CONTINUE SURVIVAL</span>
+                <span class="splash-resume-sub">${formatSurvivalResumeSubtitle(savedSurvival)}</span>
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="splash-abandon-btn"
+            data-splash-action="abandon-survival"
+            data-nav-key="abandon:survival"
+            aria-label="Abandon Saved Survival Run"
+          >
+            <span class="splash-abandon-inner">ABANDON</span>
+          </button>
+        </div>
+      `);
+    }
+
+    const resumeStripHtml = hasAnySave
+      ? `<div class="splash-resume-strip ${hasDualSaves ? 'is-dual' : ''}" role="region" aria-label="Saved Runs">${resumeCardsHtml.join('')}</div>`
+      : '';
+
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop splash-backdrop">
-        <div id="splash-screen" class="splash-screen ${config.preloadReady ? 'is-ready' : ''}">
+        <div id="splash-screen" class="splash-screen ${config.preloadReady ? 'is-ready' : ''} ${hasAnySave ? 'has-saved-run' : ''} ${hasDualSaves ? 'has-dual-saved-runs' : ''}">
           <div class="splash-stage-bg" aria-hidden="true">
             <div
               class="splash-stage-layer is-active"
@@ -1932,6 +2054,7 @@ export class ArcadeHud {
             </div>
 
             <div class="splash-mode-panel">
+              ${resumeStripHtml}
               <div class="splash-mode-grid">
                 ${modeButtonsHtml}
                 ${tutorialButtonHtml}
@@ -1939,7 +2062,7 @@ export class ArcadeHud {
                 ${endingsButtonHtml}
               </div>
               <div class="splash-press-hint">
-                ${getTitleStartHint(config)}
+                ${getTitleStartHint({ ...config, hasSavedArcade: Boolean(savedArcade) })}
               </div>
             </div>
           </div>
@@ -1963,6 +2086,18 @@ export class ArcadeHud {
       });
     });
 
+    this.overlayLayer
+      .querySelector('[data-splash-action="resume-arcade"]')
+      ?.addEventListener('click', () => this.cb.onResumeArcadeRun());
+    this.overlayLayer
+      .querySelector('[data-splash-action="abandon-arcade"]')
+      ?.addEventListener('click', () => this.cb.onAbandonArcadeRun());
+    this.overlayLayer
+      .querySelector('[data-splash-action="resume-survival"]')
+      ?.addEventListener('click', () => this.cb.onResumeSurvivalRun());
+    this.overlayLayer
+      .querySelector('[data-splash-action="abandon-survival"]')
+      ?.addEventListener('click', () => this.cb.onAbandonSurvivalRun());
     this.overlayLayer
       .querySelector('[data-splash-action="tutorial"]')
       ?.addEventListener('click', () => this.cb.onStartTutorial());
@@ -2488,18 +2623,52 @@ export class ArcadeHud {
       ?.addEventListener('click', () => this.cb.onCloseSettings());
   }
 
+  private renderConfirmModal(modal: ConfirmModalSnapshot): void {
+    this.overlayLayer.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="modal-card confirm-card ${modal.danger ? 'is-danger' : ''}" role="alertdialog" aria-modal="true" aria-label="${modal.title}">
+          <div class="modal-title">${modal.title}</div>
+          <div class="modal-sub confirm-message">${modal.message}</div>
+          <div class="modal-actions confirm-actions">
+            <button type="button" class="modal-btn" data-confirm="cancel" data-nav-key="confirm:cancel"><span>${modal.cancelLabel}</span></button>
+            <button type="button" class="modal-btn ${modal.danger ? 'danger' : 'primary'}" data-confirm="ok" data-nav-key="confirm:ok"><span>${modal.confirmLabel}</span></button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.overlayLayer
+      .querySelector('[data-confirm="cancel"]')
+      ?.addEventListener('click', () => this.cb.onConfirmModalCancel());
+    this.overlayLayer
+      .querySelector('[data-confirm="ok"]')
+      ?.addEventListener('click', () => this.cb.onConfirmModalOk());
+  }
+
   private renderPauseModal(config: UiConfigSnapshot): void {
     const isTutorial = config.mode === 'tutorial';
+    const isArcade = config.mode === 'arcade';
+    const isSurvival = config.mode === 'survival';
+    const isSavedRunMode = isArcade || isSurvival;
     const resumeLabel = isTutorial ? 'RESUME TUTORIAL' : 'RESUME FIGHT';
     const rematchLabel = isTutorial
       ? 'RESTART TUTORIAL'
       : config.mode === 'training'
         ? 'RESET POSITIONS'
-        : config.mode === 'survival'
+        : isSurvival
           ? 'RESTART RUN'
           : 'REMATCH';
-    const backAction = isTutorial ? 'title' : 'select';
-    const backLabel = isTutorial ? 'MAIN MENU' : 'CHARACTER SELECT';
+    const backAction = isTutorial || isSavedRunMode ? 'title' : 'select';
+    const backLabel = isSavedRunMode
+      ? 'SAVE & QUIT'
+      : isTutorial
+        ? 'MAIN MENU'
+        : 'CHARACTER SELECT';
+    const pauseSubtitle = isArcade
+      ? `FIGHT ${config.arcadeStage} OF ${config.arcadeTotalStages} · ${getPauseResumeHint(config)}`
+      : isSurvival
+        ? `FIGHT ${(config.survival?.streak ?? 0) + 1} · STREAK ${config.survival?.streak ?? 0} · ${getPauseResumeHint(config)}`
+        : getPauseResumeHint(config);
     const layoutBtnHtml =
       config.mode !== 'local2p'
         ? `<button type="button" class="modal-setting-btn active" data-pause-setting="layout" data-nav-key="pause:layout">
@@ -2512,7 +2681,7 @@ export class ArcadeHud {
       <div class="overlay-backdrop">
         <div class="modal-card pause-card">
           <div class="modal-title">PAUSED</div>
-          <div class="modal-sub">${getPauseResumeHint(config)}</div>
+          <div class="modal-sub">${pauseSubtitle}</div>
           ${this.renderAudioSettingsPanel(config, { showLayout })}
           <div class="modal-actions">
             <button type="button" class="modal-btn primary" data-modal="resume" data-nav-key="modal:resume"><span>${resumeLabel}</span></button>
@@ -2802,6 +2971,11 @@ export class ArcadeHud {
       actions =
         button('rematch', 'TRY AGAIN', 'primary') +
         button('select', 'CHARACTER SELECT') +
+        button('title', 'MAIN MENU');
+    } else if (config.mode === 'arcade' && !config.canAdvanceArcade) {
+      actions =
+        button('rematch', 'CONTINUE', 'primary') +
+        button('select', 'END RUN') +
         button('title', 'MAIN MENU');
     } else {
       const next = config.canAdvanceArcade

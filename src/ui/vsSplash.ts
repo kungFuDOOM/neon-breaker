@@ -106,15 +106,21 @@ function renderSide(side: VsSplashSide, slot: 'p1' | 'p2'): string {
 
 export class VsSplash {
   private readonly root: HTMLElement;
+  private readonly skipBtn: HTMLButtonElement | null;
   private readonly onDone: () => void;
   private readonly openedAt = performance.now();
-  private timer: ReturnType<typeof setTimeout>;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private remainingMs: number;
+  private startedAt: number;
+  private paused = false;
   private closed = false;
 
   constructor(opts: VsSplashOptions) {
     this.onDone = opts.onDone;
     const stage = getStageDef(opts.stageId);
     const durationMs = opts.durationMs ?? VS_SPLASH_MS;
+    this.remainingMs = durationMs;
+    this.startedAt = performance.now();
 
     this.root = document.createElement('div');
     this.root.className = 'vs-splash';
@@ -136,11 +142,47 @@ export class VsSplash {
         <span class="vs-stage-sub">${stage.subtitle}</span>
         <button type="button" class="vs-skip">SKIP</button>
       </div>`;
+    this.skipBtn = this.root.querySelector<HTMLButtonElement>('.vs-skip');
     this.root.addEventListener('click', () => {
+      if (this.paused) {
+        this.skip();
+        return;
+      }
       if (performance.now() - this.openedAt >= TAP_GUARD_MS) this.skip();
     });
     opts.mount.appendChild(this.root);
-    this.timer = setTimeout(() => this.skip(), durationMs);
+    this.timer = setTimeout(() => this.skip(), this.remainingMs);
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  /** Stops the auto-advance timer so a fight never starts while the app is hidden. */
+  pause(): void {
+    if (this.closed || this.paused) return;
+    this.paused = true;
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.remainingMs = Math.max(0, this.remainingMs - (performance.now() - this.startedAt));
+    this.root.classList.add('is-paused');
+    if (this.skipBtn) this.skipBtn.textContent = 'RESUME';
+  }
+
+  /** Resumes the remaining countdown after a pause. */
+  resume(): void {
+    if (this.closed || !this.paused) return;
+    this.paused = false;
+    this.root.classList.remove('is-paused');
+    if (this.skipBtn) this.skipBtn.textContent = 'SKIP';
+    this.startedAt = performance.now();
+    if (this.remainingMs <= 0) {
+      this.skip();
+      return;
+    }
+    this.timer = setTimeout(() => this.skip(), this.remainingMs);
   }
 
   /** Ends the splash now and starts the match. */
@@ -154,7 +196,11 @@ export class VsSplash {
   dispose(): void {
     if (this.closed) return;
     this.closed = true;
-    clearTimeout(this.timer);
+    this.paused = false;
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
     this.root.remove();
   }
 }

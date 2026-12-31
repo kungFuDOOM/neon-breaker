@@ -11229,3 +11229,501 @@ html.ios-native .util-btn {
     touch-action: pan-y;
   }
 }
+
+/* ==========================================================================
+   SAVED RUN RESUME STRIP, CONFIRM MODAL, & PAUSED SCENE OVERLAYS
+   ========================================================================== */
+
+.splash-resume-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(8px, 1.1vw, 12px);
+}
+
+.splash-resume-strip.is-dual {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.splash-resume-card {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.splash-resume-btn,
+.splash-abandon-btn {
+  appearance: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  border: 2px solid rgba(255, 212, 71, 0.8);
+  color: #ffffff;
+  transform: skewX(-10deg);
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.14s, box-shadow 0.14s, filter 0.14s, opacity 0.2s;
+}
+
+.splash-resume-btn {
+  flex: 1;
+  min-width: 0;
+  padding: clamp(6px, 0.9vh, 10px) clamp(10px, 1.2vw, 16px);
+  text-align: left;
+}
+
+.splash-resume-btn.is-arcade {
+  border-color: #fff0a6;
+  border-left: 5px solid #ffd447;
+  background:
+    linear-gradient(
+      125deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.03) 34%,
+      transparent 34.5%
+    ),
+    linear-gradient(145deg, rgba(168, 22, 54, 0.96) 0%, rgba(196, 86, 20, 0.95) 55%, rgba(114, 24, 42, 0.98) 100%);
+  box-shadow:
+    0 4px 0 #550919,
+    0 0 22px rgba(255, 164, 48, 0.44),
+    inset 0 1px 0 rgba(255, 246, 204, 0.36);
+}
+
+.splash-resume-btn.is-survival {
+  border-color: rgba(56, 245, 165, 0.86);
+  border-left: 5px solid #00e5ff;
+  background:
+    linear-gradient(
+      125deg,
+      rgba(120, 255, 214, 0.16) 0%,
+      rgba(0, 229, 255, 0.04) 34%,
+      transparent 34.5%
+    ),
+    linear-gradient(145deg, rgba(10, 56, 68, 0.96) 0%, rgba(8, 28, 52, 0.98) 100%);
+  box-shadow:
+    0 4px 0 #051424,
+    0 0 20px rgba(0, 229, 255, 0.36),
+    inset 0 1px 0 rgba(190, 255, 238, 0.34);
+}
+
+.splash-resume-btn::before,
+.splash-resume-btn::after {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.splash-resume-btn::before {
+  top: 3px;
+  left: 3px;
+  border-top: 2px solid rgba(255, 248, 212, 0.9);
+  border-left: 2px solid rgba(255, 248, 212, 0.9);
+}
+
+.splash-resume-btn::after {
+  right: 3px;
+  bottom: 3px;
+  border-right: 2px solid rgba(255, 248, 212, 0.9);
+  border-bottom: 2px solid rgba(255, 248, 212, 0.9);
+}
+
+.splash-resume-btn.is-survival::before,
+.splash-resume-btn.is-survival::after {
+  border-color: rgba(128, 255, 232, 0.9);
+}
+
+.splash-resume-btn:hover,
+.splash-resume-btn.gp-focused {
+  border-color: #ffffff;
+  filter: brightness(1.08);
+  transform: skewX(-10deg) translateY(-2px);
+}
+
+.splash-resume-btn:active {
+  transform: skewX(-10deg) translateY(1px);
+}
+
+.splash-resume-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+  transform: skewX(10deg);
+}
+
+.splash-resume-portrait {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  background: rgba(6, 10, 24, 0.85);
+  image-rendering: pixelated;
+}
+
+.splash-resume-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.splash-resume-title {
+  font-family: var(--font-display);
+  font-size: clamp(18px, 2vw, 24px);
+  font-style: italic;
+  letter-spacing: 0.08em;
+  line-height: 1.02;
+  color: #ffffff;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.splash-resume-sub {
+  font-size: clamp(12px, 1.15vw, 15px);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #fff2c6;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.splash-resume-btn.is-survival .splash-resume-sub {
+  color: #b2f7ff;
+}
+
+.splash-resume-sub-compact {
+  display: none;
+}
+
+.splash-abandon-btn {
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 92px;
+  padding: 6px 12px;
+  border-color: rgba(255, 86, 114, 0.65);
+  background: linear-gradient(155deg, rgba(58, 14, 28, 0.94) 0%, rgba(22, 8, 18, 0.98) 100%);
+  box-shadow: 0 4px 0 #1f050d;
+  color: #ffb8c4;
+}
+
+.splash-abandon-btn:hover,
+.splash-abandon-btn.gp-focused {
+  border-color: #ff6b84;
+  background: linear-gradient(155deg, rgba(132, 22, 48, 0.96) 0%, rgba(62, 10, 26, 0.98) 100%);
+  color: #ffffff;
+  transform: skewX(-10deg) translateY(-2px);
+}
+
+.splash-abandon-inner {
+  transform: skewX(10deg);
+  font-family: var(--font-display);
+  font-size: clamp(13px, 1.2vw, 16px);
+  font-style: italic;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.splash-screen:not(.is-ready) .splash-resume-btn,
+.splash-screen:not(.is-ready) .splash-abandon-btn {
+  opacity: 0.42;
+  pointer-events: none;
+  filter: saturate(0.5);
+}
+
+/* Confirmation modal (abandon / replace saved run) */
+.modal-card.confirm-card {
+  max-width: 480px;
+}
+
+.modal-card.confirm-card.is-danger {
+  border-color: rgba(255, 78, 108, 0.85);
+}
+
+.confirm-message {
+  font-size: clamp(14px, 1.4vw, 16px);
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  color: #dce8ff;
+}
+
+.confirm-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.modal-btn.danger {
+  border-color: #ff6b84;
+  background: linear-gradient(145deg, #c7183c 0%, #800f28 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 0 #450614, 0 0 18px rgba(255, 62, 96, 0.42);
+}
+
+.modal-btn.danger:hover,
+.modal-btn.danger.gp-focused {
+  border-color: #ffffff;
+  filter: brightness(1.1);
+}
+
+/* Cutscene pause overlay */
+.cut-pause-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  background: rgba(4, 6, 16, 0.72);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.cutscene.is-paused .cut-pause-overlay {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cut-pause-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 30px;
+  border: 2px solid var(--cut-hero, var(--cyan));
+  background: rgba(8, 12, 28, 0.94);
+  box-shadow: 0 0 28px rgba(0, 0, 0, 0.75);
+  text-align: center;
+}
+
+.cut-pause-title {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 4vw, 44px);
+  font-style: italic;
+  letter-spacing: 0.12em;
+  color: #ffffff;
+}
+
+.cut-pause-hint {
+  font-size: clamp(12px, 1.3vw, 15px);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #b8dcff;
+}
+
+/* Arcade map travel pause pill */
+.amap-canvas-wrap {
+  position: relative;
+}
+
+.amap-pause-pill {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  display: none;
+  padding: 10px 22px;
+  border: 2px solid var(--amap-accent, #00e5ff);
+  background: rgba(6, 10, 26, 0.94);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: clamp(18px, 2.4vw, 26px);
+  font-style: italic;
+  letter-spacing: 0.1em;
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.78);
+  white-space: nowrap;
+}
+
+.amap.amap-paused .amap-pause-pill {
+  display: block;
+}
+
+/* VS splash paused visual cue */
+.vs-splash.is-paused .vs-skip {
+  border-color: #ffd447;
+  color: #fff3b0;
+  box-shadow: 0 0 18px rgba(255, 212, 71, 0.55);
+}
+
+/* Landscape phone (844x390 and similar compact landscape viewports):
+   Fit both Arcade and Survival resume cards plus all 8 mode options (including Endings)
+   inside 390px height with zero overlap, zero clipping, and zero hidden menu options. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .splash-screen.has-saved-run {
+    gap: 4px;
+    padding-top: max(4px, env(safe-area-inset-top, 0px));
+    padding-bottom: max(4px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .splash-screen.has-saved-run .splash-hero {
+    min-height: 74px;
+    gap: 8px;
+  }
+
+  .splash-screen.has-saved-run .splash-preview-canvas {
+    max-height: 82px;
+  }
+
+  .splash-screen.has-saved-run .splash-fighter-tag {
+    font-size: 9px;
+    margin-top: -6px;
+  }
+
+  .splash-screen.has-saved-run .splash-kicker {
+    font-size: 10px;
+    letter-spacing: 0.16em;
+  }
+
+  .splash-screen.has-saved-run .splash-logo-neon {
+    font-size: 32px;
+  }
+
+  .splash-screen.has-saved-run .splash-logo-breaker {
+    font-size: 30px;
+  }
+
+  .splash-screen.has-saved-run .splash-features {
+    display: none;
+  }
+
+  .splash-screen.has-saved-run .splash-bottom-deck {
+    gap: 4px;
+    padding: 2px 6px;
+  }
+
+  .splash-screen.has-saved-run .splash-mode-panel {
+    gap: 5px;
+  }
+
+  .splash-screen.has-saved-run .splash-mode-grid {
+    gap: 5px;
+  }
+
+  .splash-screen.has-saved-run .splash-mode-btn {
+    padding: 5px 5px;
+  }
+
+  .splash-screen.has-saved-run .splash-mode-grid .splash-tutorial-btn,
+  .splash-screen.has-saved-run .splash-mode-grid .splash-online-btn,
+  .splash-screen.has-saved-run .splash-mode-grid .splash-endings-btn {
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+
+  .splash-screen.has-saved-run .splash-mode-title {
+    font-size: 17px;
+  }
+
+  .splash-screen.has-saved-run .splash-mode-sub {
+    font-size: 10.5px;
+    line-height: 1.12;
+  }
+
+  .splash-screen.has-saved-run .splash-press-hint {
+    font-size: 10.5px;
+    line-height: 1.15;
+  }
+
+  .splash-resume-strip {
+    gap: 6px;
+  }
+
+  .splash-resume-card {
+    gap: 5px;
+  }
+
+  .splash-resume-btn {
+    min-height: 36px;
+    padding: 3px 8px;
+  }
+
+  .splash-resume-inner {
+    gap: 7px;
+  }
+
+  .splash-resume-portrait {
+    width: 28px;
+    height: 28px;
+  }
+
+  .splash-resume-title {
+    font-size: 14px;
+    letter-spacing: 0.05em;
+  }
+
+  .splash-resume-sub {
+    font-size: 10.5px;
+    line-height: 1.1;
+  }
+
+  .splash-resume-sub-full {
+    display: none;
+  }
+
+  .splash-resume-sub-compact {
+    display: block;
+  }
+
+  .splash-abandon-btn {
+    min-width: 68px;
+    min-height: 36px;
+    padding: 3px 7px;
+  }
+
+  .splash-abandon-inner {
+    font-size: 12px;
+    letter-spacing: 0.05em;
+  }
+}
+
+/* Portrait phone resume strip */
+@media (orientation: portrait) and (max-width: 900px) {
+  .splash-resume-strip.is-dual {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+  }
+
+  .splash-resume-btn,
+  .splash-abandon-btn {
+    transform: skewX(-6deg);
+  }
+
+  .splash-resume-inner,
+  .splash-abandon-inner {
+    transform: skewX(6deg);
+  }
+
+  .splash-resume-btn:hover,
+  .splash-resume-btn.gp-focused,
+  .splash-abandon-btn:hover,
+  .splash-abandon-btn.gp-focused {
+    transform: skewX(-6deg) translateY(-1px);
+  }
+
+  .splash-resume-portrait {
+    width: 34px;
+    height: 34px;
+  }
+
+  .splash-resume-title {
+    font-size: 17px;
+  }
+
+  .splash-resume-sub {
+    font-size: 11px;
+  }
+
+  .splash-abandon-btn {
+    min-width: 74px;
+    padding: 6px 8px;
+  }
+}

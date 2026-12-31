@@ -33,6 +33,8 @@ export interface CutscenePlayerOptions {
   onNarration?: (clip: NarrationClip, maxDelay: number) => void;
   /** The line on screen is gone, or an unvoiced one took over. Any clip has to stop now. */
   onNarrationStop?: () => void;
+  /** Fired when cutscene pause state toggles (used to pause/resume cutscene audio). */
+  onPauseChange?: (paused: boolean) => void;
   /** Fired exactly once, after the cutscene plays out or is skipped. Never after dispose(). */
   onComplete: () => void;
 }
@@ -102,6 +104,7 @@ export class CutscenePlayer {
   private readonly spokenText: HTMLElement;
   private readonly titleCard: HTMLElement;
   private readonly endCard: HTMLElement;
+  private readonly pauseOverlay: HTMLElement;
   private readonly meter: HTMLElement;
   private readonly resizer: ResizeObserver;
   private readonly openedAt = performance.now();
@@ -111,6 +114,7 @@ export class CutscenePlayer {
   private pictureTime = 0;
   private shownLine = '';
   private shownLetters = -1;
+  private paused = false;
   private closed = false;
 
   constructor(opts: CutscenePlayerOptions) {
@@ -136,6 +140,12 @@ export class CutscenePlayer {
           <span>${def.name}</span><b>${script.title}</b>
         </div>
         <div class="cut-card cut-end-card" aria-hidden="true"><b>THE END</b></div>
+        <div class="cut-pause-overlay" aria-live="assertive" aria-hidden="true">
+          <div class="cut-pause-card">
+            <span class="cut-pause-title">PAUSED</span>
+            <span class="cut-pause-hint">TAP OR PRESS ENTER TO RESUME</span>
+          </div>
+        </div>
       </div>
       <div class="cut-bar cut-bar-bottom">
         <div class="cut-box" aria-hidden="true">
@@ -160,6 +170,7 @@ export class CutscenePlayer {
     this.spokenText = find('.cut-spoken');
     this.titleCard = find('.cut-title-card');
     this.endCard = find('.cut-end-card');
+    this.pauseOverlay = find('.cut-pause-overlay');
     this.meter = find('.cut-meter i');
 
     this.painter = new CutscenePainter(find<HTMLCanvasElement>('.cut-canvas'), opts.assets, {
@@ -189,7 +200,10 @@ export class CutscenePlayer {
     );
 
     if (!frozen) {
-      this.root.addEventListener('click', () => this.advance());
+      this.root.addEventListener('click', () => {
+        if (this.paused) this.resume();
+        else this.advance();
+      });
       find('.cut-skip').addEventListener('click', (e) => {
         e.stopPropagation();
         this.skip();
@@ -210,24 +224,64 @@ export class CutscenePlayer {
     if (!frozen) this.raf = requestAnimationFrame(this.tick);
   }
 
-  /** Finishes the line being typed, or moves on to the next one. */
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  /** Freezes cutscene visuals, timeline, and audio until resume() or skip() is called. */
+  pause(): void {
+    if (this.closed || this.paused || this.opts.freezeAt !== undefined) return;
+    this.paused = true;
+    this.controller.setPaused(true);
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.lastTick = 0;
+    this.root.classList.add('is-paused');
+    this.pauseOverlay.setAttribute('aria-hidden', 'false');
+    this.opts.onPauseChange?.(true);
+  }
+
+  /** Resumes cutscene playback cleanly from the paused timestamp without skipping lines. */
+  resume(): void {
+    if (this.closed || !this.paused) return;
+    this.paused = false;
+    this.root.classList.remove('is-paused');
+    this.pauseOverlay.setAttribute('aria-hidden', 'true');
+    this.controller.setPaused(false);
+    this.opts.onPauseChange?.(false);
+    this.lastTick = 0;
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  /** Finishes the line being typed, or moves on to the next one. Resumes first if paused. */
   advance(): void {
-    if (this.closed || this.isGuarded()) return;
+    if (this.closed) return;
+    if (this.paused) {
+      this.resume();
+      return;
+    }
+    if (this.isGuarded()) return;
     this.controller.advance();
   }
 
   /** Ends the cutscene now. */
   skip(): void {
-    if (this.closed || this.opts.freezeAt !== undefined || this.isGuarded()) return;
+    if (this.closed || this.opts.freezeAt !== undefined) return;
+    if (!this.paused && this.isGuarded()) return;
     this.controller.skip();
   }
 
   /** Removes the cutscene without running its follow-up. */
   dispose(): void {
     if (this.closed) return;
+    const wasPaused = this.paused;
     this.closed = true;
+    this.paused = false;
     cancelAnimationFrame(this.raf);
     this.controller.dispose();
+    if (wasPaused) {
+      this.opts.onPauseChange?.(false);
+    }
     this.resizer.disconnect();
     this.painter.dispose();
     this.root.remove();
