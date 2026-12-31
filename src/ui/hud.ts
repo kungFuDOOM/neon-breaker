@@ -2182,6 +2182,8 @@ export class ArcadeHud {
   private renderCharacterSelect(config: UiConfigSnapshot): void {
     const base = import.meta.env.BASE_URL;
     const selectedStage = getStageDef(config.stageId);
+    // CSS custom properties resolve relative URLs against the consuming stylesheet.
+    const stageBackdropUrl = new URL(`${base}${selectedStage.imageFile}?v=${SPRITE_ASSET_VERSION}`, document.baseURI).href;
     const isArcade = config.mode === 'arcade';
     const isSurvival = config.mode === 'survival';
     const isSolo = isSoloMode(config.mode);
@@ -2422,7 +2424,7 @@ export class ArcadeHud {
 
             <div
               class="cs-stage-showcase"
-              style="--cs-stage-bg: url('${base}${selectedStage.imageFile}?v=${SPRITE_ASSET_VERSION}'); --cs-stage-accent: ${selectedStage.accentColor};"
+              style="--cs-stage-bg: url('${stageBackdropUrl}'); --cs-stage-accent: ${selectedStage.accentColor};"
             >
               <div
                 class="cs-fighter-stage p1 ${activeSlot === 0 ? 'active-slot' : ''}"
