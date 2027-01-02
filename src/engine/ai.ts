@@ -407,7 +407,7 @@ export function computeAiInput(
     ) {
       if (
         self.superMeter >= MAX_SUPER_METER &&
-        dist < (isBoss ? 520 : 210) &&
+        dist < (isBoss ? 300 : 210) &&
         nextRand(ai) < tuning.superUseChance
       ) {
         input.super = true;
@@ -450,7 +450,7 @@ export function computeAiInput(
     ) {
       if (
         self.superMeter >= MAX_SUPER_METER &&
-        dist < (isBoss ? 520 : isStriker ? 240 : isMuayThai ? 220 : 190) &&
+        dist < (isBoss ? 300 : isStriker ? 240 : isMuayThai ? 220 : 190) &&
         nextRand(ai) < tuning.superUseChance
       ) {
         input.super = true;
@@ -597,7 +597,7 @@ export function computeAiInput(
   }
 
   // Punish opportunity after a successful Perfect Parry!
-  const parryPunishRange = isBoss ? 190 : isMuayThai ? 155 : 135;
+  const parryPunishRange = isBoss ? 165 : isMuayThai ? 155 : 135;
   if (self.state === 'parry' && self.stateFrame >= 3 && dist < parryPunishRange) {
     if (self.superMeter >= MAX_SUPER_METER && (isMuayThai || isBoss) && nextRand(ai) < tuning.superUseChance) {
       input.super = true;
@@ -880,7 +880,7 @@ export function computeAiInput(
         }
         return input;
       }
-      if (isBoss && dist < 275 && nextRand(ai) < 0.62 * tuning.aggression) {
+      if (isBoss && dist < 245 && nextRand(ai) < 0.62 * tuning.aggression) {
         if (self.superMeter >= MAX_SUPER_METER && nextRand(ai) < tuning.superUseChance * 0.75) {
           input.super = true;
           ai.decisionCooldown = 28;
@@ -955,7 +955,7 @@ export function computeAiInput(
 
     // 3. Super punish / burst when meter is full and opponent is grounded in range.
     const superRange = isBoss
-      ? 680
+      ? 330
       : isNinja
         ? 360
         : isMuayThai || isStriker || isPoke

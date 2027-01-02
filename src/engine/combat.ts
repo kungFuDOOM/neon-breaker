@@ -2878,7 +2878,7 @@ function updateFighterPreMove(
       ) {
         const slashX =
           fighter.currentMove === 'super'
-            ? STAGE_WIDTH / 2
+            ? Math.max(STAGE_LEFT_BOUND, Math.min(STAGE_RIGHT_BOUND, fighter.x + fighter.facing * 175))
             : fighter.x + fighter.facing * 88;
         emitVfx(state, 'slashTrail', slashX, fighter.y - 84, {
           facing: fighter.facing,
