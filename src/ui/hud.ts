@@ -9,7 +9,7 @@ import {
   type ActiveInputDevice,
   type ControlLabelContext,
 } from '../engine/controlLabels';
-import { ARCADE_FINAL_BOSS_ID, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
+import { ARCADE_FINAL_BOSS_ID, FIGHTER_LIST, getFighterDef, ROSTER_ORDER } from '../engine/fighters';
 import {
   getFighterPalette,
   MASTERY_TIERS,
@@ -523,7 +523,7 @@ const DIFFICULTY_LABELS: Array<{ id: AiDifficulty; label: string }> = [
 
 
 
-const MAX_ROSTER_HP = 1120;
+const MAX_ROSTER_HP = Math.max(...FIGHTER_LIST.map((f) => f.maxHealth));
 
 function renderStatBar(label: string, value: number): string {
   const clamped = Math.max(1, Math.min(5, Math.round(value)));

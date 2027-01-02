@@ -635,7 +635,7 @@ describe('Deterministic Fair CPU Opponent AI', () => {
 });
 
 describe('Fighter 3: GAIUS "IRON ONI"', () => {
-  it('registers Gaius in FIGHTERS and FIGHTER_LIST with POWER stats, 1120 HP, and wider boxes', () => {
+  it('registers Gaius in FIGHTERS and FIGHTER_LIST with POWER stats, 1070 HP, and wider boxes', () => {
     expect(FIGHTER_LIST.map((f) => f.id)).toEqual([
       'kael',
       'yumi',
@@ -662,7 +662,7 @@ describe('Fighter 3: GAIUS "IRON ONI"', () => {
     ]);
     expect(FIGHTERS.gaius).toBe(GAIUS_DEF);
     expect(GAIUS_DEF.archetype).toBe('POWER');
-    expect(GAIUS_DEF.maxHealth).toBe(1120);
+    expect(GAIUS_DEF.maxHealth).toBe(1070);
     expect(GAIUS_DEF.accentColor).toBe('#e63946');
     expect(GAIUS_DEF.secondaryColor).toBe('#ffb703');
     expect(GAIUS_DEF.pushbox.width).toBeGreaterThan(KAEL_DEF.pushbox.width);
@@ -674,8 +674,8 @@ describe('Fighter 3: GAIUS "IRON ONI"', () => {
     }
 
     const state = createGameState('gaius', 'kael', { skipIntro: true });
-    expect(state.fighters[0].health).toBe(1120);
-    expect(state.fighters[0].maxHealth).toBe(1120);
+    expect(state.fighters[0].health).toBe(1070);
+    expect(state.fighters[0].maxHealth).toBe(1070);
   });
 
   it('launches Seismic Slam ground shockwave, armored Oni Charge, and Earthshaker Super', () => {
@@ -998,7 +998,7 @@ describe('Wave 1 Unit 2: Fighter 4 (NYX) & Fighter 5 (KAGE)', () => {
     expect(KAGE_DEF.accentColor).toBe('#10ff88');
     expect(KAGE_DEF.secondaryColor).toBe('#5b4bff');
     expect(KAGE_DEF.stats).toEqual({ power: 3, speed: 5, range: 3 });
-    expect(KAGE_DEF.maxHealth).toBe(920);
+    expect(KAGE_DEF.maxHealth).toBe(960);
     expect(KAGE_DEF.walkForwardSpeed).toBe(7.4);
     expect(KAGE_DEF.walkBackwardSpeed).toBe(6.2);
 
@@ -1128,7 +1128,7 @@ describe('Wave 2 Unit 1: Fighter 6 (RAJA) & Fighter 7 (KUROGANE)', () => {
 
     expect(KUROGANE_DEF.title).toBe('MECHA RONIN');
     expect(KUROGANE_DEF.archetype).toBe('BOSS');
-    expect(KUROGANE_DEF.maxHealth).toBe(1080);
+    expect(KUROGANE_DEF.maxHealth).toBe(1030);
     expect(KUROGANE_DEF.walkForwardSpeed).toBe(5.2);
     expect(KUROGANE_DEF.walkBackwardSpeed).toBe(4.2);
     // Boss design: huge Odachi hitboxes & high damage balanced by longer whiff recovery
@@ -1208,7 +1208,7 @@ describe('Wave 2 Unit 1: Fighter 6 (RAJA) & Fighter 7 (KUROGANE)', () => {
     expect(superState.fighters[1].health).toBeLessThan(MAX_HEALTH - 220);
   });
 
-  it('executes KUROGANE Crimson Crescent, armored EX Crimson Horizon, invulnerable EX Void Iaijutsu, and full-arena Eclipse Judgment', () => {
+  it('executes KUROGANE Crimson Crescent, armored EX Crimson Horizon, invulnerable EX Void Iaijutsu, and mid-to-long Eclipse Judgment', () => {
     // 1. Crimson Crescent (special1): fires giant 'crimsonCrescent' wave across mid-to-long range.
     const waveState = createGameState('kurogane', 'raja', { skipIntro: true });
     waveState.fighters[0].x = 240;
@@ -1259,10 +1259,10 @@ describe('Wave 2 Unit 1: Fighter 6 (RAJA) & Fighter 7 (KUROGANE)', () => {
     expect(sawWallBounce).toBe(true);
     expect(iaiState.fighters[1].health).toBeLessThan(RAJA_DEF.maxHealth - 130);
 
-    // 4. Eclipse Judgment (super): full-arena iai-cut hits even from across the entire stage!
+    // 4. Eclipse Judgment (super): long-range iai-cut hits at mid-to-far range (~280px) but whiffs from full arena (680px).
     const eclipseState = createGameState('kurogane', 'raja', { skipIntro: true });
-    eclipseState.fighters[0].x = 120;
-    eclipseState.fighters[1].x = 800; // 680px away — full arena!
+    eclipseState.fighters[0].x = 240;
+    eclipseState.fighters[1].x = 520; // 280px away - long mid-screen range
     eclipseState.fighters[0].superMeter = MAX_SUPER_METER;
 
     stepGame(eclipseState, [makeInput({ super: true }), makeInput()]);
@@ -1277,6 +1277,14 @@ describe('Wave 2 Unit 1: Fighter 6 (RAJA) & Fighter 7 (KUROGANE)', () => {
     expect(sawSlashTrail).toBe(true);
     expect(eclipsePeakCombo).toBeGreaterThanOrEqual(4);
     expect(eclipseState.fighters[1].health).toBeLessThan(RAJA_DEF.maxHealth - 250);
+
+    const farEclipseState = createGameState('kurogane', 'raja', { skipIntro: true });
+    farEclipseState.fighters[0].x = 120;
+    farEclipseState.fighters[1].x = 800; // 680px away - full arena should whiff
+    farEclipseState.fighters[0].superMeter = MAX_SUPER_METER;
+    stepGame(farEclipseState, [makeInput({ super: true }), makeInput()]);
+    runFrames(farEclipseState, 150);
+    expect(farEclipseState.fighters[1].health).toBe(RAJA_DEF.maxHealth);
   });
 
   it('runs deterministic CPU AI match between RAJA (MUAY THAI) and KUROGANE (BOSS) within bounds', () => {
@@ -2742,7 +2750,7 @@ describe('Wave 3 Fighters: VOLT, HANA, and REXX', () => {
     expect(VOLT_DEF.title).toBe('STORM CIRCUIT');
     expect(VOLT_DEF.archetype).toBe('GRAPPLER');
     expect(VOLT_DEF.homeStageId).toBe('voltaic_turbine');
-    expect(VOLT_DEF.maxHealth).toBe(1100);
+    expect(VOLT_DEF.maxHealth).toBe(1050);
     expect(VOLT_DEF.moves.throw.throwRange).toBeGreaterThan(KAEL_DEF.moves.throw.throwRange!);
 
     expect(HANA_DEF.title).toBe('FROST LOTUS');
