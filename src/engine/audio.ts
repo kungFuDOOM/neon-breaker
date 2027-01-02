@@ -339,6 +339,8 @@ export class ArcadeAudio {
   private musicScene: MusicTrackId = 'menu';
   /** Track waiting to load before it takes over. */
   private cuedMusic: MusicTrackId | null = null;
+  /** Upcoming track preloaded ahead of a scene switch (protected from eviction). */
+  private preloadedMusic: MusicTrackId | null = null;
   private ducked = false;
   private suspendedByLifecycle = false;
   private pausedByCutscene = false;
@@ -589,6 +591,7 @@ export class ArcadeAudio {
   public setMusicScene(scene: MusicTrackId): void {
     this.cuedMusic = null;
     if (scene !== this.musicScene) this.releaseMusicExcept(scene, this.musicScene);
+    if (this.preloadedMusic === scene) this.preloadedMusic = null;
     this.musicScene = scene;
     this.bgmPlaying = true;
     this.refreshMusicPlayback();
@@ -610,10 +613,17 @@ export class ArcadeAudio {
     });
   }
 
-  /** Starts loading a track that will be needed soon. */
+  /** Starts loading a track that will be needed soon (no-op while BGM is disabled). */
   public preloadMusic(track: MusicTrackId): Promise<void> | undefined {
+    if (!this.bgmEnabled) return undefined;
+    this.preloadedMusic = track;
     this.ensureMusicLoaded(track);
     return this.musicLoads.get(track);
+  }
+
+  /** Starts loading the BGM track for an upcoming stage. */
+  public preloadStageMusic(stageId: StageId): Promise<void> | undefined {
+    return this.preloadMusic(getStageMusicTrack(stageId));
   }
 
   public resetClutch(): void {
@@ -2301,7 +2311,15 @@ export class ArcadeAudio {
   /** Decoded tracks take tens of megabytes each, so only the menu and the last two scenes stay. */
   private releaseMusicExcept(...keep: MusicTrackId[]): void {
     for (const [track, buf] of this.musicBuffers) {
-      if (!buf || track === 'menu' || track === this.musicPlayingTrack || keep.includes(track)) continue;
+      if (
+        !buf ||
+        track === 'menu' ||
+        track === this.musicPlayingTrack ||
+        track === this.preloadedMusic ||
+        keep.includes(track)
+      ) {
+        continue;
+      }
       this.musicBuffers.delete(track);
       this.musicLoads.delete(track);
     }
@@ -2349,11 +2367,11 @@ export class ArcadeAudio {
   private refreshMusicPlayback(): void {
     if (!this.ctx || this.pausedByCutscene) return;
     const scene = this.musicScene;
+    const wantAudio = this.bgmEnabled && this.bgmPlaying && this.unlocked;
     // A null buffer means the file was tried and could not be loaded.
     const track = resolveMusicTrack(scene, (t) => this.musicBuffers.get(t) === null);
-    if (track) this.ensureMusicLoaded(track);
+    if (wantAudio && track) this.ensureMusicLoaded(track);
 
-    const wantAudio = this.bgmEnabled && this.bgmPlaying && this.unlocked;
     const haveTrack = track !== null && this.musicTrackAvailable(track);
 
     if (wantAudio && haveTrack) {

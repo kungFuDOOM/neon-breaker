@@ -12,7 +12,7 @@ import {
   STAGES,
 } from './stages';
 
-const stageBackdropFiles = import.meta.glob('../../public/sprites/stage_*.jpg');
+const stageBackdropFiles = import.meta.glob('../../public/sprites/stage_*.webp');
 
 describe('Home stages & Arcade stage routing', () => {
   it('assigns every fighter in ROSTER_ORDER a unique homeStageId present in STAGE_ORDER', () => {

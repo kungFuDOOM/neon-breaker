@@ -9,7 +9,7 @@ import {
   TITLE_ROTATION_INTERVAL_MS,
 } from './titleRotation';
 
-const stageBackdropFiles = import.meta.glob('../../public/sprites/stage_*.jpg');
+const stageBackdropFiles = import.meta.glob('../../public/sprites/stage_*.webp');
 
 describe('titleRotation', () => {
   it('uses a 5 second interval', () => {

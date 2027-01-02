@@ -477,7 +477,7 @@ export interface StageDefinition {
   tileName?: string;
   subtitle: string;
   homeFighterId: FighterId;
-  /** Backdrop path relative to the public/ root (e.g. 'sprites/stage_neon_rooftop.jpg'). */
+  /** Backdrop path relative to the public/ root (e.g. 'sprites/stage_neon_rooftop.webp'). */
   imageFile: string;
   musicTrack: StageMusicTrack;
   /** Floor reflection tint applied to fighter reflections and wet-floor sheen. */

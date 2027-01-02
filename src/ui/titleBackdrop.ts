@@ -37,9 +37,21 @@ function loadBackdrop(stageId: StageId): Promise<boolean> {
   return p;
 }
 
-/** Warm every stage backdrop so title swaps never wait on the network. */
-export function preloadTitleBackdrops(): void {
-  for (const stage of STAGE_LIST) void loadBackdrop(stage.id);
+/** Load a single stage backdrop on demand (deduplicated by URL). */
+export function preloadTitleBackdrop(stageId: StageId): Promise<boolean> {
+  return loadBackdrop(stageId);
+}
+
+/** Warm a chosen set of stage backdrops (defaults to all stages when explicitly requested). */
+export function preloadTitleBackdrops(
+  stageIds: readonly StageId[] = STAGE_LIST.map((stage) => stage.id),
+): Promise<boolean[]> {
+  return Promise.all(stageIds.map((stageId) => loadBackdrop(stageId)));
+}
+
+/** Clears cached backdrop load promises (intended for unit tests). */
+export function clearTitleBackdropCache(): void {
+  imageReady.clear();
 }
 
 /** Two stacked layers that crossfade between stage backdrops on the title screen. */
@@ -55,7 +67,11 @@ export class TitleBackdrop {
     this.layers = Array.from(root.querySelectorAll<HTMLElement>('.splash-stage-layer'));
     this.current = initial;
     this.wanted = initial;
-    preloadTitleBackdrops();
+  }
+
+  /** Preload the next stage backdrop without swapping yet. */
+  preload(stageId: StageId): Promise<boolean> {
+    return preloadTitleBackdrop(stageId);
   }
 
   /** Crossfade to the stage; if its image is not decoded yet, keep the old one until it is. */

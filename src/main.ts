@@ -34,7 +34,7 @@ import { getSpriteBodyScale, SPRITE_SOLE_EDGE } from './engine/spriteScale';
 import { getTitlePair, getTitleStageForPair, TITLE_ROTATION_INTERVAL_MS } from './engine/titleRotation';
 import { TitleBackdrop } from './ui/titleBackdrop';
 import { prefersReducedMotion } from './engine/renderUtil';
-import { cycleStageId, STAGE_LIST } from './engine/stages';
+import { cycleStageId } from './engine/stages';
 import {
   createSurvivalRun,
   getSurvivalEncounter,
@@ -226,6 +226,7 @@ class NeonBreakerApp {
 
   // Title screen featured-pair rotation (driven by the render loop, no timers)
   private titleRot: TitleRotation | null = null;
+  private stageMusicPreloadTimer: number | null = null;
   private menuFocusKey: string | null = null;
   private menuFocusIndex = 0;
   private menuFocusActive = false;
@@ -700,7 +701,55 @@ class NeonBreakerApp {
     const t = Number.parseFloat(q.get('t') ?? '');
     const freezeAt = Number.isFinite(t) ? t : undefined;
     const mount = (): void => this.playEnding(fighter, 'default', mount, freezeAt);
-    void this.renderer.preloadAll().then(mount);
+    void Promise.all([this.renderer.preloadAll(), this.preloadCutsceneAssets(fighter)]).then(mount);
+  }
+
+  private clearStageMusicPreloadTimer(): void {
+    if (this.stageMusicPreloadTimer !== null) {
+      window.clearTimeout(this.stageMusicPreloadTimer);
+      this.stageMusicPreloadTimer = null;
+    }
+  }
+
+  /**
+   * Debounces upcoming stage music preloading on Character Select so rapid cursor browsing
+   * does not fetch multiple tracks, while a settled pick warms the next match track.
+   */
+  private scheduleStageMusicPreload(stageId: StageId): void {
+    this.clearStageMusicPreloadTimer();
+    this.stageMusicPreloadTimer = window.setTimeout(() => {
+      this.stageMusicPreloadTimer = null;
+      if (this.screen === 'select') {
+        void this.audio.preloadStageMusic(stageId);
+      }
+    }, 350);
+  }
+
+  private preloadSelectAssets(stageId: StageId): void {
+    void this.renderer.preloadMatchAssets(stageId, [this.p1Fighter, this.getPreviewOpponent()]);
+    this.scheduleStageMusicPreload(stageId);
+  }
+
+  private preloadCutsceneAssets(id: FighterId): Promise<void> {
+    const script = ARCADE_CUTSCENES[id];
+    const stages = new Set<StageId>();
+    const fighters = new Set<FighterId>([id]);
+    for (const scene of script.scenes) {
+      if (scene.kind === 'stage') {
+        stages.add(scene.stageId);
+        for (const actor of scene.actors ?? []) fighters.add(actor.fighterId);
+      } else {
+        for (const frame of scene.frames) {
+          stages.add(frame.stageId);
+          for (const actor of frame.actors ?? []) fighters.add(actor.fighterId);
+          if (frame.portrait) fighters.add(frame.portrait.fighterId);
+        }
+      }
+    }
+    return Promise.all([
+      ...[...stages].map((stageId) => this.renderer.preloadStage(stageId)),
+      ...[...fighters].map((fighterId) => this.renderer.preloadFighter(fighterId)),
+    ]).then(() => undefined);
   }
 
   private getV3Renderer(): V3RendererMethods {
@@ -757,13 +806,12 @@ class NeonBreakerApp {
 
     // Clean standalone fallback preload when renderer.preloadAll is not yet present
     const base = import.meta.env.BASE_URL;
-    const urls: Array<{ key?: string; url: string }> = STAGE_LIST.map((stage) => ({
-      url: `${base}${stage.imageFile}?v=${SPRITE_ASSET_VERSION}`,
-    }));
+    const urls: Array<{ key?: string; url: string }> = [
+      { url: `${base}${getTitleStageForPair(0).imageFile}?v=${SPRITE_ASSET_VERSION}` },
+    ];
     for (const id of ROSTER_ORDER) {
       urls.push({ url: `${base}sprites/${id}/portrait.png?v=${SPRITE_ASSET_VERSION}` });
       urls.push({ key: `${id}:idle`, url: `${base}sprites/${id}/idle.png?v=${SPRITE_ASSET_VERSION}` });
-      urls.push({ key: `${id}:attacks`, url: `${base}sprites/${id}/attacks.png?v=${SPRITE_ASSET_VERSION}` });
     }
 
     this.preloadTotal = urls.length;
@@ -1217,6 +1265,15 @@ class NeonBreakerApp {
       this.survivalRun = res.nextRun;
       this.survivalResult = res.outcome;
       this.survivalNewRecord = res.isNewRecord;
+      if (res.outcome === 'win') {
+        const nextEncounter = getSurvivalEncounter(this.survivalRun);
+        const nextStage = getArcadeStageForOpponent(nextEncounter.opponentId);
+        void this.renderer.preloadMatchAssets(nextStage, [
+          this.survivalRun.playerId,
+          nextEncounter.opponentId,
+        ]);
+        void this.audio.preloadStageMusic(nextStage);
+      }
     }
   }
 
@@ -1277,6 +1334,7 @@ class NeonBreakerApp {
   ): void {
     this.cutscene?.dispose();
     this.input.clearAllInputs();
+    void this.preloadCutsceneAssets(id);
     if (freezeAt === undefined) this.audio.preloadNarration(getNarrationClips(id));
     this.cutscene = new CutscenePlayer({
       mount: this.shellEl,
@@ -1364,13 +1422,17 @@ class NeonBreakerApp {
   }
 
   private refreshAttractStageState(): void {
+    const previewStage = this.getSelectPreviewStageId();
     this.state = createGameState(this.p1Fighter, this.getPreviewOpponent(), {
       skipIntro: true,
       mode: this.mode,
-      stageId: this.getSelectPreviewStageId(),
+      stageId: previewStage,
     });
     this.applyMatchPalettes();
     this.renderer.resetTransientVfx();
+    if (this.screen === 'select') {
+      this.preloadSelectAssets(previewStage);
+    }
   }
 
   private isArcadeFinalBoss(): boolean {
@@ -1571,6 +1633,9 @@ class NeonBreakerApp {
     this.stageId = stageId;
     this.state.stageId = stageId;
     this.renderer.resetTransientVfx();
+    if (this.screen === 'select') {
+      this.preloadSelectAssets(stageId);
+    }
   }
 
   /** Cycles the Stage Select choice through all 10 stages (keyboard / gamepad). */
@@ -1887,6 +1952,7 @@ class NeonBreakerApp {
 
   /** Sets up the current pairing and starts it, after the VS splash when asked for. */
   private beginFight(withSplash: boolean): void {
+    this.clearStageMusicPreloadTimer();
     this.cancelScenes();
     this.audio.resetClutch();
     this.audio.startBgm();
@@ -1942,6 +2008,8 @@ class NeonBreakerApp {
     );
     this.applyMatchPalettes();
     this.renderer.resetTransientVfx();
+    void this.renderer.preloadMatchAssets(this.state.stageId, [this.p1Fighter, this.p2Fighter]);
+    void this.audio.preloadStageMusic(this.state.stageId);
     this.hud.resetDrainBars();
     if (withSplash) this.mountSplash();
     else if (!isEndless) this.audio.playAnnouncerRound(this.state);
@@ -1999,6 +2067,12 @@ class NeonBreakerApp {
 
   private mountTravel(fight: number, onDone: () => void, freeze?: number): void {
     this.cancelScenes();
+    const nextOpponent = this.arcadeLadder[fight - 1];
+    if (nextOpponent) {
+      const nextStage = this.arcadeStages[fight - 1] ?? getArcadeStageForOpponent(nextOpponent);
+      void this.renderer.preloadMatchAssets(nextStage, [this.p1Fighter, nextOpponent]);
+      void this.audio.preloadStageMusic(nextStage);
+    }
     const scene = new ArcadeMapScene({
       playerId: this.p1Fighter,
       ladder: this.arcadeLadder,
@@ -2105,6 +2179,7 @@ class NeonBreakerApp {
       }
     }
     this.confirmModal = null;
+    this.clearStageMusicPreloadTimer();
     this.cancelScenes();
     this.audio.unlock();
     this.audio.playUiSelect();
@@ -2611,6 +2686,7 @@ class NeonBreakerApp {
       audio: this.audio,
       sampleLocalInput: () => this.input.samplePlayer1(),
       beginFight: (cfg) => {
+        this.clearStageMusicPreloadTimer();
         this.audio.unlock();
         this.audio.resetClutch();
         this.audio.startBgm();
@@ -2626,6 +2702,10 @@ class NeonBreakerApp {
         this.shellEl.classList.add('online-fight');
         this.applyMatchPalettes();
         this.renderer.resetTransientVfx();
+        void this.renderer.preloadMatchAssets(cfg.state.stageId, [
+          cfg.state.fighters[0].fighterId,
+          cfg.state.fighters[1].fighterId,
+        ]);
         this.hud.resetDrainBars();
         this.audio.playAnnouncerRound(this.state);
         this.syncUi();
