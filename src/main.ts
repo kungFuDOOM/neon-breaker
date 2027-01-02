@@ -29,7 +29,15 @@ import {
   RunSaveCoordinator,
   RunSaveStore,
 } from './engine/runSave';
-import { SettingsStore } from './engine/settings';
+import {
+  cycleScreenShake,
+  formatKeyCode,
+  getDefaultP1KeyBindings,
+  rebindAction,
+  REMAPPABLE_ACTION_LABELS,
+  SettingsStore,
+  type RemappableAction,
+} from './engine/settings';
 import { getSpriteBodyScale, SPRITE_SOLE_EDGE } from './engine/spriteScale';
 import { getTitlePair, getTitleStageForPair, TITLE_ROTATION_INTERVAL_MS } from './engine/titleRotation';
 import { TitleBackdrop } from './ui/titleBackdrop';
@@ -77,6 +85,7 @@ import {
   isSoloMode,
   resolveFighterPaletteChoice,
   ScreenMode,
+  type SettingsTab,
   SurvivalUiState,
   UiConfigSnapshot,
 } from './ui/hud';
@@ -217,6 +226,9 @@ class NeonBreakerApp {
   // Move List & Settings modal state
   private showMoveList = false;
   private showSettings = false;
+  private settingsTab: SettingsTab = 'general';
+  private remappingAction: RemappableAction | null = null;
+  private remapNotice: string | null = null;
   private moveListTab: 0 | 1 = 0;
   private moveListFighter: FighterId = 'kael';
   private moveListReturnScreen: ScreenMode = 'select';
@@ -227,7 +239,6 @@ class NeonBreakerApp {
   // Title screen featured-pair rotation (driven by the render loop, no timers)
   private titleRot: TitleRotation | null = null;
   private menuFocusKey: string | null = null;
-  private menuFocusIndex = 0;
   private menuFocusActive = false;
 
   // Guided Basics Tutorial session (active only when mode === 'tutorial')
@@ -273,10 +284,15 @@ class NeonBreakerApp {
     this.renderer = new ArcadeRenderer(canvas);
 
     const savedSettings = this.settings.get();
+    this.difficulty = savedSettings.difficulty;
     this.audio.setSfxEnabled(savedSettings.sfxEnabled);
     this.audio.setBgmEnabled(savedSettings.bgmEnabled);
     this.audio.setSfxVolume(savedSettings.sfxVolume);
     this.audio.setMusicVolume(savedSettings.musicVolume);
+    this.renderer.setVisualSettings({
+      screenShake: savedSettings.screenShake,
+      reducedFlashes: savedSettings.reducedFlashes,
+    });
 
     this.state = createGameState(this.p1Fighter, this.p2Fighter, {
       skipIntro: true,
@@ -308,6 +324,7 @@ class NeonBreakerApp {
     );
     this.input.setMode(this.mode);
     this.input.setLayout(savedSettings.layout);
+    this.input.setKeyBindings(savedSettings.keyBindings);
 
     this.hud = new ArcadeHud(shellEl, hudLayer, overlayLayer, controlsBar, {
       onEnterModeSelect: (m) => {
@@ -348,6 +365,7 @@ class NeonBreakerApp {
         this.audio.unlock();
         this.audio.playUiSelect();
         this.difficulty = diff;
+        this.settings.update({ difficulty: diff });
         this.syncUi();
       },
       onSelectSlot: (slot) => {
@@ -493,11 +511,59 @@ class NeonBreakerApp {
       },
       onOpenSettings: () => this.openSettings(),
       onCloseSettings: () => this.closeSettings(),
+      onSelectSettingsTab: (tab) => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        this.cancelRemapCapture(false);
+        this.settingsTab = tab;
+        this.remapNotice = null;
+        this.menuFocusKey = tab === 'controls' ? 'settings:tab:controls' : 'settings:tab:general';
+        this.syncUi();
+      },
+      onCycleScreenShake: (delta = 1) => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        const cur = this.settings.get();
+        const nextShake = cycleScreenShake(cur.screenShake, delta);
+        const updated = this.settings.update({ screenShake: nextShake });
+        this.renderer.setVisualSettings({
+          screenShake: updated.screenShake,
+          reducedFlashes: updated.reducedFlashes,
+        });
+        this.syncUi();
+      },
+      onToggleReducedFlashes: () => {
+        this.audio.unlock();
+        this.audio.playUiSelect();
+        const cur = this.settings.get();
+        const updated = this.settings.update({ reducedFlashes: !cur.reducedFlashes });
+        this.renderer.setVisualSettings({
+          screenShake: updated.screenShake,
+          reducedFlashes: updated.reducedFlashes,
+        });
+        this.syncUi();
+      },
+      onStartRemapAction: (action) => this.startRemapCapture(action),
+      onCancelRemapAction: () => this.cancelRemapCapture(true),
+      onResetKeyBindings: () => {
+        this.audio.unlock();
+        this.audio.playUiConfirm();
+        this.cancelRemapCapture(false);
+        this.settings.resetKeyBindings();
+        this.input.setKeyBindings(null);
+        this.remapNotice = 'DEFAULTS RESTORED';
+        this.syncUi();
+      },
       onToggleLayout: () => {
         this.audio.unlock();
         this.audio.playUiSelect();
+        this.cancelRemapCapture(false);
         const layout = this.input.toggleLayout();
-        this.settings.update({ layout });
+        this.input.setKeyBindings(null);
+        this.settings.update({ layout, keyBindings: null });
+        this.remapNotice = this.showSettings && this.settingsTab === 'controls'
+          ? `PRESET: ${layout === 'standard' ? 'WASD + JKL' : 'ARROWS + ZXC'}`
+          : null;
         this.syncUi();
       },
       onToggleTouchUi: () => {
@@ -533,6 +599,7 @@ class NeonBreakerApp {
     );
 
     window.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (this.remappingAction !== null) return;
       if (this.cutscene || this.endingsGallery) {
         const nav = mapKeyboardEventToMenuAction(e.code);
         if (!nav) return;
@@ -1463,6 +1530,7 @@ class NeonBreakerApp {
 
     const activeDevice = this.input.getActiveInputDevice();
     const layout = this.input.getLayout();
+    const savedSettings = this.settings.get();
     const tutorialSnap =
       this.mode === 'tutorial' && this.tutorialSession
         ? getTutorialPrompt(this.tutorialSession, {
@@ -1470,6 +1538,7 @@ class NeonBreakerApp {
             layout,
             mode: this.mode,
             player: 0,
+            keyBindings: savedSettings.keyBindings,
           })
         : null;
 
@@ -1515,7 +1584,13 @@ class NeonBreakerApp {
       bgmEnabled: this.audio.isBgmEnabled(),
       sfxVolume: this.audio.getSfxVolume(),
       musicVolume: this.audio.getMusicVolume(),
+      screenShake: savedSettings.screenShake,
+      reducedFlashes: savedSettings.reducedFlashes,
+      keyBindings: savedSettings.keyBindings,
       showSettings: this.showSettings,
+      settingsTab: this.settingsTab,
+      remappingAction: this.remappingAction,
+      remapNotice: this.remapNotice,
       touchUiEnabled: this.input.isTouchUiEnabled(),
       controlsCollapsed: this.controlsCollapsed,
       gamepadConnectedCount: this.input.getConnectedGamepadCount(),
@@ -2163,11 +2238,79 @@ class NeonBreakerApp {
     this.syncUi();
   }
 
+  private startRemapCapture(action: RemappableAction): void {
+    this.audio.unlock();
+    this.audio.playUiSelect();
+    this.remappingAction = action;
+    this.remapNotice = null;
+    this.menuFocusKey = `remap:${action}`;
+    this.input.setKeyCaptureHandler((e) => this.handleRemapKeyDown(e));
+    this.syncUi();
+  }
+
+  private cancelRemapCapture(playSfxAndSync: boolean): void {
+    if (this.remappingAction === null) return;
+    const prevAction = this.remappingAction;
+    this.remappingAction = null;
+    this.input.setKeyCaptureHandler(null);
+    this.menuFocusKey = `remap:${prevAction}`;
+    if (playSfxAndSync) {
+      this.audio.playUiSelect();
+      this.syncUi();
+    }
+  }
+
+  private handleRemapKeyDown(e: KeyboardEvent): boolean {
+    if (this.remappingAction === null) return false;
+    if (e.repeat) return true;
+    if (e.code === 'Escape') {
+      this.cancelRemapCapture(true);
+      return true;
+    }
+
+    const action = this.remappingAction;
+    const currentBindings =
+      this.settings.get().keyBindings ?? getDefaultP1KeyBindings(this.input.getLayout());
+    const result = rebindAction(currentBindings, action, e.code);
+
+    if (result.rejectedReason) {
+      this.remapNotice =
+        result.rejectedReason === 'reserved'
+          ? 'KEY RESERVED - TRY ANOTHER'
+          : 'INVALID KEY - TRY ANOTHER';
+      this.audio.playUiSelect();
+      this.syncUi();
+      return true;
+    }
+
+    if (result.changed) {
+      this.settings.update({ keyBindings: result.bindings });
+      this.input.setKeyBindings(result.bindings);
+      if (result.swappedWith) {
+        this.remapNotice = `SWAPPED WITH ${REMAPPABLE_ACTION_LABELS[result.swappedWith]}`;
+      } else {
+        this.remapNotice = `BOUND ${REMAPPABLE_ACTION_LABELS[action]} TO ${formatKeyCode(e.code)}`;
+      }
+    } else {
+      this.remapNotice = `KEPT ${REMAPPABLE_ACTION_LABELS[action]} ON ${formatKeyCode(e.code)}`;
+    }
+
+    this.remappingAction = null;
+    this.input.setKeyCaptureHandler(null);
+    this.menuFocusKey = `remap:${action}`;
+    this.audio.playUiConfirm();
+    this.syncUi();
+    return true;
+  }
+
   private openSettings(): void {
     this.audio.unlock();
     this.audio.playUiSelect();
+    this.cancelRemapCapture(false);
     this.showSettings = true;
-    this.menuFocusIndex = 0;
+    this.settingsTab = 'general';
+    this.remapNotice = null;
+    this.menuFocusKey = 'settings:bgm';
     this.input.clearAllInputs();
     this.syncUi();
   }
@@ -2175,27 +2318,22 @@ class NeonBreakerApp {
   private closeSettings(): void {
     if (!this.showSettings) return;
     this.audio.playUiSelect();
+    this.cancelRemapCapture(false);
     this.showSettings = false;
-    this.menuFocusIndex = 0;
+    this.remapNotice = null;
+    this.menuFocusKey =
+      this.screen === 'paused'
+        ? 'modal:settings'
+        : this.screen === 'title'
+          ? 'top:settings'
+          : null;
     this.input.clearAllInputs();
     this.syncUi();
-  }
-
-
-  private applySettingsModalFocus(items: readonly HTMLElement[]): void {
-    const overlay = document.getElementById('overlay-layer');
-    overlay?.querySelectorAll('.gp-focused').forEach((el) => el.classList.remove('gp-focused'));
-    if (items.length === 0) return;
-    const idx = ((this.menuFocusIndex % items.length) + items.length) % items.length;
-    items[idx]?.classList.add('gp-focused');
   }
 
   private getMenuFocusableButtons(): HTMLElement[] {
     const overlay = document.getElementById('overlay-layer');
     if (!overlay || !overlay.classList.contains('active')) return [];
-    if (this.showSettings) {
-      return Array.from(overlay.querySelectorAll<HTMLElement>('.settings-toggle-btn, .modal-btn'));
-    }
     const all = Array.from(overlay.querySelectorAll<HTMLElement>('[data-nav-key]'));
     return all.filter((el) => {
       if ((el as HTMLButtonElement).disabled) return false;
@@ -2210,6 +2348,14 @@ class NeonBreakerApp {
     if (this.confirmModal) {
       return (
         items.find((el) => el.dataset.navKey === 'confirm:cancel')?.dataset.navKey ??
+        items[0].dataset.navKey ??
+        null
+      );
+    }
+    if (this.showSettings) {
+      const preferred = this.settingsTab === 'controls' ? 'remap:up' : 'settings:bgm';
+      return (
+        items.find((el) => el.dataset.navKey === preferred)?.dataset.navKey ??
         items[0].dataset.navKey ??
         null
       );
@@ -2336,14 +2482,30 @@ class NeonBreakerApp {
 
     // Settings modal overlay
     if (this.showSettings) {
+      if (this.remappingAction !== null) {
+        if (action === 'back') {
+          this.cancelRemapCapture(true);
+        }
+        return true;
+      }
       if (action === 'back' || action === 'start') {
         this.closeSettings();
         return true;
       }
+      if (action === 'lb' || action === 'rb') {
+        const nextTab: SettingsTab = this.settingsTab === 'general' ? 'controls' : 'general';
+        this.settingsTab = nextTab;
+        this.remapNotice = null;
+        this.menuFocusKey =
+          nextTab === 'controls' ? 'settings:tab:controls' : 'settings:tab:general';
+        this.audio.playUiSelect();
+        this.syncUi();
+        return true;
+      }
+
       const items = this.getMenuFocusableButtons();
       if (items.length === 0) return true;
-      const idx = ((this.menuFocusIndex % items.length) + items.length) % items.length;
-      const focused = items[idx];
+      const focused = this.applyMenuFocus();
       const volControl = focused?.dataset.volControl;
       if ((action === 'left' || action === 'right') && (volControl === 'music' || volControl === 'sfx')) {
         const delta = action === 'left' ? -0.1 : 0.1;
@@ -2364,21 +2526,34 @@ class NeonBreakerApp {
         this.audio.playUiSelect();
         return true;
       }
-      if (action === 'up' || action === 'left') {
-        this.menuFocusIndex = (this.menuFocusIndex - 1 + items.length) % items.length;
+      if (
+        (action === 'left' || action === 'right') &&
+        focused?.dataset.settingsAction === 'screen-shake'
+      ) {
+        const delta: 1 | -1 = action === 'left' ? -1 : 1;
+        const cur = this.settings.get();
+        const updated = this.settings.update({
+          screenShake: cycleScreenShake(cur.screenShake, delta),
+        });
+        this.renderer.setVisualSettings({
+          screenShake: updated.screenShake,
+          reducedFlashes: updated.reducedFlashes,
+        });
         this.audio.playUiSelect();
-        this.applySettingsModalFocus(items);
+        this.syncUi();
         return true;
       }
-      if (action === 'down' || action === 'right') {
-        this.menuFocusIndex = (this.menuFocusIndex + 1) % items.length;
-        this.audio.playUiSelect();
-        this.applySettingsModalFocus(items);
+      if (action === 'up' || action === 'down' || action === 'left' || action === 'right') {
+        const next = findNextFocusableInDirection(items, focused, action);
+        if (next) {
+          this.menuFocusKey = next.dataset.navKey ?? null;
+          this.audio.playUiSelect();
+          this.applyMenuFocus();
+        }
         return true;
       }
       if (action === 'confirm') {
         focused?.click();
-        requestAnimationFrame(() => this.applySettingsModalFocus(this.getMenuFocusableButtons()));
         return true;
       }
       return true;

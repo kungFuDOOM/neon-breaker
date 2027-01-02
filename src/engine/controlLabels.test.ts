@@ -8,6 +8,7 @@ import {
   type ControlLabelContext,
 } from './controlLabels';
 import { getFighterDef, ROSTER_ORDER } from './fighters';
+import { getDefaultP1KeyBindings, rebindAction } from './settings';
 
 const DASH_RE = /[—–]/;
 
@@ -168,5 +169,75 @@ describe('controlLabels', () => {
         }
       }
     }
+  });
+
+  it('propagates custom P1 keyBindings across 1P labels while isolating local2p, gamepad, and touch', () => {
+    let custom = getDefaultP1KeyBindings('standard');
+    custom = rebindAction(custom, 'light', 'KeyQ').bindings;
+    custom = rebindAction(custom, 'heavy', 'KeyE').bindings;
+    custom = rebindAction(custom, 'super', 'Space').bindings;
+    custom = rebindAction(custom, 'throwBtn', 'KeyR').bindings;
+
+    const customCtx: ControlLabelContext = {
+      device: 'keyboard',
+      layout: 'standard',
+      mode: 'arcade',
+      keyBindings: custom,
+    };
+    const map = getControlButtonMap(customCtx);
+    expect(map.move).toBe('WASD');
+    expect(map.light).toBe('Q');
+    expect(map.heavy).toBe('E');
+    expect(map.super).toBe('SPACE');
+    expect(map.throw).toBe('R / Q+L');
+    expect(map.deviceTag).toBe('KEYBOARD · CUSTOM');
+    expect(map.referenceSummary).not.toMatch(DASH_RE);
+
+    expect(formatMoveInput('light3', customCtx)).toBe('Q > Q > Q');
+    expect(formatMoveInput('crouchHeavy', customCtx)).toBe('↓ + E');
+    expect(formatMoveInput('super', customCtx)).toBe('SPACE');
+    expect(formatMoveInput('throw', customCtx)).toBe('R / Q+L');
+
+    const summary = getMoveListDeviceSummary(customCtx);
+    expect(summary.label).toBe('KEYBOARD (CUSTOM):');
+    expect(summary.badge).toBe('KEYBOARD · CUSTOM');
+    expect(summary.bindings).toContain('Q Light');
+    expect(summary.bindings).toContain('SPACE Super');
+    expect(summary.bindings).not.toMatch(DASH_RE);
+
+    for (const group of getSystemGuideGroups(customCtx)) {
+      expect(group.title).not.toMatch(DASH_RE);
+      for (const item of group.items) {
+        expect(item.input).not.toMatch(DASH_RE);
+        expect(item.desc).not.toMatch(DASH_RE);
+      }
+    }
+
+    // Local 2P, gamepad, and touch remain unaffected by custom P1 keyBindings
+    expect(
+      getControlButtonMap({
+        device: 'keyboard',
+        layout: 'standard',
+        mode: 'local2p',
+        player: 0,
+        keyBindings: custom,
+      }).light,
+    ).toBe('F');
+    expect(
+      getControlButtonMap({
+        device: 'gamepad',
+        layout: 'standard',
+        mode: 'arcade',
+        keyBindings: custom,
+      }).light,
+    ).toBe('X');
+    expect(
+      getControlButtonMap({
+        device: 'touch',
+        layout: 'standard',
+        mode: 'arcade',
+        keyBindings: custom,
+      }).light,
+    ).toBe('X');
   });
 });

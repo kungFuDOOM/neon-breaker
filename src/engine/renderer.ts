@@ -6,6 +6,7 @@ import {
   localBoxToRect,
 } from './combat';
 import { SPRITE_ASSET_VERSION } from './assetVersion';
+import type { ScreenShakeSetting } from './settings';
 import { SPRITE_ANCHOR_ROW, bodyScaleOffsetY, getSpriteBodyScale } from './spriteScale';
 import { getFighterDef, ROSTER_ORDER } from './fighters';
 import {
@@ -592,6 +593,30 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+export function getScreenShakeMultiplier(setting: ScreenShakeSetting): number {
+  switch (setting) {
+    case 'off':
+      return 0;
+    case 'low':
+      return 0.45;
+    case 'full':
+    default:
+      return 1;
+  }
+}
+
+export function computeEffectiveShake(
+  baseOffset: number,
+  comboMult: number,
+  cineShake: number,
+  setting: ScreenShakeSetting,
+  clampMax = 22,
+): number {
+  const mult = getScreenShakeMultiplier(setting);
+  if (mult <= 0) return 0;
+  return clamp((baseOffset * comboMult + cineShake) * mult, -clampMax, clampMax);
+}
+
 interface KoStep {
   fromX: number;
   fromY: number;
@@ -742,6 +767,8 @@ export class ArcadeRenderer {
   private lastImpactIsParry = false;
   private chromaticAccentFrames = 0;
   private compactViewport = false;
+  private screenShakeSetting: ScreenShakeSetting = 'full';
+  private reducedFlashes = false;
 
   private lastBannerKey = '';
   private bannerAnimFrame = 0;
@@ -3703,8 +3730,18 @@ export class ArcadeRenderer {
     const superShakeX = cineShake > 0 ? Math.sin(this.animTick * 1.91 + 0.4) * cineShake : 0;
     const superShakeY = cineShake > 0 ? Math.cos(this.animTick * 2.37) * cineShake * 0.6 : 0;
     const shakeMult = this.activeComboIntensity.shakeMultiplier;
-    const shakeX = clamp(state.screenShake.offsetX * shakeMult + superShakeX, -22, 22);
-    const shakeY = clamp(state.screenShake.offsetY * shakeMult + superShakeY, -22, 22);
+    const shakeX = computeEffectiveShake(
+      state.screenShake.offsetX,
+      shakeMult,
+      superShakeX,
+      this.screenShakeSetting,
+    );
+    const shakeY = computeEffectiveShake(
+      state.screenShake.offsetY,
+      shakeMult,
+      superShakeY,
+      this.screenShakeSetting,
+    );
     const camClamped = this.clampCameraCenter(this.camZoom, this.camCenterX, this.camCenterY);
 
     ctx.save();
@@ -3946,6 +3983,19 @@ export class ArcadeRenderer {
     }
   }
 
+  /** Configures render-only visual comfort preferences without affecting simulation state. */
+  public setVisualSettings(opts: {
+    screenShake: ScreenShakeSetting;
+    reducedFlashes: boolean;
+  }): void {
+    this.screenShakeSetting = opts.screenShake;
+    this.reducedFlashes = opts.reducedFlashes;
+  }
+
+  private isReducedFlashes(): boolean {
+    return this.reducedFlashes || prefersReducedMotion();
+  }
+
   /** Refreshes the shared per-frame inputs for the stage atmosphere layers. */
   private syncAtmosphereFrame(stageId: StageId, camX: number): void {
     const f = this.atmosphereFrame;
@@ -3954,14 +4004,15 @@ export class ArcadeRenderer {
     f.left = -this.viewOffsetX - pad;
     f.right = STAGE_WIDTH + this.viewOffsetX + pad;
     f.camX = camX;
-    f.calm = prefersReducedMotion();
+    f.calm = this.isReducedFlashes();
     f.lite = this.isLiteQuality();
     f.reactive = clamp(this.neonFlickerTimer / 26, 0, 1);
     f.reactiveColor = this.neonFlickerColor;
     f.lightning =
-      stageId === 'neon_rooftop' ||
-      stageId === 'crimson_citadel' ||
-      stageId === 'voltaic_turbine'
+      !this.reducedFlashes &&
+      (stageId === 'neon_rooftop' ||
+        stageId === 'crimson_citadel' ||
+        stageId === 'voltaic_turbine')
         ? lightningStrobe(this.lightningAlpha, f.calm)
         : 0;
 
@@ -5196,28 +5247,32 @@ export class ArcadeRenderer {
         fighter.state === 'knockdown');
     const isHitstopAttacker =
       state.hitstopFrames > 0 && fighter.state === 'attack' && state.superFlashFrames === 0;
-    const hitShake = isHitstopDefender
-      ? computeHitstopShake(
-          state.hitstopFrames,
-          this.hitstopPeakFrames,
-          this.animTick,
-          fighter.state === 'blockStand' || fighter.state === 'blockCrouch'
-            ? 'light'
-            : this.lastHitStrength,
-          'defender',
-        )
-      : isHitstopAttacker
-        ? computeHitstopShake(
-            state.hitstopFrames,
-            this.hitstopPeakFrames,
-            this.animTick,
-            activeMove?.strength ?? this.lastHitStrength,
-            'attacker',
-          )
-        : NO_SHAKE;
+    const shakeSettingMult = getScreenShakeMultiplier(this.screenShakeSetting);
+    const hitShake =
+      shakeSettingMult <= 0
+        ? NO_SHAKE
+        : isHitstopDefender
+          ? computeHitstopShake(
+              state.hitstopFrames,
+              this.hitstopPeakFrames,
+              this.animTick,
+              fighter.state === 'blockStand' || fighter.state === 'blockCrouch'
+                ? 'light'
+                : this.lastHitStrength,
+              'defender',
+            )
+          : isHitstopAttacker
+            ? computeHitstopShake(
+                state.hitstopFrames,
+                this.hitstopPeakFrames,
+                this.animTick,
+                activeMove?.strength ?? this.lastHitStrength,
+                'attacker',
+              )
+            : NO_SHAKE;
 
-    const drawX = Math.round(fighter.x) + hitShake.x;
-    const drawY = Math.round(fighter.y) + pose.offsetY + hitShake.y;
+    const drawX = Math.round(fighter.x) + Math.round(hitShake.x * shakeSettingMult);
+    const drawY = Math.round(fighter.y) + pose.offsetY + Math.round(hitShake.y * shakeSettingMult);
 
     ctx.save();
     ctx.translate(drawX, drawY);
@@ -5342,7 +5397,9 @@ export class ArcadeRenderer {
         fighter.state === 'knockdown' ||
         fighter.state === 'wallBounce' ||
         fighter.state === 'ko';
+      const reducedFlashes = this.isReducedFlashes();
       const isPeakHitFlash =
+        !reducedFlashes &&
         isHitState &&
         (this.hitFlashPeakFrames[fighter.playerIndex] > 0 || fighter.flashTimer >= 7);
       const isWarmHitFlash = isHitState && fighter.flashTimer > 0 && !isPeakHitFlash;
@@ -5563,7 +5620,7 @@ export class ArcadeRenderer {
           sheetImg,
           pose.frameIndex,
           '#ff6838',
-          0.38 * recoilDecay,
+          (reducedFlashes ? 0.25 : 0.38) * recoilDecay,
         );
         ctx.drawImage(
           tinted,
@@ -10484,6 +10541,7 @@ export class ArcadeRenderer {
     );
 
     // Dramatic anime diagonal speedlines slashing across the full ultrawide screen
+    const reduced = this.isReducedFlashes();
     ctx.save();
     ctx.translate(STAGE_WIDTH / 2, STAGE_HEIGHT / 2);
     ctx.rotate(-0.26);
@@ -10495,8 +10553,9 @@ export class ArcadeRenderer {
       const len = 240 + ((i * 97) % 440);
       const lx = (((this.animTick * lineSpeed + i * 211) % lineSpan) - lineSpan / 2);
       ctx.fillStyle =
-        i % 4 === 0 ? '#ffffff' : i % 2 === 0 ? def.secondaryColor : def.accentColor;
-      ctx.globalAlpha = (0.18 + (i % 3) * 0.11) * (0.75 + progress * 0.5);
+        !reduced && i % 4 === 0 ? '#ffffff' : i % 2 === 0 ? def.secondaryColor : def.accentColor;
+      ctx.globalAlpha =
+        (0.18 + (i % 3) * 0.11) * (0.75 + progress * 0.5) * (reduced ? 0.45 : 1);
       ctx.fillRect(lx, ly, len, i % 5 === 0 ? 4.5 : 2);
     }
     ctx.restore();
@@ -10558,7 +10617,7 @@ export class ArcadeRenderer {
     }
 
     // Beat 3 Climax (frames 44..60): focused radial flare around activating fighter (no full-screen strobe)
-    const calm = this.atmosphereFrame.calm;
+    const calm = this.atmosphereFrame.calm || reduced;
     if (elapsed >= 44) {
       const climax = (elapsed - 44) / 16;
       ctx.globalCompositeOperation = 'lighter';
@@ -10569,7 +10628,7 @@ export class ArcadeRenderer {
         cy,
         88 + climax * 140,
         88 + climax * 140,
-        climax * (calm ? 0.34 : 0.62),
+        reduced ? climax * 0.2 : climax * (calm ? 0.34 : 0.62),
       );
       drawGlow(
         ctx,
@@ -10578,7 +10637,7 @@ export class ArcadeRenderer {
         cy,
         42 + climax * 68,
         42 + climax * 68,
-        climax * (calm ? 0.38 : 0.72),
+        reduced ? Math.min(0.12, climax * 0.12) : climax * (calm ? 0.38 : 0.72),
       );
     }
     if (state.superFlashFrames <= 2) {
@@ -10591,7 +10650,7 @@ export class ArcadeRenderer {
         cy,
         340 * peak + 120,
         240 * peak + 90,
-        peak * (calm ? 0.24 : 0.58),
+        reduced ? Math.min(0.18, peak * 0.18) : peak * (calm ? 0.24 : 0.58),
       );
       drawGlow(
         ctx,
@@ -10600,9 +10659,9 @@ export class ArcadeRenderer {
         cy,
         210 * peak + 64,
         160 * peak + 48,
-        peak * (calm ? 0.22 : 0.62),
+        reduced ? Math.min(0.12, peak * 0.12) : peak * (calm ? 0.22 : 0.62),
       );
-      ctx.globalAlpha = peak * (calm ? 0.25 : 0.72);
+      ctx.globalAlpha = reduced ? Math.min(0.12, peak * 0.12) : peak * (calm ? 0.25 : 0.72);
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 3.5;
       ctx.beginPath();
@@ -11007,8 +11066,9 @@ export class ArcadeRenderer {
     }
 
     // Focused radial final-blow impact bloom around (fx, fy) instead of a raw white screen strobe
+    const reduced = this.isReducedFlashes();
     if (this.koFlashAlpha > 0.01) {
-      if (beat.flash > 0.01) {
+      if (beat.flash > 0.01 && !reduced) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         drawGlow(
@@ -11024,7 +11084,9 @@ export class ArcadeRenderer {
       }
       ctx.save();
       ctx.translate(fx, fy);
-      ctx.globalAlpha = this.koFlashAlpha * (calm ? 0.14 : 0.46);
+      ctx.globalAlpha = reduced
+        ? Math.min(0.12, this.koFlashAlpha * 0.12)
+        : this.koFlashAlpha * (calm ? 0.14 : 0.46);
       ctx.fillStyle = this.gradients.get(`ko-edge-flash:${cw}`, ctx, (c) => {
         const grad = c.createRadialGradient(0, 0, 80, 0, 0, cw * 0.75);
         grad.addColorStop(0, 'rgba(255, 56, 78, 0.15)');
@@ -11418,7 +11480,7 @@ export class ArcadeRenderer {
   }
 
   private drawComboImpactFlash(ctx: CanvasRenderingContext2D): void {
-    if (this.atmosphereFrame.calm) return;
+    if (this.atmosphereFrame.calm || this.isReducedFlashes()) return;
     const cw = this.canvasWidth;
     const ch = STAGE_HEIGHT;
     const isPeak = this.comboImpactFlashTimer >= 2;
@@ -11640,7 +11702,7 @@ export class ArcadeRenderer {
    * Super Finisher, and KO hits. Zero getImageData, zero ctx.filter, auto-skipped on lite/calm.
    */
   private drawChromaticEdgePrism(ctx: CanvasRenderingContext2D): void {
-    if (this.isLiteQuality() || this.chromaticAccentFrames <= 0) return;
+    if (this.isLiteQuality() || this.isReducedFlashes() || this.chromaticAccentFrames <= 0) return;
     const cw = this.canvasWidth;
     const ch = STAGE_HEIGHT;
     const isPeak = this.chromaticAccentFrames >= 2;

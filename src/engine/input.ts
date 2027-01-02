@@ -1,5 +1,6 @@
 import type { ActiveInputDevice } from './controlLabels';
 import { pulseHaptic } from './haptics';
+import type { P1KeyBindings } from './settings';
 import { createEmptyInput, GameMode, InputState } from './types';
 
 export type { ActiveInputDevice, GameMode };
@@ -150,6 +151,9 @@ export class InputManager {
   private keys = new Set<string>();
   private mode: GameMode = 'vsCpu';
   private layout: SinglePlayerLayout = 'standard';
+  private customKeyBindings: P1KeyBindings | null = null;
+  private boundKeyCodes = new Set<string>();
+  private keyCaptureHandler: ((e: KeyboardEvent) => boolean) | null = null;
 
   private touchOverride: boolean | null = null;
   private touchActive = false;
@@ -264,6 +268,24 @@ export class InputManager {
   public toggleLayout(): SinglePlayerLayout {
     this.layout = this.layout === 'standard' ? 'classic' : 'standard';
     return this.layout;
+  }
+
+  public setKeyBindings(bindings: P1KeyBindings | null): void {
+    this.customKeyBindings = bindings ? { ...bindings } : null;
+    this.boundKeyCodes.clear();
+    if (this.customKeyBindings) {
+      for (const code of Object.values(this.customKeyBindings)) {
+        this.boundKeyCodes.add(code);
+      }
+    }
+  }
+
+  public getKeyBindings(): P1KeyBindings | null {
+    return this.customKeyBindings ? { ...this.customKeyBindings } : null;
+  }
+
+  public setKeyCaptureHandler(handler: ((e: KeyboardEvent) => boolean) | null): void {
+    this.keyCaptureHandler = handler;
   }
 
   public isTouchUiEnabled(): boolean {
@@ -517,12 +539,21 @@ export class InputManager {
         this.setActiveInputDevice('keyboard');
       }
 
+      if (this.keyCaptureHandler) {
+        const consumed = this.keyCaptureHandler(e);
+        if (consumed) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+      }
+
       if (e.code === 'Escape' && !e.repeat) {
         if (this.onPauseToggle) this.onPauseToggle();
         return;
       }
 
-      if (GAME_KEYS.has(e.code)) {
+      if (GAME_KEYS.has(e.code) || this.boundKeyCodes.has(e.code)) {
         e.preventDefault();
       }
       this.keys.add(e.code);
@@ -781,6 +812,20 @@ export class InputManager {
       input.super = this.isDown('KeyY');
       input.throwBtn = this.isDown('KeyV');
       input.exBtn = this.isDown('KeyE') || this.isDown('KeyB');
+    } else if (this.customKeyBindings) {
+      const b = this.customKeyBindings;
+      input.left = this.isDown(b.left);
+      input.right = this.isDown(b.right);
+      input.up = this.isDown(b.up);
+      input.down = this.isDown(b.down);
+      input.light = this.isDown(b.light);
+      input.heavy = this.isDown(b.heavy);
+      input.kick = this.isDown(b.kick);
+      input.special1 = this.isDown(b.special1);
+      input.special2 = this.isDown(b.special2);
+      input.super = this.isDown(b.super);
+      input.throwBtn = this.isDown(b.throwBtn);
+      input.exBtn = this.isDown(b.exBtn);
     } else if (this.layout === 'classic') {
       // 1P Classic: Arrows + Z/X/C (L/H/K) + A/S/D (Sp1/Sp2/Super) + Y/V (Throw) + H/G (EX)
       input.left = this.isDown('ArrowLeft');

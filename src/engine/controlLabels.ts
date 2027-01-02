@@ -1,4 +1,5 @@
 import type { SinglePlayerLayout } from './input';
+import { formatKeyCode, type P1KeyBindings } from './settings';
 import type { GameMode, MoveId } from './types';
 
 export type ActiveInputDevice = 'keyboard' | 'gamepad' | 'touch';
@@ -8,6 +9,7 @@ export interface ControlLabelContext {
   layout: SinglePlayerLayout;
   mode: GameMode;
   player?: 0 | 1;
+  keyBindings?: P1KeyBindings | null;
 }
 
 export interface ControlButtonMap {
@@ -133,6 +135,53 @@ export function getControlButtonMap(ctx: ControlLabelContext): ControlButtonMap 
       deviceTag: 'KEYBOARD · P1',
       referenceSummary:
         'WASD Move · F Light · G Heavy · H Kick · R SP1 · T SP2 · V/F+H Throw · E EX · Y Super · Esc Pause',
+    };
+  }
+
+  if (ctx.keyBindings) {
+    const kb = ctx.keyBindings;
+    const up = formatKeyCode(kb.up);
+    const down = formatKeyCode(kb.down);
+    const left = formatKeyCode(kb.left);
+    const right = formatKeyCode(kb.right);
+    const light = formatKeyCode(kb.light);
+    const heavy = formatKeyCode(kb.heavy);
+    const kick = formatKeyCode(kb.kick);
+    const special1 = formatKeyCode(kb.special1);
+    const special2 = formatKeyCode(kb.special2);
+    const throwKey = formatKeyCode(kb.throwBtn);
+    const ex = formatKeyCode(kb.exBtn);
+    const superKey = formatKeyCode(kb.super);
+
+    const isArrows =
+      kb.up === 'ArrowUp' &&
+      kb.down === 'ArrowDown' &&
+      kb.left === 'ArrowLeft' &&
+      kb.right === 'ArrowRight';
+    const isWasd =
+      kb.up === 'KeyW' &&
+      kb.down === 'KeyS' &&
+      kb.left === 'KeyA' &&
+      kb.right === 'KeyD';
+    const move = isArrows ? 'ARROWS' : isWasd ? 'WASD' : `${up}/${left}/${down}/${right}`;
+
+    return {
+      move,
+      back: '←',
+      forward: '→',
+      down: '↓',
+      up: '↑',
+      light,
+      heavy,
+      kick,
+      special1,
+      special2,
+      throw: `${throwKey} / ${light}+${kick}`,
+      ex,
+      super: superKey,
+      pause: 'ESC',
+      deviceTag: 'KEYBOARD · CUSTOM',
+      referenceSummary: `${move} Move · ${light} Light · ${heavy} Heavy · ${kick} Kick · ${special1} SP1 · ${special2} SP2 · ${throwKey}/${light}+${kick} Throw · ${ex} EX · ${superKey} Super · Esc Pause`,
     };
   }
 
@@ -445,6 +494,13 @@ export function getMoveListDeviceSummary(ctx: ControlLabelContext): MoveListDevi
     return {
       badge: b.deviceTag,
       label: ctx.player === 1 ? 'P2 KEYS:' : 'P1 KEYS:',
+      bindings: b.referenceSummary,
+    };
+  }
+  if (ctx.keyBindings) {
+    return {
+      badge: b.deviceTag,
+      label: 'KEYBOARD (CUSTOM):',
       bindings: b.referenceSummary,
     };
   }

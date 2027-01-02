@@ -42,6 +42,15 @@ import {
   type DamageTrail,
 } from '../engine/hudPolish';
 import { GameMode, SinglePlayerLayout } from '../engine/input';
+import {
+  formatKeyCode,
+  getDefaultP1KeyBindings,
+  REMAPPABLE_ACTION_LABELS,
+  REMAPPABLE_ACTIONS,
+  type P1KeyBindings,
+  type RemappableAction,
+  type ScreenShakeSetting,
+} from '../engine/settings';
 import { getFighterComboTrials } from '../engine/comboTrials';
 import {
   directionToArrow,
@@ -61,6 +70,7 @@ import {
 } from '../engine/types';
 
 export type ScreenMode = 'title' | 'select' | 'playing' | 'paused';
+export type SettingsTab = 'general' | 'controls';
 
 export interface PreviewCanvasRefs {
   p1: HTMLCanvasElement | null;
@@ -128,6 +138,12 @@ export interface HudCallbacks {
   onSetMusicVolume: (volume: number) => void;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
+  onSelectSettingsTab: (tab: SettingsTab) => void;
+  onCycleScreenShake: (delta?: 1 | -1) => void;
+  onToggleReducedFlashes: () => void;
+  onStartRemapAction: (action: RemappableAction) => void;
+  onCancelRemapAction: () => void;
+  onResetKeyBindings: () => void;
   onToggleLayout: () => void;
   onToggleTouchUi: () => void;
   onToggleControlsBar: () => void;
@@ -178,7 +194,13 @@ export interface UiConfigSnapshot {
   bgmEnabled: boolean;
   sfxVolume: number;
   musicVolume: number;
+  screenShake?: ScreenShakeSetting;
+  reducedFlashes?: boolean;
+  keyBindings?: P1KeyBindings | null;
   showSettings: boolean;
+  settingsTab?: SettingsTab;
+  remappingAction?: RemappableAction | null;
+  remapNotice?: string | null;
   touchUiEnabled: boolean;
   controlsCollapsed: boolean;
   gamepadConnectedCount: number;
@@ -364,8 +386,10 @@ export function renderFrameDataStripMarkup(data: MoveFrameData | null): string {
 
 /** Renders the neon-arcade Audio Mixer & Controls panel shared by Settings and Pause modals. */
 export function renderAudioSettingsMarkup(
-  config: Pick<UiConfigSnapshot, 'bgmEnabled' | 'sfxEnabled' | 'musicVolume' | 'sfxVolume' | 'layout'>,
-  opts: { showLayout: boolean },
+  config: Pick<UiConfigSnapshot, 'bgmEnabled' | 'sfxEnabled' | 'musicVolume' | 'sfxVolume' | 'layout'> & {
+    keyBindings?: P1KeyBindings | null;
+  },
+  opts: { showLayout: boolean; includeNavKeys?: boolean },
 ): string {
   const musicPct = Math.round(
     (Number.isFinite(config.musicVolume) ? Math.max(0, Math.min(1, config.musicVolume)) : 0) * 100,
@@ -375,11 +399,17 @@ export function renderAudioSettingsMarkup(
   );
   const musicSliderPct = formatSliderPct(musicPct);
   const sfxSliderPct = formatSliderPct(sfxPct);
+  const hasCustomKeys = Boolean(config.keyBindings);
 
-  const keyPreviewHtml =
-    config.layout === 'standard'
+  const keyPreviewHtml = hasCustomKeys
+    ? '<span class="settings-key-preview" aria-hidden="true"><kbd>CUSTOM</kbd></span>'
+    : config.layout === 'standard'
       ? '<span class="settings-key-preview" aria-hidden="true"><kbd>WASD</kbd><span class="key-plus">+</span><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd></span>'
       : '<span class="settings-key-preview" aria-hidden="true"><kbd>←↑↓→</kbd><span class="key-plus">+</span><kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd></span>';
+
+  const navBgm = opts.includeNavKeys ? ' data-nav-key="settings:bgm"' : '';
+  const navSfx = opts.includeNavKeys ? ' data-nav-key="settings:sfx"' : '';
+  const navLayout = opts.includeNavKeys ? ' data-nav-key="settings:layout"' : '';
 
   const layoutHtml = opts.showLayout
     ? `
@@ -389,8 +419,8 @@ export function renderAudioSettingsMarkup(
           <span class="settings-row-label">1P KEYS</span>
           ${keyPreviewHtml}
         </div>
-        <button type="button" class="util-btn active settings-toggle-btn settings-layout-btn" data-settings-action="layout">
-          ${config.layout === 'standard' ? 'WASD + JKL' : 'ARROWS + ZXC'}
+        <button type="button" class="util-btn active settings-toggle-btn settings-layout-btn" data-settings-action="layout"${navLayout}>
+          ${hasCustomKeys ? 'CUSTOM' : config.layout === 'standard' ? 'WASD + JKL' : 'ARROWS + ZXC'}
         </button>
       </div>
     `
@@ -404,7 +434,7 @@ export function renderAudioSettingsMarkup(
           type="button"
           class="util-btn settings-toggle-btn ${config.bgmEnabled ? 'active' : 'muted'}"
           data-settings-action="bgm"
-          data-vol-control="music"
+          data-vol-control="music"${navBgm}
         >
           ${config.bgmEnabled ? 'MUSIC' : 'MUTE'}
         </button>
@@ -427,7 +457,7 @@ export function renderAudioSettingsMarkup(
           type="button"
           class="util-btn settings-toggle-btn ${config.sfxEnabled ? 'active' : 'muted'}"
           data-settings-action="sfx"
-          data-vol-control="sfx"
+          data-vol-control="sfx"${navSfx}
         >
           ${config.sfxEnabled ? 'SFX' : 'MUTE'}
         </button>
@@ -446,6 +476,197 @@ export function renderAudioSettingsMarkup(
         <span class="vol-pct" data-vol-pct="sfx">${sfxPct}%</span>
       </div>
       ${layoutHtml}
+    </div>
+  `;
+}
+
+export function renderSettingsModalMarkup(
+  config: Pick<
+    UiConfigSnapshot,
+    | 'bgmEnabled'
+    | 'sfxEnabled'
+    | 'musicVolume'
+    | 'sfxVolume'
+    | 'layout'
+    | 'touchUiEnabled'
+    | 'gamepadConnectedCount'
+    | 'screenShake'
+    | 'reducedFlashes'
+    | 'keyBindings'
+    | 'settingsTab'
+    | 'remappingAction'
+    | 'remapNotice'
+  >,
+): string {
+  const tab: SettingsTab = config.settingsTab ?? 'general';
+  const screenShake: ScreenShakeSetting = config.screenShake ?? 'full';
+  const reducedFlashes = Boolean(config.reducedFlashes);
+  const remappingAction = config.remappingAction ?? null;
+  const remapNotice = config.remapNotice ?? null;
+  const activeBindings = config.keyBindings ?? getDefaultP1KeyBindings(config.layout);
+
+  const shakeLabel =
+    screenShake === 'off' ? 'OFF' : screenShake === 'low' ? 'LOW' : 'FULL';
+
+  const closeHint = config.touchUiEnabled
+    ? 'TAP DONE TO RETURN'
+    : config.gamepadConnectedCount > 0
+      ? 'LB/RB SWITCH TABS · B OR ESC TO CLOSE'
+      : 'PRESS ESC TO CLOSE';
+
+  const generalBodyHtml = `
+    ${renderAudioSettingsMarkup(config, {
+      showLayout: !config.touchUiEnabled,
+      includeNavKeys: true,
+    })}
+    <div class="pause-audio-settings settings-comfort-panel" role="group" aria-label="Visual Comfort Settings">
+      <div class="settings-section-kicker">VISUAL COMFORT</div>
+      <div class="settings-comfort-row">
+        <div class="settings-comfort-info">
+          <span class="settings-row-label">SCREEN SHAKE</span>
+          <span class="settings-row-hint">CAMERA &amp; HIT IMPACT SHAKE</span>
+        </div>
+        <button
+          type="button"
+          class="util-btn settings-toggle-btn settings-comfort-btn shake-${screenShake} ${screenShake === 'off' ? 'muted' : 'active'}"
+          data-settings-action="screen-shake"
+          data-nav-key="settings:shake"
+          aria-label="Screen Shake Intensity: ${shakeLabel}"
+        >
+          ${shakeLabel}
+        </button>
+      </div>
+      <div class="settings-comfort-row">
+        <div class="settings-comfort-info">
+          <span class="settings-row-label">REDUCED FLASHES</span>
+          <span class="settings-row-hint">CALMS STROBES, LIGHTNING &amp; HIT FLASH</span>
+        </div>
+        <button
+          type="button"
+          class="util-btn settings-toggle-btn settings-comfort-btn ${reducedFlashes ? 'active' : ''}"
+          data-settings-action="reduced-flashes"
+          data-nav-key="settings:flashes"
+          aria-pressed="${reducedFlashes ? 'true' : 'false'}"
+        >
+          ${reducedFlashes ? 'ON' : 'OFF'}
+        </button>
+      </div>
+    </div>
+    ${
+      !config.touchUiEnabled
+        ? `<div class="settings-remap-shortcut">
+             <button type="button" class="util-btn settings-toggle-btn settings-jump-remap-btn" data-settings-tab="controls" data-nav-key="settings:open-remap">
+               CUSTOMIZE P1 KEY REMAP
+             </button>
+           </div>`
+        : ''
+    }
+  `;
+
+  let noticeClass = 'is-idle';
+  let noticeText = config.touchUiEnabled
+    ? 'CONNECT A KEYBOARD TO REMAP P1 KEYS'
+    : 'SELECT AN ACTION TO REBIND P1 KEYS (1P MODES)';
+  if (remappingAction) {
+    noticeClass = 'is-listening';
+    noticeText = `PRESS A KEY FOR ${REMAPPABLE_ACTION_LABELS[remappingAction]} (ESC TO CANCEL)`;
+  } else if (remapNotice) {
+    if (remapNotice.includes('RESERVED') || remapNotice.includes('INVALID')) {
+      noticeClass = 'is-alert';
+    } else if (remapNotice.includes('SWAPPED')) {
+      noticeClass = 'is-swap';
+    } else {
+      noticeClass = 'is-ok';
+    }
+    noticeText = remapNotice;
+  }
+
+  const remapGridHtml = REMAPPABLE_ACTIONS.map((action) => {
+    const isListening = remappingAction === action;
+    const keyLabel = isListening ? 'PRESS KEY' : formatKeyCode(activeBindings[action]);
+    return `
+      <button
+        type="button"
+        class="remap-row-btn ${isListening ? 'is-listening' : ''}"
+        data-remap-action="${action}"
+        data-nav-key="remap:${action}"
+        aria-label="Rebind ${REMAPPABLE_ACTION_LABELS[action]}: currently ${formatKeyCode(activeBindings[action])}"
+      >
+        <span class="remap-action-name">${REMAPPABLE_ACTION_LABELS[action]}</span>
+        <kbd class="remap-keycap">${keyLabel}</kbd>
+      </button>
+    `;
+  }).join('');
+
+  const controlsBodyHtml = `
+    <div class="pause-audio-settings settings-remap-panel" role="group" aria-label="P1 Key Remapping">
+      <div class="settings-section-kicker">P1 KEYBOARD REMAP</div>
+      <div class="remap-notice ${noticeClass}" role="status" aria-live="polite">
+        <span class="remap-notice-text">${noticeText}</span>
+        ${
+          remappingAction
+            ? '<button type="button" class="util-btn remap-cancel-btn" data-settings-action="cancel-remap" data-nav-key="remap:cancel">CANCEL</button>'
+            : ''
+        }
+      </div>
+      <div class="remap-grid">
+        ${remapGridHtml}
+      </div>
+      <div class="remap-actions-row">
+        <button
+          type="button"
+          class="util-btn settings-toggle-btn remap-preset-btn"
+          data-settings-action="layout"
+          data-nav-key="settings:remap-preset"
+        >
+          PRESET: ${config.layout === 'standard' ? 'WASD + JKL' : 'ARROWS + ZXC'}
+        </button>
+        <button
+          type="button"
+          class="util-btn settings-toggle-btn remap-reset-btn"
+          data-settings-action="reset-keys"
+          data-nav-key="settings:reset-keys"
+        >
+          RESET DEFAULTS
+        </button>
+      </div>
+    </div>
+  `;
+
+  return `
+    <div class="overlay-backdrop">
+      <div class="modal-card settings-card" role="dialog" aria-modal="true" aria-label="Settings">
+        <div class="modal-title">SETTINGS</div>
+        <div class="modal-sub">${closeHint}</div>
+        <div class="settings-tabs" role="tablist" aria-label="Settings Sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${tab === 'general' ? 'true' : 'false'}"
+            class="settings-tab-btn ${tab === 'general' ? 'active' : ''}"
+            data-settings-tab="general"
+            data-nav-key="settings:tab:general"
+          >
+            GENERAL
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${tab === 'controls' ? 'true' : 'false'}"
+            class="settings-tab-btn ${tab === 'controls' ? 'active' : ''}"
+            data-settings-tab="controls"
+            data-nav-key="settings:tab:controls"
+          >
+            KEY REMAP${config.keyBindings ? ' *' : ''}
+          </button>
+        </div>
+        <div class="settings-scroll-body">
+          ${tab === 'controls' ? controlsBodyHtml : generalBodyHtml}
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="modal-btn primary" data-modal="close-settings" data-nav-key="settings:done"><span>DONE</span></button>
+        </div>
+      </div>
     </div>
   `;
 }
@@ -515,10 +736,10 @@ const SPLASH_MODES: Array<{
   },
 ];
 
-const DIFFICULTY_LABELS: Array<{ id: AiDifficulty; label: string }> = [
-  { id: 'easy', label: 'NORMAL' },
-  { id: 'normal', label: 'ARCADE' },
-  { id: 'hard', label: 'MASTER' },
+export const DIFFICULTY_LABELS: Array<{ id: AiDifficulty; label: string }> = [
+  { id: 'easy', label: 'EASY' },
+  { id: 'normal', label: 'NORMAL' },
+  { id: 'hard', label: 'HARD' },
 ];
 
 
@@ -1691,6 +1912,7 @@ export class ArcadeHud {
           layout: config.layout,
           mode: config.mode,
           player: 0,
+          keyBindings: config.keyBindings ?? null,
         };
 
         this.trialCounterEl.textContent = `TRIAL ${prog.trialIndex + 1}/${trials.length}`;
@@ -1744,8 +1966,9 @@ export class ArcadeHud {
 
   public syncOverlaysAndControls(config: UiConfigSnapshot): void {
     this.shellEl.classList.toggle('controls-collapsed', config.controlsCollapsed);
+    this.shellEl.classList.toggle('reduced-flashes', Boolean(config.reducedFlashes));
 
-    const ctrlSig = `${config.mode}|${config.layout}|${config.gamepadConnectedCount}`;
+    const ctrlSig = `${config.mode}|${config.layout}|${config.gamepadConnectedCount}|${config.keyBindings ? JSON.stringify(config.keyBindings) : ''}`;
     if (ctrlSig !== this.lastControlsSignature) {
       this.lastControlsSignature = ctrlSig;
       this.renderControlsBar(config);
@@ -1767,6 +1990,12 @@ export class ArcadeHud {
       sfxEnabled: config.sfxEnabled,
       bgmEnabled: config.bgmEnabled,
       layout: config.layout,
+      screenShake: config.screenShake ?? 'full',
+      reducedFlashes: Boolean(config.reducedFlashes),
+      keyBindings: config.keyBindings ?? null,
+      settingsTab: config.settingsTab ?? 'general',
+      remappingAction: config.remappingAction ?? null,
+      remapNotice: config.remapNotice ?? null,
       activeInputDevice: config.activeInputDevice,
       showSettings: config.showSettings,
       touchUiEnabled: config.touchUiEnabled,
@@ -2601,25 +2830,35 @@ export class ArcadeHud {
   }
 
   private renderSettingsModal(config: UiConfigSnapshot): void {
-    const closeHint = config.touchUiEnabled
-      ? 'TAP DONE TO RETURN'
-      : config.gamepadConnectedCount > 0
-        ? 'PRESS B OR ESC TO CLOSE'
-        : 'PRESS ESC TO CLOSE';
-    this.overlayLayer.innerHTML = `
-      <div class="overlay-backdrop">
-        <div class="modal-card settings-card">
-          <div class="modal-title">SETTINGS</div>
-          <div class="modal-sub">${closeHint}</div>
-          ${this.renderAudioSettingsPanel(config, { showLayout: !config.touchUiEnabled })}
-          <div class="modal-actions">
-            <button type="button" class="modal-btn primary" data-modal="close-settings"><span>DONE</span></button>
-          </div>
-        </div>
-      </div>
-    `;
+    this.overlayLayer.innerHTML = renderSettingsModalMarkup(config);
 
     this.bindAudioSettingsPanel(this.overlayLayer);
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-settings-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.settingsTab as SettingsTab;
+        if (tab === 'general' || tab === 'controls') {
+          this.cb.onSelectSettingsTab(tab);
+        }
+      });
+    });
+    this.overlayLayer
+      .querySelector('[data-settings-action="screen-shake"]')
+      ?.addEventListener('click', () => this.cb.onCycleScreenShake(1));
+    this.overlayLayer
+      .querySelector('[data-settings-action="reduced-flashes"]')
+      ?.addEventListener('click', () => this.cb.onToggleReducedFlashes());
+    this.overlayLayer
+      .querySelector('[data-settings-action="cancel-remap"]')
+      ?.addEventListener('click', () => this.cb.onCancelRemapAction());
+    this.overlayLayer
+      .querySelector('[data-settings-action="reset-keys"]')
+      ?.addEventListener('click', () => this.cb.onResetKeyBindings());
+    this.overlayLayer.querySelectorAll<HTMLElement>('[data-remap-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.remapAction as RemappableAction | undefined;
+        if (action) this.cb.onStartRemapAction(action);
+      });
+    });
     this.overlayLayer
       .querySelector('[data-modal="close-settings"]')
       ?.addEventListener('click', () => this.cb.onCloseSettings());
@@ -2674,7 +2913,7 @@ export class ArcadeHud {
     const layoutBtnHtml =
       config.mode !== 'local2p'
         ? `<button type="button" class="modal-setting-btn active" data-pause-setting="layout" data-nav-key="pause:layout">
-             ${config.layout === 'standard' ? 'KEYS: WASD+JKL' : 'KEYS: ARROWS+ZXC'}
+             ${config.keyBindings ? 'KEYS: CUSTOM' : config.layout === 'standard' ? 'KEYS: WASD+JKL' : 'KEYS: ARROWS+ZXC'}
            </button>`
         : '';
 
@@ -2688,6 +2927,7 @@ export class ArcadeHud {
           <div class="modal-actions">
             <button type="button" class="modal-btn primary" data-modal="resume" data-nav-key="modal:resume"><span>${resumeLabel}</span></button>
             <button type="button" class="modal-btn" data-modal="moves" data-nav-key="modal:moves"><span>MOVE LIST</span></button>
+            <button type="button" class="modal-btn" data-modal="settings" data-nav-key="modal:settings"><span>SETTINGS</span></button>
             <button type="button" class="modal-btn" data-modal="${isTutorial ? 'restart-tutorial' : 'rematch'}" data-nav-key="modal:rematch"><span>${rematchLabel}</span></button>
             <button type="button" class="modal-btn" data-modal="${backAction}" data-nav-key="modal:back"><span>${backLabel}</span></button>
           </div>
@@ -2714,6 +2954,9 @@ export class ArcadeHud {
     this.overlayLayer
       .querySelector('[data-modal="moves"]')
       ?.addEventListener('click', () => this.cb.onOpenMoveList(0));
+    this.overlayLayer
+      .querySelector('[data-modal="settings"]')
+      ?.addEventListener('click', () => this.cb.onOpenSettings());
     this.overlayLayer
       .querySelector('[data-modal="rematch"]')
       ?.addEventListener('click', () => this.cb.onRematch());
@@ -2787,11 +3030,12 @@ export class ArcadeHud {
             ? 'BOSS'
             : 'CPU';
 
-    const labelCtx = {
+    const labelCtx: ControlLabelContext = {
       device: config.activeInputDevice,
       layout: config.layout,
       mode: config.mode,
       player: config.moveListTab,
+      keyBindings: config.keyBindings ?? null,
     };
     const deviceSummary = getMoveListDeviceSummary(labelCtx);
     const systemGroups = getSystemGuideGroups(labelCtx);
@@ -3033,6 +3277,24 @@ export class ArcadeHud {
         <span class="controls-chip">| <strong>P2:</strong> <span class="kbd">ARROWS</span> <span class="kbd">J</span><span class="kbd">K</span><span class="kbd">L</span> <span class="kbd">U</span><span class="kbd">I</span><span class="kbd">O</span> <span class="kbd">M</span>/<span class="kbd">Num0</span>Thrw <span class="kbd">N</span>/<span class="kbd">Num.</span>EX</span>
         <span class="controls-chip">| <span class="kbd">2×→</span>Dash <span class="kbd">→</span>Parry</span>
       `;
+    } else if (config.keyBindings) {
+      const b = getControlButtonMap({
+        device: 'keyboard',
+        layout: config.layout,
+        mode: config.mode,
+        player: 0,
+        keyBindings: config.keyBindings,
+      });
+      const throwKey = formatKeyCode(config.keyBindings.throwBtn);
+      legendHtml = `
+        <span class="controls-chip"><span class="kbd">${b.move}</span> Move</span>
+        <span class="controls-chip"><span class="kbd">${b.light}</span><span class="kbd">${b.heavy}</span><span class="kbd">${b.kick}</span> L/H/K</span>
+        <span class="controls-chip"><span class="kbd">${b.special1}</span><span class="kbd">${b.special2}</span><span class="kbd">${b.super}</span> SP1/SP2/SUP</span>
+        <span class="controls-chip"><span class="kbd">${throwKey}</span> Throw</span>
+        <span class="controls-chip"><span class="kbd">${b.ex}</span> EX</span>
+        <span class="controls-chip"><span class="kbd">2×→/←</span> Dash</span>
+        <span class="controls-chip"><span class="kbd">→</span> Parry</span>
+      `;
     } else if (config.layout === 'classic') {
       legendHtml = `
         <span class="controls-chip"><span class="kbd">ARROWS</span> Move</span>
@@ -3065,7 +3327,7 @@ export class ArcadeHud {
     const layoutBtnHtml =
       config.mode !== 'local2p'
         ? `<button type="button" class="util-btn active" id="bar-layout-toggle" title="Switch 1P Keyboard Layout">
-             ${config.layout === 'standard' ? 'WASD+JKL' : 'ARROWS+ZXC'}
+             ${config.keyBindings ? 'CUSTOM' : config.layout === 'standard' ? 'WASD+JKL' : 'ARROWS+ZXC'}
            </button>`
         : '';
 

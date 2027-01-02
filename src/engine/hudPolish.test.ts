@@ -19,9 +19,11 @@ import {
 import { computeMoveFrameData } from './trainingData';
 import type { MoveId } from './types';
 import {
+  DIFFICULTY_LABELS,
   formatComboTrialInputHint,
   renderAudioSettingsMarkup,
   renderFrameDataStripMarkup,
+  renderSettingsModalMarkup,
 } from '../ui/hud';
 
 function drain(hz: number, seconds: number): number {
@@ -276,5 +278,81 @@ describe('Unit 3 HUD polish: frame timeline, hidden overlay rules, sliders & tri
     for (const s of [kbStd, kbCls, pad, touch]) {
       expect(s).not.toMatch(dashRe);
     }
+  });
+
+  it('uses EASY / NORMAL / HARD difficulty labels with preserved internal IDs', () => {
+    expect(DIFFICULTY_LABELS).toEqual([
+      { id: 'easy', label: 'EASY' },
+      { id: 'normal', label: 'NORMAL' },
+      { id: 'hard', label: 'HARD' },
+    ]);
+  });
+
+  it('renders tabbed Settings markup with Screen Shake, Reduced Flashes, Key Remap, and zero em/en dashes', () => {
+    const dashRe = /[\u2013\u2014]/;
+    const generalHtml = renderSettingsModalMarkup({
+      bgmEnabled: true,
+      sfxEnabled: true,
+      musicVolume: 0.75,
+      sfxVolume: 0.5,
+      layout: 'standard',
+      touchUiEnabled: false,
+      gamepadConnectedCount: 0,
+      screenShake: 'low',
+      reducedFlashes: true,
+      keyBindings: null,
+      settingsTab: 'general',
+      remappingAction: null,
+      remapNotice: null,
+    });
+
+    expect(generalHtml).toContain('AUDIO MIXER');
+    expect(generalHtml).toContain('VISUAL COMFORT');
+    expect(generalHtml).toContain('SCREEN SHAKE');
+    expect(generalHtml).toContain('LOW');
+    expect(generalHtml).toContain('REDUCED FLASHES');
+    expect(generalHtml).toContain('KEY REMAP');
+    expect(generalHtml).not.toMatch(dashRe);
+
+    const remapHtml = renderSettingsModalMarkup({
+      bgmEnabled: true,
+      sfxEnabled: true,
+      musicVolume: 0.75,
+      sfxVolume: 0.5,
+      layout: 'standard',
+      touchUiEnabled: false,
+      gamepadConnectedCount: 1,
+      screenShake: 'off',
+      reducedFlashes: false,
+      keyBindings: null,
+      settingsTab: 'controls',
+      remappingAction: 'light',
+      remapNotice: null,
+    });
+
+    expect(remapHtml).toContain('P1 KEYBOARD REMAP');
+    expect(remapHtml).toContain('PRESS A KEY FOR LIGHT');
+    expect(remapHtml).toContain('RESET DEFAULTS');
+    expect(remapHtml).toContain('data-remap-action="light"');
+    expect(remapHtml).toContain('data-remap-action="super"');
+    expect(remapHtml).not.toMatch(dashRe);
+
+    const noticeHtml = renderSettingsModalMarkup({
+      bgmEnabled: true,
+      sfxEnabled: true,
+      musicVolume: 1,
+      sfxVolume: 1,
+      layout: 'standard',
+      touchUiEnabled: false,
+      gamepadConnectedCount: 0,
+      screenShake: 'full',
+      reducedFlashes: false,
+      keyBindings: null,
+      settingsTab: 'controls',
+      remappingAction: null,
+      remapNotice: 'KEY RESERVED - TRY ANOTHER',
+    });
+    expect(noticeHtml).toContain('KEY RESERVED - TRY ANOTHER');
+    expect(noticeHtml).not.toMatch(dashRe);
   });
 });
