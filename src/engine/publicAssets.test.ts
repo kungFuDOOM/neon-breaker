@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MUSIC_TRACK_URLS, SFX_CLIP_KEYS } from './audio';
@@ -62,6 +62,47 @@ describe('public assets', () => {
       'og-image.png',
     ];
     expect(missing(paths)).toEqual([]);
+  });
+
+  it('ships WebP stage backdrops, removes redundant neon_rooftop PNG, and keeps music compact', () => {
+    expect(publicFiles.has('sprites/stage_neon_rooftop.png')).toBe(false);
+
+    for (const stage of STAGE_LIST) {
+      expect(stage.imageFile.endsWith('.webp'), stage.imageFile).toBe(true);
+      const file = join(PUBLIC_DIR, stage.imageFile);
+      const head = readFileSync(file).subarray(0, 12);
+      const riff = head.subarray(0, 4).toString('ascii');
+      const webp = head.subarray(8, 12).toString('ascii');
+      expect(riff, `${stage.imageFile} missing RIFF header`).toBe('RIFF');
+      expect(webp, `${stage.imageFile} missing WEBP signature`).toBe('WEBP');
+      expect(statSync(file).size, `${stage.imageFile} unexpectedly large`).toBeLessThan(300 * 1024);
+    }
+
+    let totalMusicBytes = 0;
+    for (const relPath of Object.values(MUSIC_TRACK_URLS)) {
+      const file = join(PUBLIC_DIR, relPath);
+      const size = statSync(file).size;
+      expect(size, `${relPath} too small`).toBeGreaterThan(100 * 1024);
+      expect(size, `${relPath} exceeds compressed music budget`).toBeLessThan(2.2 * 1024 * 1024);
+      const head = readFileSync(file).subarray(0, 3);
+      const isId3 = head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33;
+      const isFrame = head[0] === 0xff && (head[1] & 0xe0) === 0xe0;
+      expect(isId3 || isFrame, `${relPath} is not a valid MP3`).toBe(true);
+      totalMusicBytes += size;
+    }
+    expect(totalMusicBytes).toBeLessThan(10.5 * 1024 * 1024);
+
+    // Initial title screen media payload: 1 opening stage WebP + idle & portrait for each fighter.
+    const initialMediaBytes =
+      statSync(join(PUBLIC_DIR, STAGE_LIST[0].imageFile)).size +
+      ROSTER_ORDER.reduce(
+        (sum, id) =>
+          sum +
+          statSync(join(PUBLIC_DIR, `sprites/${id}/idle.png`)).size +
+          statSync(join(PUBLIC_DIR, `sprites/${id}/portrait.png`)).size,
+        0,
+      );
+    expect(initialMediaBytes).toBeLessThan(900 * 1024);
   });
 
   it('resolves the character select background against the document', () => {

@@ -24,7 +24,7 @@ import {
   sampleKoBurst,
   type KoBurst,
 } from './koCinematic';
-import { resolveStageId as normalizeStageId, STAGE_LIST, STAGE_ORDER } from './stages';
+import { DEFAULT_STAGE_ID, getStageDef, resolveStageId as normalizeStageId } from './stages';
 import {
   dashBackwardFrameIndex,
   dashForwardFrameIndex,
@@ -224,6 +224,9 @@ const SHEET_KEYS: readonly SpriteSheetKey[] = [
   'reactions',
   'portrait',
 ];
+
+/** Minimal sheets needed for Title Screen / Character Select portraits before a fight starts. */
+const TITLE_SHEET_KEYS: readonly SpriteSheetKey[] = ['idle', 'portrait'];
 
 const SPRITE_FRAME_SIZE = 128;
 const SPRITE_SCALE = 3; // Crisp 3x integer scale -> 384x384 draw box
@@ -609,11 +612,13 @@ export class ArcadeRenderer {
   private canvasWidth = STAGE_WIDTH;
   private viewOffsetX = 0;
 
-  // Shared asset preloader state
+  // Shared asset preloader state (1 initial title stage + idle/portrait per fighter; rest lazy-loaded)
   private preloadPromise: Promise<void> | null = null;
   private assetsLoaded = 0;
-  private readonly assetsTotal = STAGE_ORDER.length + ROSTER_ORDER.length * 6;
+  private readonly assetsTotal = 1 + ROSTER_ORDER.length * TITLE_SHEET_KEYS.length;
   private progressListeners = new Set<(loaded: number, total: number) => void>();
+  private readonly stageImagePromises = new Map<StageId, Promise<HTMLImageElement | null>>();
+  private readonly sheetPromises = new Map<string, Promise<SpriteImage | null>>();
 
   private stageImages: Record<StageId, HTMLImageElement | null> = {
     neon_rooftop: null,
@@ -1278,9 +1283,78 @@ export class ArcadeRenderer {
   }
 
   /**
-   * Preloads all 7 fighters' sprite sheets + portraits + all 7 home stage backdrops.
-   * Safe to invoke multiple times; invokes onProgress as each asset settles and
-   * always resolves cleanly even if an image errors.
+   * Lazily loads a single stage backdrop image (deduplicated). Resolves to null on failure
+   * so callers can continue using the procedural sky/cityscape fallback cleanly.
+   */
+  public preloadStage(stageId: StageId): Promise<HTMLImageElement | null> {
+    const id = normalizeStageId(stageId);
+    const existing = this.stageImages[id];
+    if (existing) return Promise.resolve(existing);
+    const inflight = this.stageImagePromises.get(id);
+    if (inflight) return inflight;
+
+    const url = `${import.meta.env.BASE_URL}${getStageDef(id).imageFile}?v=${SPRITE_ASSET_VERSION}`;
+    const promise = loadImage(url)
+      .then((img) => {
+        this.stageImages[id] = img;
+        return img;
+      })
+      .catch(() => {
+        this.stageImagePromises.delete(id);
+        return null;
+      });
+    this.stageImagePromises.set(id, promise);
+    return promise;
+  }
+
+  private loadFighterSheet(
+    fighterId: FighterId,
+    key: SpriteSheetKey,
+  ): Promise<SpriteImage | null> {
+    const existing = this.sheets[fighterId][key];
+    if (existing) return Promise.resolve(existing);
+    const cacheKey = `${fighterId}:${key}`;
+    const inflight = this.sheetPromises.get(cacheKey);
+    if (inflight) return inflight;
+
+    const url = `${import.meta.env.BASE_URL}sprites/${fighterId}/${key}.png?v=${SPRITE_ASSET_VERSION}`;
+    const promise = loadImage(url)
+      .then((img) => {
+        this.sheets[fighterId][key] = img;
+        return img;
+      })
+      .catch(() => {
+        this.sheetPromises.delete(cacheKey);
+        return null;
+      });
+    this.sheetPromises.set(cacheKey, promise);
+    return promise;
+  }
+
+  /** Lazily loads the requested sprite sheets for a fighter (defaults to all combat sheets). */
+  public preloadFighter(
+    fighterId: FighterId,
+    keys: readonly SpriteSheetKey[] = SHEET_KEYS,
+  ): Promise<void> {
+    return Promise.all(keys.map((key) => this.loadFighterSheet(fighterId, key))).then(() => undefined);
+  }
+
+  /** Preloads the stage backdrop and full fighter sprite sheets for an upcoming match. */
+  public preloadMatchAssets(stageId: StageId, fighterIds: readonly FighterId[]): Promise<void> {
+    const tasks: Promise<unknown>[] = [this.preloadStage(stageId)];
+    const seen = new Set<FighterId>();
+    for (const id of fighterIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      tasks.push(this.preloadFighter(id, SHEET_KEYS));
+    }
+    return Promise.all(tasks).then(() => undefined);
+  }
+
+  /**
+   * Preloads the opening title stage backdrop plus each fighter's idle and portrait sheets so the
+   * title screen stays lightweight. Other stage backdrops and combat sheets load lazily on demand.
+   * Safe to invoke multiple times; invokes onProgress as each asset settles and always resolves.
    */
   public preloadAll(
     onProgress?: (loaded: number, total: number) => void,
@@ -1297,47 +1371,20 @@ export class ArcadeRenderer {
     }
 
     if (!this.preloadPromise) {
-      const tasks: Promise<void>[] = [];
-
-      // Load all 7 home stage backdrops dynamically from STAGE_LIST
-      for (const stage of STAGE_LIST) {
-        const primaryUrl = `${import.meta.env.BASE_URL}${stage.imageFile}?v=${SPRITE_ASSET_VERSION}`;
-        const fallbackPngUrl =
-          stage.id === 'neon_rooftop'
-            ? `${import.meta.env.BASE_URL}sprites/stage_neon_rooftop.png?v=${SPRITE_ASSET_VERSION}`
-            : null;
-        const req = fallbackPngUrl
-          ? loadImage(primaryUrl).catch(() => loadImage(fallbackPngUrl))
-          : loadImage(primaryUrl);
-        tasks.push(
-          req
-            .then((img) => {
-              this.stageImages[stage.id] = img;
-            })
-            .catch(() => {
-              // Fallback procedural gradient & floor drawn automatically if missing
-            })
-            .finally(() => {
-              this.notifyAssetLoaded();
-            }),
-        );
-      }
+      const tasks: Promise<void>[] = [
+        this.preloadStage(DEFAULT_STAGE_ID).then(() => {
+          this.notifyAssetLoaded();
+        }),
+      ];
 
       const fighterIds: readonly FighterId[] = ROSTER_ORDER;
 
       for (const id of fighterIds) {
-        for (const key of SHEET_KEYS) {
+        for (const key of TITLE_SHEET_KEYS) {
           tasks.push(
-            loadImage(`${import.meta.env.BASE_URL}sprites/${id}/${key}.png?v=${SPRITE_ASSET_VERSION}`)
-              .then((img) => {
-                this.sheets[id][key] = img;
-              })
-              .catch(() => {
-                // Keep null fallback
-              })
-              .finally(() => {
-                this.notifyAssetLoaded();
-              }),
+            this.loadFighterSheet(id, key).then(() => {
+              this.notifyAssetLoaded();
+            }),
           );
         }
       }
@@ -1502,9 +1549,14 @@ export class ArcadeRenderer {
     return this.getSheetFor(fighterId, key, palette);
   }
 
-  /** Loaded stage art, or null while it is still loading. */
+  /** Loaded stage art, or null while it is still loading (triggers lazy load if absent). */
   public getStageImage(stageId: StageId): HTMLImageElement | null {
-    return this.stageImages[stageId];
+    const id = normalizeStageId(stageId);
+    const img = this.stageImages[id];
+    if (!img) {
+      void this.preloadStage(id);
+    }
+    return img;
   }
 
   private getSheet(fighter: FighterState, key: SpriteSheetKey): SpriteImage | null {
@@ -1518,7 +1570,11 @@ export class ArcadeRenderer {
     palette: PaletteId,
   ): SpriteImage | null {
     const base = this.sheets[fighterId][key];
-    if (palette === 'default' || !base) return base;
+    if (!base) {
+      void this.loadFighterSheet(fighterId, key);
+      return null;
+    }
+    if (palette === 'default') return base;
     const cacheKey = `${fighterId}:${palette}`;
     let baked = this.paletteSheets.get(cacheKey);
     if (!baked) {
@@ -3967,7 +4023,7 @@ export class ArcadeRenderer {
 
     // Backdrop placement: cover the padded viewport and seat the painted floor on GROUND_Y.
     // Lamp glows and floor sheen read the same transform, so they track the art at any aspect.
-    const stageImg = this.stageImages[stageId];
+    const stageImg = this.getStageImage(stageId);
     const imgW = stageImg?.naturalWidth || 1280;
     const imgH = stageImg?.naturalHeight || 720;
     const parallaxX = Math.round(-(camX - STAGE_WIDTH / 2) * 0.08);
@@ -3990,7 +4046,7 @@ export class ArcadeRenderer {
   ): void {
     const pad = STAGE_DRAW_PAD;
     const bounds = this.getWorldBounds();
-    const stageImg = this.stageImages[stageId];
+    const stageImg = this.getStageImage(stageId);
     const parallaxX = Math.round(-(camCenterX - STAGE_WIDTH / 2) * 0.08);
 
     // Always fill sky gradient seamlessly across the ENTIRE ultrawide viewport first (zero black sidebars!)
