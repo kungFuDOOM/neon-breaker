@@ -10185,11 +10185,11 @@ html.ios-native .util-btn {
   text-overflow: ellipsis;
 }
 
-/* Bottom-center Frame Data Console — Seated Cleanly Between P1 & P2 Super Meters */
+/* Bottom-center Frame Data Console: seated cleanly between P1 and P2 Super Meters */
 .training-frame-data {
   position: absolute;
   left: 50%;
-  bottom: clamp(8px, 1.5%, 14px);
+  bottom: max(clamp(8px, 1.5%, 14px), env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   pointer-events: none;
   display: inline-flex;
@@ -10197,7 +10197,7 @@ html.ios-native .util-btn {
   align-items: stretch;
   justify-content: center;
   gap: 4px;
-  max-width: min(560px, calc(100% - 340px));
+  max-width: min(640px, calc(100% - 2 * clamp(145px, 26%, 275px) - 56px));
   padding: 5px 12px 6px;
   background: linear-gradient(180deg, rgba(10, 16, 38, 0.92) 0%, rgba(4, 7, 18, 0.96) 100%);
   border: 1px solid rgba(0, 229, 255, 0.44);
@@ -10215,7 +10215,14 @@ html.ios-native .util-btn {
 }
 
 .training-frame-data.above-hitbox-legend {
-  bottom: clamp(32px, 5.8%, 38px);
+  bottom: calc(clamp(38px, 6.2%, 62px) + env(safe-area-inset-bottom, 0px));
+}
+
+/* When touch controls are active on taller viewports, seat frame data above centered Super Meters */
+.arcade-shell.touch-active .training-frame-data,
+.arcade-shell.touch-active .training-frame-data.above-hitbox-legend {
+  bottom: calc(max(clamp(6px, 1.3vh, 14px), env(safe-area-inset-bottom, 0px)) + 56px);
+  max-width: min(600px, calc(100% - 2 * (184px + max(12px, env(safe-area-inset-right, 0px)))));
 }
 
 .fd-top-row {
@@ -10223,6 +10230,7 @@ html.ios-native .util-btn {
   align-items: center;
   justify-content: center;
   gap: 9px;
+  min-width: 0;
 }
 
 .fd-standby {
@@ -10253,6 +10261,7 @@ html.ios-native .util-btn {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex: 0 1 auto;
 }
 
 .fd-move-name {
@@ -10261,12 +10270,14 @@ html.ios-native .util-btn {
   font-style: italic;
   letter-spacing: 0.06em;
   color: #ffffff;
-  max-width: 145px;
+  min-width: 0;
+  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .fd-outcome {
+  flex-shrink: 0;
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 900;
@@ -10315,6 +10326,7 @@ html.ios-native .util-btn {
 .fd-adv-group {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 7px;
   padding-left: 8px;
   border-left: 1px solid rgba(120, 175, 240, 0.26);
@@ -10533,17 +10545,27 @@ html.ios-native .util-btn {
     font-size: 8.5px;
   }
 
-  /* Sits cleanly above the centered Super Meters on short landscape screens */
+  /* Sits cleanly above centered Super Meters and clear of touch controls on landscape phones */
   .training-frame-data,
   .training-frame-data.above-hitbox-legend {
-    bottom: 44px;
-    max-width: calc(100% - 210px);
-    padding: 3px 8px;
-    gap: 3px;
+    bottom: calc(max(4px, env(safe-area-inset-bottom, 0px)) + 42px);
+    max-width: min(520px, calc(100% - 220px));
+    padding: 3px 7px;
+    gap: 2px;
+  }
+
+  .arcade-shell.touch-active .training-frame-data,
+  .arcade-shell.touch-active .training-frame-data.above-hitbox-legend {
+    bottom: calc(max(4px, env(safe-area-inset-bottom, 0px)) + 42px);
+    max-width: min(520px, calc(100% - 2 * (172px + max(12px, env(safe-area-inset-right, 0px)))));
   }
 
   .fd-top-row {
-    gap: 6px;
+    gap: 5px;
+  }
+
+  .fd-move-group {
+    gap: 4px;
   }
 
   .fd-timeline {
@@ -10551,59 +10573,115 @@ html.ios-native .util-btn {
   }
 
   .fd-move-name {
-    font-size: 10px;
-    max-width: 96px;
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+    max-width: 170px;
   }
 
   .fd-outcome {
-    font-size: 8px;
+    font-size: 7.5px;
     padding: 0 4px;
   }
 
   .fd-metrics,
   .fd-adv-group {
-    gap: 5px;
-    padding-left: 6px;
+    gap: 4px;
+    padding-left: 5px;
   }
 
   .fd-stat {
-    font-size: 9.5px;
+    font-size: 9px;
+    gap: 2px;
   }
 
   .fd-lbl {
-    font-size: 8px;
+    font-size: 7.5px;
+  }
+
+  .fd-adv-pill {
+    padding: 0 3px;
   }
 }
 
 /* Portrait phone layout */
 @media (orientation: portrait) and (max-width: 900px) {
   .training-input-tape {
-    top: 112px;
+    top: 102px;
     max-height: calc(100% - 178px);
-    width: 88px;
+    width: 84px;
+    padding: 3px 4px;
+    gap: 2px;
   }
 
   .training-trials-panel {
-    top: 112px;
-    width: 168px;
+    top: 102px;
+    max-height: calc(100% - 178px);
+    width: 162px;
+    padding: 3px 5px;
+    gap: 2px;
+    overflow: hidden;
   }
 
   .training-frame-data,
-  .training-frame-data.above-hitbox-legend {
-    bottom: 46px;
-    max-width: calc(100% - 16px);
-    padding: 4px 8px;
-    gap: 3px;
+  .training-frame-data.above-hitbox-legend,
+  .arcade-shell.touch-active .training-frame-data,
+  .arcade-shell.touch-active .training-frame-data.above-hitbox-legend {
+    bottom: 34px;
+    width: min(340px, calc(100% - 12px));
+    max-width: calc(100% - 12px);
+    padding: 2px 6px 3px;
+    gap: 2px;
   }
 
   .fd-top-row {
     flex-wrap: wrap;
-    row-gap: 2px;
-    gap: 6px;
+    row-gap: 1px;
+    column-gap: 5px;
+  }
+
+  .fd-move-group {
+    flex: 1 1 100%;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .fd-move-name {
+    font-size: 9px;
+    letter-spacing: 0.04em;
+    max-width: none;
+  }
+
+  .fd-outcome {
+    font-size: 7.5px;
+    padding: 0 4px;
+  }
+
+  .fd-metrics {
+    border-left: none;
+    padding-left: 0;
+    gap: 4px;
+  }
+
+  .fd-adv-group {
+    gap: 4px;
+    padding-left: 5px;
+  }
+
+  .fd-stat {
+    font-size: 8.5px;
+    gap: 2px;
+  }
+
+  .fd-lbl {
+    font-size: 7px;
+  }
+
+  .fd-adv-pill {
+    padding: 0 3px;
   }
 
   .fd-timeline {
-    height: 5px;
+    height: 4px;
   }
 }
 
