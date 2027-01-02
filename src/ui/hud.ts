@@ -1,5 +1,6 @@
 import { AiDifficulty } from '../engine/ai';
 import { SPRITE_ASSET_VERSION } from '../engine/assetVersion';
+import type { DailyChallengeSpec } from '../engine/dailyChallenge';
 import {
   formatMoveDescription,
   formatMoveInput,
@@ -97,6 +98,10 @@ export interface HudCallbacks {
   onOpenOnline: () => void;
   /** Opens the Endings Replay menu. */
   onOpenEndings: () => void;
+  /** Opens the Records & Medals modal. */
+  onOpenRecords?: () => void;
+  /** Starts today's Daily Challenge directly from the Title screen. */
+  onStartDailyChallenge?: () => void;
   onResumeArcadeRun: () => void;
   onAbandonArcadeRun: () => void;
   onResumeSurvivalRun: () => void;
@@ -167,6 +172,20 @@ export interface SurvivalUiState {
   isFinalBoss: boolean;
   /** 1-based pass through the roster. */
   loop: number;
+}
+
+export interface TitleDailySnapshot {
+  spec: DailyChallengeSpec;
+  completed: boolean;
+  streak: number;
+  bestStreak: number;
+}
+
+export interface ActiveDailyUiState {
+  spec: DailyChallengeSpec;
+  outcome: 'cleared' | 'lost' | 'missed_super_finish' | null;
+  streak: number;
+  newlyCompleted: boolean;
 }
 
 export interface UiConfigSnapshot {
@@ -245,6 +264,12 @@ export interface UiConfigSnapshot {
   savedSurvivalRun?: SavedSurvivalRun | null;
   /** Active confirmation modal (abandon or replace saved run). */
   confirmModal?: ConfirmModalSnapshot | null;
+  /** Daily Challenge banner data shown on the Title screen. */
+  dailyChallenge?: TitleDailySnapshot;
+  /** Set only while a Daily Challenge match is active. */
+  activeDaily?: ActiveDailyUiState | null;
+  /** Unlocked/total medals badge shown on the Title topbar. */
+  medalsSummary?: { unlocked: number; total: number };
 }
 
 export interface PingBadgeState {
@@ -1552,11 +1577,13 @@ export class ArcadeHud {
       const roundText = isFinalRound ? 'FINAL ROUND' : `ROUND ${state.roundNumber}`;
       const badgeText = survival
         ? `${survival.loop > 1 ? `LOOP ${survival.loop} · ` : ''}${survival.isBossRush ? 'BOSS RUSH' : `WAVE ${survival.wave}`} · STREAK ${survival.streak} · BEST ${survival.best}`
-        : config.mode === 'arcade'
-          ? isFinalBoss
-            ? `FINAL STAGE · ${roundText}`
-            : `STAGE ${config.arcadeStage}/${config.arcadeTotalStages} · ${roundText}`
-          : roundText;
+        : config.activeDaily
+          ? `DAILY · ${config.activeDaily.spec.modifierShort} · ${roundText}`
+          : config.mode === 'arcade'
+            ? isFinalBoss
+              ? `FINAL STAGE · ${roundText}`
+              : `STAGE ${config.arcadeStage}/${config.arcadeTotalStages} · ${roundText}`
+            : roundText;
       if (this.lastRoundBadgeText !== badgeText) {
         this.lastRoundBadgeText = badgeText;
         this.roundBadgeEl.textContent = badgeText;
@@ -2212,9 +2239,56 @@ export class ArcadeHud {
       ? `<div class="splash-resume-strip ${hasDualSaves ? 'is-dual' : ''}" role="region" aria-label="Saved Runs">${resumeCardsHtml.join('')}</div>`
       : '';
 
+    const daily = config.dailyChallenge;
+    const dailyCardHtml = daily
+      ? (() => {
+          const p1Def = getFighterDef(daily.spec.fighterId);
+          const p2Def = getFighterDef(daily.spec.opponentId);
+          const p1Src = config.portraitSrc(daily.spec.fighterId, 'default');
+          const p2Src = config.portraitSrc(daily.spec.opponentId, 'default');
+          const statusLabel = daily.completed
+            ? 'CLEARED TODAY'
+            : daily.streak > 0
+              ? `STREAK ${daily.streak}D`
+              : 'PLAY TODAY';
+          return `
+            <button
+              type="button"
+              class="splash-daily-card ${daily.completed ? 'is-completed' : ''}"
+              data-splash-action="daily"
+              data-nav-key="mode:daily"
+            >
+              <span class="splash-daily-inner">
+                <span class="splash-daily-portraits" aria-hidden="true">
+                  <img class="splash-daily-portrait" src="${p1Src}" alt="" draggable="false" />
+                  <span class="splash-daily-vs">VS</span>
+                  <img class="splash-daily-portrait" src="${p2Src}" alt="" draggable="false" />
+                </span>
+                <span class="splash-daily-copy">
+                  <span class="splash-daily-top">
+                    <span class="splash-daily-kicker">DAILY CHALLENGE · ${daily.spec.dateKey}</span>
+                    <span class="splash-daily-mod-pill">${daily.spec.modifierTitle}</span>
+                  </span>
+                  <span class="splash-daily-matchup">${p1Def.name} VS ${p2Def.name}</span>
+                  <span class="splash-daily-rule">${daily.spec.modifierDesc}</span>
+                </span>
+                <span class="splash-daily-status">
+                  <span class="splash-daily-badge">${statusLabel}</span>
+                  <span class="splash-daily-streak">STREAK: ${daily.streak} ${daily.streak === 1 ? 'DAY' : 'DAYS'}</span>
+                </span>
+              </span>
+            </button>
+          `;
+        })()
+      : '';
+
+    const recordsLabel = config.medalsSummary
+      ? `RECORDS <span class="records-btn-count">${config.medalsSummary.unlocked}/${config.medalsSummary.total}</span>`
+      : 'RECORDS';
+
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop splash-backdrop">
-        <div id="splash-screen" class="splash-screen ${config.preloadReady ? 'is-ready' : ''} ${hasAnySave ? 'has-saved-run' : ''} ${hasDualSaves ? 'has-dual-saved-runs' : ''}">
+        <div id="splash-screen" class="splash-screen ${config.preloadReady ? 'is-ready' : ''} ${hasAnySave ? 'has-saved-run' : ''} ${hasDualSaves ? 'has-dual-saved-runs' : ''} ${daily ? 'has-daily-card' : ''}">
           <div class="splash-stage-bg" aria-hidden="true">
             <div
               class="splash-stage-layer is-active"
@@ -2229,6 +2303,7 @@ export class ArcadeHud {
             <div class="splash-version-pill">ARCADE EDITION // V3.0</div>
             <div class="title-audio-row">
               ${padBadgeHtml}
+              <button type="button" class="util-btn records-top-btn" data-splash-action="records" data-nav-key="top:records">${recordsLabel}</button>
               <button type="button" class="util-btn" data-splash-action="moves" data-nav-key="top:moves">MOVES</button>
               <button type="button" class="util-btn ${!config.sfxEnabled && !config.bgmEnabled ? 'muted' : ''}" data-splash-action="settings" data-nav-key="top:settings">
                 SETTINGS
@@ -2284,6 +2359,7 @@ export class ArcadeHud {
 
             <div class="splash-mode-panel">
               ${resumeStripHtml}
+              ${dailyCardHtml}
               <div class="splash-mode-grid">
                 ${modeButtonsHtml}
                 ${tutorialButtonHtml}
@@ -2336,6 +2412,12 @@ export class ArcadeHud {
     this.overlayLayer
       .querySelector('[data-splash-action="endings"]')
       ?.addEventListener('click', () => this.cb.onOpenEndings());
+    this.overlayLayer
+      .querySelector('[data-splash-action="records"]')
+      ?.addEventListener('click', () => this.cb.onOpenRecords?.());
+    this.overlayLayer
+      .querySelector('[data-splash-action="daily"]')
+      ?.addEventListener('click', () => this.cb.onStartDailyChallenge?.());
     this.overlayLayer
       .querySelector('[data-splash-action="moves"]')
       ?.addEventListener('click', () => this.cb.onOpenMoveList(0));
@@ -2890,6 +2972,7 @@ export class ArcadeHud {
     const isTutorial = config.mode === 'tutorial';
     const isArcade = config.mode === 'arcade';
     const isSurvival = config.mode === 'survival';
+    const isDaily = Boolean(config.activeDaily);
     const isSavedRunMode = isArcade || isSurvival;
     const resumeLabel = isTutorial ? 'RESUME TUTORIAL' : 'RESUME FIGHT';
     const rematchLabel = isTutorial
@@ -2898,18 +2981,22 @@ export class ArcadeHud {
         ? 'RESET POSITIONS'
         : isSurvival
           ? 'RESTART RUN'
-          : 'REMATCH';
-    const backAction = isTutorial || isSavedRunMode ? 'title' : 'select';
+          : isDaily
+            ? 'RETRY DAILY'
+            : 'REMATCH';
+    const backAction = isTutorial || isSavedRunMode || isDaily ? 'title' : 'select';
     const backLabel = isSavedRunMode
       ? 'SAVE & QUIT'
-      : isTutorial
+      : isTutorial || isDaily
         ? 'MAIN MENU'
         : 'CHARACTER SELECT';
-    const pauseSubtitle = isArcade
-      ? `FIGHT ${config.arcadeStage} OF ${config.arcadeTotalStages} · ${getPauseResumeHint(config)}`
-      : isSurvival
-        ? `FIGHT ${(config.survival?.streak ?? 0) + 1} · STREAK ${config.survival?.streak ?? 0} · ${getPauseResumeHint(config)}`
-        : getPauseResumeHint(config);
+    const pauseSubtitle = isDaily && config.activeDaily
+      ? `DAILY CHALLENGE · ${config.activeDaily.spec.modifierTitle} · ${getPauseResumeHint(config)}`
+      : isArcade
+        ? `FIGHT ${config.arcadeStage} OF ${config.arcadeTotalStages} · ${getPauseResumeHint(config)}`
+        : isSurvival
+          ? `FIGHT ${(config.survival?.streak ?? 0) + 1} · STREAK ${config.survival?.streak ?? 0} · ${getPauseResumeHint(config)}`
+          : getPauseResumeHint(config);
     const layoutBtnHtml =
       config.mode !== 'local2p'
         ? `<button type="button" class="modal-setting-btn active" data-pause-setting="layout" data-nav-key="pause:layout">
@@ -3201,12 +3288,16 @@ export class ArcadeHud {
   }
 
   private renderMatchEndModal(config: UiConfigSnapshot): void {
-    const { survival, winQuote } = config;
+    const { survival, winQuote, activeDaily } = config;
     const button = (action: string, label: string, cls = ''): string =>
       `<button type="button" class="modal-btn ${cls}" data-modal="${action}" data-nav-key="end:${action}"><span>${label}</span></button>`;
 
     let actions: string;
-    if (survival?.result === 'win') {
+    if (activeDaily) {
+      actions =
+        button('rematch', 'RETRY DAILY', activeDaily.outcome === 'cleared' ? '' : 'primary') +
+        button('title', 'MAIN MENU', activeDaily.outcome === 'cleared' ? 'primary' : '');
+    } else if (survival?.result === 'win') {
       const nextLabel = survival.nextIsBossRush
         ? `BOSS RUSH: ${getFighterDef(survival.nextOpponent).name}`
         : `NEXT: ${getFighterDef(survival.nextOpponent).name}`;
@@ -3245,12 +3336,33 @@ export class ArcadeHud {
           </figure>`
       : '';
 
+    const dailySummaryHtml = activeDaily
+      ? `
+          <div class="daily-end-summary ${activeDaily.outcome === 'cleared' ? 'is-cleared' : 'is-failed'}">
+            <div class="daily-end-row">
+              <span class="daily-end-tag">${activeDaily.spec.modifierTitle}</span>
+              <span class="daily-end-streak">STREAK: ${activeDaily.streak} ${activeDaily.streak === 1 ? 'DAY' : 'DAYS'}</span>
+            </div>
+            <div class="daily-end-note">${
+              activeDaily.outcome === 'cleared'
+                ? activeDaily.newlyCompleted
+                  ? 'TODAY COMPLETED: COME BACK TOMORROW TO GROW YOUR STREAK!'
+                  : 'DAILY CHALLENGE ALREADY COMPLETED TODAY.'
+                : activeDaily.outcome === 'missed_super_finish'
+                  ? 'OBJECTIVE MISSED: FINISH THE FINAL ROUND WITH A SUPER MOVE KO.'
+                  : activeDaily.spec.modifierDesc
+            }</div>
+          </div>
+        `
+      : '';
+
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop" style="background: rgba(5, 7, 17, 0.35);">
         <div class="modal-card match-end">
           <div class="modal-title">${config.matchEndTitle}</div>
           <div class="modal-sub">${config.matchEndSubtitle}</div>
           ${quoteHtml}
+          ${dailySummaryHtml}
           ${survival ? renderSurvivalSummary(survival) : ''}
           <div class="modal-actions">${actions}</div>
         </div>
