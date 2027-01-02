@@ -33,6 +33,7 @@ import {
   KO_SLOWMO_FRAMES,
   KO_SLOWMO_RATE,
   LocalBox,
+  MatchRoundConfig,
   MAX_SUPER_METER,
   MoveCategory,
   MoveDefinition,
@@ -297,6 +298,8 @@ export interface CreateGameOptions {
   p1Health?: number;
   /** Multiplier on P2's max health (Survival bosses). */
   p2HealthScale?: number;
+  /** Optional per-round modifier rules (e.g. Daily Challenge). */
+  roundConfig?: MatchRoundConfig;
 }
 
 export function localBoxToRect(fighter: FighterState, box: LocalBox): Rect {
@@ -481,6 +484,45 @@ function isEndlessMode(mode: GameMode): boolean {
   return mode === 'training' || mode === 'tutorial';
 }
 
+function resolveRoundTimeSeconds(roundConfig?: MatchRoundConfig): number {
+  if (roundConfig?.roundTimeSeconds === undefined || !Number.isFinite(roundConfig.roundTimeSeconds)) {
+    return ROUND_TIME_SECONDS;
+  }
+  return Math.max(10, Math.min(ROUND_TIME_SECONDS, Math.round(roundConfig.roundTimeSeconds)));
+}
+
+function applyFighterRoundConfig(
+  p1: FighterState,
+  p2: FighterState,
+  roundConfig?: MatchRoundConfig,
+  explicitP1Health?: number,
+  explicitP2HealthScale?: number,
+): void {
+  if (explicitP1Health !== undefined) {
+    p1.health = Math.min(p1.maxHealth, Math.max(1, Math.round(explicitP1Health)));
+  } else if (
+    roundConfig?.p1StartHealthRatio !== undefined &&
+    Number.isFinite(roundConfig.p1StartHealthRatio)
+  ) {
+    const ratio = Math.max(0.1, Math.min(1, roundConfig.p1StartHealthRatio));
+    p1.health = Math.min(p1.maxHealth, Math.max(1, Math.round(p1.maxHealth * ratio)));
+  }
+
+  if (
+    roundConfig?.p1StartMeter !== undefined &&
+    Number.isFinite(roundConfig.p1StartMeter)
+  ) {
+    const minMeter = Math.max(0, Math.min(MAX_SUPER_METER, Math.round(roundConfig.p1StartMeter)));
+    p1.superMeter = Math.max(p1.superMeter, minMeter);
+  }
+
+  const p2Scale = explicitP2HealthScale ?? roundConfig?.p2HealthScale;
+  if (p2Scale !== undefined && Number.isFinite(p2Scale) && p2Scale > 0) {
+    p2.maxHealth = Math.max(1, Math.round(p2.maxHealth * p2Scale));
+    p2.health = p2.maxHealth;
+  }
+}
+
 export function createGameState(
   p1Fighter: FighterId,
   p2Fighter: FighterId,
@@ -489,6 +531,8 @@ export function createGameState(
   const mode: GameMode = options.mode ?? 'vsCpu';
   const skipIntro = options.skipIntro ?? isEndlessMode(mode);
   const roundsToWin = options.roundsToWin ?? ROUNDS_TO_WIN;
+  const roundConfig = options.roundConfig ? { ...options.roundConfig } : undefined;
+  const roundSeconds = resolveRoundTimeSeconds(roundConfig);
   const trainingConfig: TrainingConfig = {
     ...createDefaultTrainingConfig(),
     ...(options.trainingConfig ?? {}),
@@ -500,13 +544,7 @@ export function createGameState(
 
   const p1 = createFighterState(0, p1Fighter, startingMeter);
   const p2 = createFighterState(1, p2Fighter, startingMeter);
-  if (options.p1Health !== undefined) {
-    p1.health = Math.min(p1.maxHealth, Math.max(1, Math.round(options.p1Health)));
-  }
-  if (options.p2HealthScale !== undefined) {
-    p2.maxHealth = Math.max(1, Math.round(p2.maxHealth * options.p2HealthScale));
-    p2.health = p2.maxHealth;
-  }
+  applyFighterRoundConfig(p1, p2, roundConfig, options.p1Health, options.p2HealthScale);
 
   return {
     frame: 0,
@@ -514,13 +552,14 @@ export function createGameState(
     stageId,
     trainingConfig,
     debugHitboxes: options.debugHitboxes ?? trainingConfig.showHitboxes,
+    ...(roundConfig ? { roundConfig } : {}),
     phase: skipIntro ? 'fighting' : 'roundIntro',
     phaseTimer: skipIntro ? 0 : ROUND_INTRO_FRAMES,
     roundNumber: 1,
     roundWins: [0, 0],
     roundsToWin,
-    roundTimerFrames: ROUND_TIME_SECONDS * FPS,
-    roundTimerSeconds: ROUND_TIME_SECONDS,
+    roundTimerFrames: roundSeconds * FPS,
+    roundTimerSeconds: roundSeconds,
     banner: skipIntro ? null : 'round',
     bannerText: skipIntro ? '' : 'ROUND 1',
     bannerSubtext: skipIntro ? '' : 'GET READY',
@@ -563,10 +602,12 @@ export function resetRound(
   const p1Meter = preserveMeter ? state.fighters[0].superMeter : 0;
   const p2Meter = preserveMeter ? state.fighters[1].superMeter : 0;
 
-  state.fighters = [
-    createFighterState(0, state.fighters[0].fighterId, p1Meter),
-    createFighterState(1, state.fighters[1].fighterId, p2Meter),
-  ];
+  const p1 = createFighterState(0, state.fighters[0].fighterId, p1Meter);
+  const p2 = createFighterState(1, state.fighters[1].fighterId, p2Meter);
+  applyFighterRoundConfig(p1, p2, state.roundConfig);
+  const roundSeconds = resolveRoundTimeSeconds(state.roundConfig);
+
+  state.fighters = [p1, p2];
   state.projectiles = [];
   state.vfxEvents = [];
   state.callouts = [];
@@ -582,8 +623,8 @@ export function resetRound(
   state.roundWinner = null;
   state.perfectRound = false;
   state.firstAttackAwarded = false;
-  state.roundTimerFrames = ROUND_TIME_SECONDS * FPS;
-  state.roundTimerSeconds = ROUND_TIME_SECONDS;
+  state.roundTimerFrames = roundSeconds * FPS;
+  state.roundTimerSeconds = roundSeconds;
   state.screenShake = {
     intensity: 0,
     frames: 0,
@@ -625,6 +666,7 @@ export function rematch(
       stageId: options.stageId ?? state.stageId,
       trainingConfig: options.trainingConfig ?? state.trainingConfig,
       debugHitboxes: options.debugHitboxes ?? state.debugHitboxes,
+      roundConfig: options.roundConfig ?? state.roundConfig,
     },
   );
   Object.assign(state, fresh);

@@ -718,12 +718,25 @@ export interface ScreenShakeState {
   offsetY: number;
 }
 
+export interface MatchRoundConfig {
+  /** Custom round timer in seconds (clamped 10..99). Defaults to ROUND_TIME_SECONDS. */
+  roundTimeSeconds?: number;
+  /** Fraction of max health P1 starts each round with (0.1..1). */
+  p1StartHealthRatio?: number;
+  /** Minimum starting super meter for P1 each round (0..MAX_SUPER_METER). */
+  p1StartMeter?: number;
+  /** Multiplier applied to P2 max health each round. */
+  p2HealthScale?: number;
+}
+
 export interface GameState {
   frame: number;
   mode: GameMode;
   stageId: StageId;
   trainingConfig: TrainingConfig;
   debugHitboxes?: boolean;
+  /** Optional per-round modifier config (e.g. Daily Challenge rules). */
+  roundConfig?: MatchRoundConfig;
   phase: MatchPhase;
   phaseTimer: number;
   roundNumber: number;

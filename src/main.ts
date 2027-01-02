@@ -20,7 +20,16 @@ import { GameMode, GamepadMenuAction, InputManager } from './engine/input';
 import { koFrame, koTimeScale } from './engine/koCinematic';
 import { getNarrationClips } from './engine/narration';
 import { resolveMatchPalettes, type PaletteId } from './engine/palettes';
+import { AchievementsStore, type AchievementContext } from './engine/achievements';
+import {
+  DailyChallengeStore,
+  evaluateDailyChallengeResult,
+  generateDailyChallenge,
+  getLocalDateKey,
+  type DailyChallengeSpec,
+} from './engine/dailyChallenge';
 import { formatClearTime, ProgressStore, type ArcadeClearResult } from './engine/progress';
+import { buildRecordsSummary, MatchTelemetryTracker, RecordsStore } from './engine/records';
 import { ArcadeRenderer } from './engine/renderer';
 import {
   buildArcadeStageSequence,
@@ -70,7 +79,9 @@ import {
 import { ArcadeEndingScene } from './ui/arcadeEnding';
 import { ArcadeMapScene } from './ui/arcadeMapScene';
 import { CutscenePlayer, playCutsceneSfx } from './ui/cutscenePlayer';
+import { AchievementToastHost } from './ui/achievementToast';
 import { EndingsGallery } from './ui/endingsGallery';
+import { RecordsModal } from './ui/recordsModal';
 import {
   ArcadeHud,
   type ConfirmModalSnapshot,
@@ -183,6 +194,10 @@ class NeonBreakerApp {
   private arcadeClear: (ArcadeClearResult & { timeMs: number }) | null = null;
 
   private readonly progress = new ProgressStore();
+  private readonly records = new RecordsStore();
+  private readonly dailyStore = new DailyChallengeStore();
+  private readonly achievements = new AchievementsStore();
+  private readonly matchTelemetry = new MatchTelemetryTracker();
   private readonly runSaveStore = new RunSaveStore();
   private readonly runSave = new RunSaveCoordinator(this.runSaveStore, this.progress);
   private confirmModal: {
@@ -213,6 +228,12 @@ class NeonBreakerApp {
   private showInputHistory = true;
   private showComboTrials = true;
   private trainingTracker: TrainingTracker = createTrainingTracker(this.p1Fighter);
+  private syncedTrialIdsCount = 0;
+
+  // Daily Challenge match state
+  private activeDailyChallenge: DailyChallengeSpec | null = null;
+  private dailyMatchOutcome: 'cleared' | 'lost' | 'missed_super_finish' | null = null;
+  private dailyNewlyCompleted = false;
 
   // Move List & Settings modal state
   private showMoveList = false;
@@ -243,6 +264,8 @@ class NeonBreakerApp {
   /** Ending cutscene: after the final boss, or as a replay over the endings menu. */
   private cutscene: CutscenePlayer | null = null;
   private endingsGallery: EndingsGallery | null = null;
+  private recordsModal: RecordsModal | null = null;
+  private toastHost!: AchievementToastHost;
 
   /** Online multiplayer UI (lazy-loaded; null while offline play is the only thing running). */
   private onlineHub: {
@@ -271,6 +294,12 @@ class NeonBreakerApp {
     this.shellEl = shellEl;
     this.audio = new ArcadeAudio();
     this.renderer = new ArcadeRenderer(canvas);
+    this.toastHost = new AchievementToastHost({
+      mount: shellEl,
+      onShow: () => this.audio.playUiConfirm(),
+    });
+    // Silently backfill medals from existing saves without popping toasts on startup.
+    this.checkAchievements(true);
 
     const savedSettings = this.settings.get();
     this.audio.setSfxEnabled(savedSettings.sfxEnabled);
@@ -323,6 +352,8 @@ class NeonBreakerApp {
       onRestartTutorial: () => this.restartTutorial(),
       onOpenOnline: () => this.openOnline(),
       onOpenEndings: () => this.openEndings(),
+      onOpenRecords: () => this.openRecords(),
+      onStartDailyChallenge: () => this.startDailyChallenge(),
       onResumeArcadeRun: () => this.resumeSavedArcadeRun(),
       onAbandonArcadeRun: () => this.requestAbandonRun('arcade'),
       onResumeSurvivalRun: () => this.resumeSavedSurvivalRun(),
@@ -533,7 +564,7 @@ class NeonBreakerApp {
     );
 
     window.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (this.cutscene || this.endingsGallery) {
+      if (this.cutscene || this.endingsGallery || this.recordsModal) {
         const nav = mapKeyboardEventToMenuAction(e.code);
         if (!nav) return;
         e.preventDefault();
@@ -1009,6 +1040,9 @@ class NeonBreakerApp {
   private enterModeSelect(mode: GameMode): void {
     this.audio.unlock();
     this.audio.playUiConfirm();
+    this.activeDailyChallenge = null;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
     this.tutorialSession = null;
     this.mode = mode;
     this.input.setMode(mode);
@@ -1024,6 +1058,9 @@ class NeonBreakerApp {
   private startTutorial(): void {
     this.audio.unlock();
     this.audio.playUiConfirm();
+    this.activeDailyChallenge = null;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
     this.mode = 'tutorial';
     this.p1Fighter = 'kael';
     this.p2Fighter = 'yumi';
@@ -1205,6 +1242,9 @@ class NeonBreakerApp {
       this.arcadeRun.roundsLost += roundWins[1];
       if (res.outcome === 'cleared' && res.clearResult) {
         this.arcadeClear = res.clearResult;
+        if (this.arcadeContinuesUsed === 0) {
+          this.records.recordArcadeNoContinueClear();
+        }
       }
     } else if (this.mode === 'survival') {
       const res = this.runSave.recordSurvivalFightEnd({
@@ -1217,7 +1257,31 @@ class NeonBreakerApp {
       this.survivalRun = res.nextRun;
       this.survivalResult = res.outcome;
       this.survivalNewRecord = res.isNewRecord;
+      if (res.outcome === 'win') {
+        this.records.recordSurvivalBest(this.survivalRun.playerId, this.survivalRun.streak);
+      }
     }
+
+    if (this.isTrackedOfflineMatchMode()) {
+      const outcome = matchWinner === 0 ? 'win' : matchWinner === 1 ? 'loss' : 'draw';
+      this.records.recordMatchOutcome(fighters[0].fighterId, outcome);
+    }
+
+    if (this.activeDailyChallenge) {
+      const evalRes = evaluateDailyChallengeResult(this.activeDailyChallenge, {
+        matchWinner,
+        finalRoundWonBySuper: this.matchTelemetry.didLastRoundWinBySuper(),
+      });
+      this.dailyMatchOutcome = evalRes.reason;
+      if (evalRes.completed) {
+        const res = this.dailyStore.recordCompletion(this.activeDailyChallenge.dateKey);
+        this.dailyNewlyCompleted = res.newlyCompleted;
+      } else {
+        this.dailyNewlyCompleted = false;
+      }
+    }
+
+    this.checkAchievements();
   }
 
   /** After the final boss: the winner's cutscene first, then the clear summary. */
@@ -1311,6 +1375,9 @@ class NeonBreakerApp {
     this.audio.unlock();
     this.audio.playUiConfirm();
     pulseHaptic('select');
+    this.activeDailyChallenge = null;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
     this.input.clearAllInputs();
     this.endingsGallery = new EndingsGallery({
       mount: this.shellEl,
@@ -1343,11 +1410,93 @@ class NeonBreakerApp {
     this.syncUi();
   }
 
+  // ---------- Records, Daily Challenge & Achievements ----------
+  private getAchievementContext(): AchievementContext {
+    return {
+      records: this.records.getData(),
+      progress: this.progress.getData(),
+      daily: this.dailyStore.getData(),
+    };
+  }
+
+  private checkAchievements(silent = false): void {
+    const newlyUnlocked = this.achievements.sync(this.getAchievementContext());
+    if (!silent && newlyUnlocked.length > 0) {
+      this.toastHost.enqueue(newlyUnlocked);
+    }
+  }
+
+  private isTrackedOfflineMatchMode(): boolean {
+    return (
+      !this.onlineFight &&
+      (this.mode === 'arcade' || this.mode === 'survival' || this.mode === 'vsCpu')
+    );
+  }
+
+  private openRecords(): void {
+    if (!this.preloadReady || this.recordsModal) return;
+    this.audio.unlock();
+    this.audio.playUiConfirm();
+    pulseHaptic('select');
+    this.activeDailyChallenge = null;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
+    this.input.clearAllInputs();
+    const ctx = this.getAchievementContext();
+    const summary = buildRecordsSummary(
+      ctx.records,
+      ctx.progress,
+      ctx.daily,
+      getLocalDateKey(),
+    );
+    const statuses = this.achievements.getStatuses(ctx);
+    this.recordsModal = new RecordsModal({
+      mount: this.shellEl,
+      summary,
+      achievements: statuses,
+      portraitSrc: this.getPortraitSrc,
+      onMove: () => this.audio.playUiSelect(),
+      onClose: () => this.closeRecords(),
+    });
+  }
+
+  private closeRecords(): void {
+    if (!this.recordsModal) return;
+    this.audio.playUiSelect();
+    this.recordsModal.dispose();
+    this.recordsModal = null;
+    this.input.clearAllInputs();
+    this.menuFocusKey = 'top:records';
+    this.syncUi();
+  }
+
+  private startDailyChallenge(): void {
+    if (!this.preloadReady) return;
+    const spec = generateDailyChallenge(getLocalDateKey());
+    this.audio.unlock();
+    this.audio.playUiConfirm();
+    pulseHaptic('select');
+    this.confirmModal = null;
+    this.tutorialSession = null;
+    this.activeDailyChallenge = spec;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
+    this.mode = 'vsCpu';
+    this.difficulty = spec.difficulty;
+    this.p1Fighter = spec.fighterId;
+    this.p2Fighter = spec.opponentId;
+    this.stageId = spec.stageId;
+    this.beginFight(true);
+  }
+
   /**
    * Arena for the current / upcoming match. Arcade uses the persisted ladder stages;
    * Survival fights the opponent on their home stage; other modes respect Stage Select.
    */
   private getMatchStageId(opponentId: FighterId = this.p2Fighter): StageId {
+    if (this.activeDailyChallenge) {
+      return this.activeDailyChallenge.stageId;
+    }
     if (
       this.mode === 'arcade' &&
       (this.screen === 'playing' || this.screen === 'paused') &&
@@ -1382,6 +1531,7 @@ class NeonBreakerApp {
   }
 
   private getEffectiveAiDifficulty(): AiDifficulty {
+    if (this.activeDailyChallenge) return this.activeDailyChallenge.difficulty;
     if (this.mode === 'survival') return this.survivalEncounter.difficulty;
     if (this.isArcadeFinalBoss()) {
       // Final Boss stage intensity bump: Normal -> Master, Easy -> Arcade, Master -> Master
@@ -1451,6 +1601,20 @@ class NeonBreakerApp {
     } else if (this.survivalResult === 'over') {
       matchEndTitle = 'RUN OVER';
       matchEndSubtitle = 'A DRAW ENDS THE RUN';
+    }
+
+    if (this.activeDailyChallenge) {
+      const dailyStreak = this.dailyStore.getEffectiveStreak(this.activeDailyChallenge.dateKey);
+      if (this.dailyMatchOutcome === 'cleared') {
+        matchEndTitle = 'DAILY CHALLENGE CLEARED!';
+        matchEndSubtitle = `${this.activeDailyChallenge.modifierTitle} · STREAK ${dailyStreak} ${dailyStreak === 1 ? 'DAY' : 'DAYS'}`;
+      } else if (this.dailyMatchOutcome === 'missed_super_finish') {
+        matchEndTitle = 'OBJECTIVE MISSED';
+        matchEndSubtitle = 'WIN THE FINAL ROUND WITH A SUPER MOVE KO';
+      } else {
+        matchEndTitle = 'DAILY CHALLENGE FAILED';
+        matchEndSubtitle = `${this.activeDailyChallenge.modifierTitle} · TRY AGAIN`;
+      }
     }
 
     const cleared = this.progress.getClearedFighters();
@@ -1535,6 +1699,30 @@ class NeonBreakerApp {
       savedArcadeRun: this.screen === 'title' ? this.runSave.loadArcadeRun() : null,
       savedSurvivalRun: this.screen === 'title' ? this.runSave.loadSurvivalRun() : null,
       confirmModal: this.confirmModal?.snapshot ?? null,
+      dailyChallenge:
+        this.screen === 'title'
+          ? (() => {
+              const todayKey = getLocalDateKey();
+              return {
+                spec: generateDailyChallenge(todayKey),
+                completed: this.dailyStore.isCompleted(todayKey),
+                streak: this.dailyStore.getEffectiveStreak(todayKey),
+                bestStreak: this.dailyStore.getBestStreak(),
+              };
+            })()
+          : undefined,
+      activeDaily: this.activeDailyChallenge
+        ? {
+            spec: this.activeDailyChallenge,
+            outcome: this.dailyMatchOutcome,
+            streak: this.dailyStore.getEffectiveStreak(this.activeDailyChallenge.dateKey),
+            newlyCompleted: this.dailyNewlyCompleted,
+          }
+        : null,
+      medalsSummary: {
+        unlocked: this.achievements.getUnlockedCount(),
+        total: this.achievements.getTotalCount(),
+      },
     };
   }
 
@@ -1734,6 +1922,9 @@ class NeonBreakerApp {
     this.audio.playUiConfirm();
     pulseHaptic('select');
     this.confirmModal = null;
+    this.activeDailyChallenge = null;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
     this.tutorialSession = null;
     this.mode = 'arcade';
     this.input.setMode('arcade');
@@ -1796,6 +1987,9 @@ class NeonBreakerApp {
     this.audio.playUiConfirm();
     pulseHaptic('select');
     this.confirmModal = null;
+    this.activeDailyChallenge = null;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
     this.tutorialSession = null;
     this.mode = 'survival';
     this.input.setMode('survival');
@@ -1849,6 +2043,9 @@ class NeonBreakerApp {
 
     this.audio.unlock();
     this.audio.playUiConfirm();
+    this.activeDailyChallenge = null;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
     if (this.mode === 'arcade') {
       this.arcadeLadder = buildArcadeLadder(this.p1Fighter);
       this.arcadeStages = buildArcadeStageSequence(this.arcadeLadder);
@@ -1912,9 +2109,13 @@ class NeonBreakerApp {
     this.showMoveList = false;
     this.matchEndFrames = 0;
     this.winQuote = null;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
+    this.matchTelemetry.reset();
     this.input.setMode(this.mode);
     this.input.clearAllInputs();
 
+    const dailySpec = this.activeDailyChallenge;
     this.state = createGameState(this.p1Fighter, this.p2Fighter, {
       skipIntro: isEndless,
       mode: this.mode,
@@ -1932,9 +2133,16 @@ class NeonBreakerApp {
         p1Health: this.survivalRun.health,
         p2HealthScale: this.survivalEncounter.healthScale,
       }),
+      ...(dailySpec && {
+        roundsToWin: dailySpec.roundsToWin,
+        roundConfig: dailySpec.roundConfig,
+      }),
     });
     if (isTraining) {
       this.trainingTracker = createTrainingTracker(this.p1Fighter);
+      const savedTrials = this.records.getData().clearedTrialIds;
+      this.trainingTracker.trialProgress.clearedTrialIds = [...savedTrials];
+      this.syncedTrialIdsCount = savedTrials.length;
     }
     this.aiState = createAiState(
       this.getEffectiveAiDifficulty(),
@@ -1970,8 +2178,9 @@ class NeonBreakerApp {
         clears: this.mode === 'local2p' ? this.progress.getClearCount(this.p2Fighter) : 0,
       },
       stageId: this.state.stageId,
-      matchLabel:
-        this.mode === 'arcade'
+      matchLabel: this.activeDailyChallenge
+        ? `DAILY CHALLENGE · ${this.activeDailyChallenge.modifierTitle}`
+        : this.mode === 'arcade'
           ? `ARCADE · STAGE ${this.arcadeStage}/${this.arcadeLadder.length}`
           : this.mode === 'survival'
             ? `SURVIVAL · ${wave} · FIGHT ${this.survivalRun.streak + 1}`
@@ -2028,11 +2237,13 @@ class NeonBreakerApp {
     this.ending?.dispose();
     this.cutscene?.dispose();
     this.endingsGallery?.dispose();
+    this.recordsModal?.dispose();
     this.travel = null;
     this.splash = null;
     this.ending = null;
     this.cutscene = null;
     this.endingsGallery = null;
+    this.recordsModal = null;
   }
 
   private launchNextArcadeFight(): void {
@@ -2112,6 +2323,9 @@ class NeonBreakerApp {
     this.audio.setMusicScene('menu');
     this.rerollSurvivalPreview();
     this.winQuote = null;
+    this.activeDailyChallenge = null;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
     this.tutorialSession = null;
     if (this.mode === 'tutorial') {
       this.mode = 'arcade';
@@ -2275,6 +2489,10 @@ class NeonBreakerApp {
     }
     if (this.endingsGallery) {
       this.endingsGallery.handleAction(action);
+      return true;
+    }
+    if (this.recordsModal) {
+      this.recordsModal.handleAction(action);
       return true;
     }
     if (this.ending) {
@@ -2577,6 +2795,9 @@ class NeonBreakerApp {
     this.audio.unlock();
     this.audio.playUiConfirm();
     pulseHaptic('select');
+    this.activeDailyChallenge = null;
+    this.dailyMatchOutcome = null;
+    this.dailyNewlyCompleted = false;
     this.input.clearAllInputs();
     this.onlineHub = { dispose: () => {}, handleGamepadAction: () => true }; // reserve while the chunk loads
     import('./multiplayer')
@@ -2663,7 +2884,7 @@ class NeonBreakerApp {
       return;
     }
     if (this.onlineHub) return;
-    if (this.travel || this.splash || this.ending || this.cutscene || this.endingsGallery) return;
+    if (this.travel || this.splash || this.ending || this.cutscene || this.endingsGallery || this.recordsModal) return;
     if (this.confirmModal) {
       this.cancelActiveModal();
       return;
@@ -2699,7 +2920,8 @@ class NeonBreakerApp {
       this.state.phase === 'matchEnd' &&
       this.matchEndFrames >= MATCH_END_MODAL_DELAY_FRAMES
     ) {
-      this.returnToSelect();
+      if (this.activeDailyChallenge) this.returnToTitle();
+      else this.returnToSelect();
       return;
     }
     if (this.screen === 'playing' && this.state.phase !== 'matchEnd') {
@@ -2760,6 +2982,8 @@ class NeonBreakerApp {
       if (tutRes.finished) {
         this.input.clearAllInputs();
         this.menuFocusKey = 'tut:arcade';
+        this.records.recordTutorialCompleted();
+        this.checkAchievements();
       }
       if (tutRes.stepCompleted || tutRes.advanced || tutRes.finished) {
         this.syncUi();
@@ -2787,6 +3011,32 @@ class NeonBreakerApp {
     stepGame(this.state, inputs);
     if (this.mode === 'training') {
       stepTrainingTracker(this.trainingTracker, this.state, inputs[0]);
+      const clearedIds = this.trainingTracker.trialProgress.clearedTrialIds;
+      if (!this.onlineFight && clearedIds.length > this.syncedTrialIdsCount) {
+        let added = false;
+        for (const id of clearedIds) {
+          if (this.records.recordClearedTrial(id)) added = true;
+        }
+        this.syncedTrialIdsCount = clearedIds.length;
+        if (added) this.checkAchievements();
+      }
+    }
+    if (this.isTrackedOfflineMatchMode()) {
+      const telemetry = this.matchTelemetry.observeStep(prevPhase, this.state);
+      if (
+        telemetry.parriesDelta > 0 ||
+        telemetry.perfectRoundAwarded ||
+        telemetry.superKoAwarded ||
+        telemetry.newComboPeak !== null
+      ) {
+        this.records.recordCombatStats({
+          parries: telemetry.parriesDelta,
+          perfectRounds: telemetry.perfectRoundAwarded ? 1 : 0,
+          superFinishes: telemetry.superKoAwarded ? 1 : 0,
+          maxCombo: telemetry.newComboPeak ?? undefined,
+        });
+        this.checkAchievements();
+      }
     }
         this.audio.handleStepEvents(prevAudio, this.state, this.onlineFight?.slot ?? null);
     pulseCombatHaptics({
