@@ -66,6 +66,7 @@ import {
   getTutorialPrompt,
   stepTutorial,
   type TutorialSession,
+  type TutorialTrackId,
 } from './engine/tutorial';
 import {
   createEmptyInput,
@@ -244,12 +245,13 @@ class NeonBreakerApp {
   private dailyMatchOutcome: 'cleared' | 'lost' | 'missed_super_finish' | null = null;
   private dailyNewlyCompleted = false;
 
-  // Move List & Settings modal state
+  // Move List, Settings, & Tutorial Track Picker modal state
   private showMoveList = false;
   private showSettings = false;
   private settingsTab: SettingsTab = 'general';
   private remappingAction: RemappableAction | null = null;
   private remapNotice: string | null = null;
+  private showTutorialSelect = false;
   private moveListTab: 0 | 1 = 0;
   private moveListFighter: FighterId = 'kael';
   private moveListReturnScreen: ScreenMode = 'select';
@@ -263,8 +265,9 @@ class NeonBreakerApp {
   private menuFocusKey: string | null = null;
   private menuFocusActive = false;
 
-  // Guided Basics Tutorial session (active only when mode === 'tutorial')
+  // Guided Tutorial session & active track (active only when mode === 'tutorial')
   private tutorialSession: TutorialSession | null = null;
+  private tutorialTrack: TutorialTrackId = 'basics';
 
   private state: GameState;
   private aiState: AiState;
@@ -362,10 +365,16 @@ class NeonBreakerApp {
         pulseHaptic('select');
         this.enterModeSelect(m);
       },
-      onStartTutorial: () => {
+      onOpenTutorialSelect: () => {
         if (!this.preloadReady) return;
         pulseHaptic('select');
-        this.startTutorial();
+        this.openTutorialSelect();
+      },
+      onCloseTutorialSelect: () => this.closeTutorialSelect(),
+      onStartTutorialTrack: (track) => {
+        if (!this.preloadReady) return;
+        pulseHaptic('select');
+        this.startTutorial(track);
       },
       onRestartTutorial: () => this.restartTutorial(),
       onOpenOnline: () => this.openOnline(),
@@ -1158,6 +1167,7 @@ class NeonBreakerApp {
     this.activeDailyChallenge = null;
     this.dailyMatchOutcome = null;
     this.dailyNewlyCompleted = false;
+    this.showTutorialSelect = false;
     this.tutorialSession = null;
     this.mode = mode;
     this.input.setMode(mode);
@@ -1170,17 +1180,37 @@ class NeonBreakerApp {
     this.syncUi();
   }
 
-  private startTutorial(): void {
+  private openTutorialSelect(): void {
+    this.audio.unlock();
+    this.audio.playUiSelect();
+    this.showTutorialSelect = true;
+    this.menuFocusKey = 'tut-pick:basics';
+    this.input.clearAllInputs();
+    this.syncUi();
+  }
+
+  private closeTutorialSelect(): void {
+    if (!this.showTutorialSelect) return;
+    this.audio.playUiSelect();
+    this.showTutorialSelect = false;
+    this.menuFocusKey = 'mode:tutorial';
+    this.input.clearAllInputs();
+    this.syncUi();
+  }
+
+  private startTutorial(track: TutorialTrackId = this.tutorialTrack): void {
     this.audio.unlock();
     this.audio.playUiConfirm();
     this.activeDailyChallenge = null;
     this.dailyMatchOutcome = null;
     this.dailyNewlyCompleted = false;
+    this.showTutorialSelect = false;
+    this.tutorialTrack = track;
     this.mode = 'tutorial';
     this.p1Fighter = 'kael';
     this.p2Fighter = 'yumi';
     this.stageId = 'neon_rooftop';
-    this.tutorialSession = createTutorialSession();
+    this.tutorialSession = createTutorialSession(track);
     this.menuFocusKey = null;
     this.beginFight(false);
     configureTutorialStep(this.tutorialSession, this.state);
@@ -1189,7 +1219,7 @@ class NeonBreakerApp {
   }
 
   private restartTutorial(): void {
-    this.startTutorial();
+    this.startTutorial(this.tutorialTrack);
   }
 
   private isTutorialComplete(): boolean {
@@ -1815,6 +1845,7 @@ class NeonBreakerApp {
       settingsTab: this.settingsTab,
       remappingAction: this.remappingAction,
       remapNotice: this.remapNotice,
+      showTutorialSelect: this.showTutorialSelect,
       touchUiEnabled: this.input.isTouchUiEnabled(),
       controlsCollapsed: this.controlsCollapsed,
       gamepadConnectedCount: this.input.getConnectedGamepadCount(),
@@ -2491,6 +2522,7 @@ class NeonBreakerApp {
 
     this.screen = screen;
     this.showMoveList = false;
+    this.showTutorialSelect = false;
     this.matchEndFrames = 0;
     this.input.clearAllInputs();
     this.refreshAttractStageState();
@@ -2594,6 +2626,7 @@ class NeonBreakerApp {
     this.audio.unlock();
     this.audio.playUiSelect();
     this.cancelRemapCapture(false);
+    this.showTutorialSelect = false;
     this.showSettings = true;
     this.settingsTab = 'general';
     this.remapNotice = null;
@@ -2643,6 +2676,13 @@ class NeonBreakerApp {
       const preferred = this.settingsTab === 'controls' ? 'remap:up' : 'settings:bgm';
       return (
         items.find((el) => el.dataset.navKey === preferred)?.dataset.navKey ??
+        items[0].dataset.navKey ??
+        null
+      );
+    }
+    if (this.showTutorialSelect) {
+      return (
+        items.find((el) => el.dataset.navKey === 'tut-pick:basics')?.dataset.navKey ??
         items[0].dataset.navKey ??
         null
       );
@@ -2765,7 +2805,14 @@ class NeonBreakerApp {
     const isTutorialEndModal = this.screen === 'playing' && this.isTutorialComplete();
 
     // Active fighting gameplay: let combat input and Start/Esc pause handler run
-    if (this.screen === 'playing' && !this.showMoveList && !this.showSettings && !isMatchEndModal && !isTutorialEndModal) {
+    if (
+      this.screen === 'playing' &&
+      !this.showMoveList &&
+      !this.showSettings &&
+      !this.showTutorialSelect &&
+      !isMatchEndModal &&
+      !isTutorialEndModal
+    ) {
       return false;
     }
 
@@ -2884,6 +2931,32 @@ class NeonBreakerApp {
       if (action === 'confirm' && source === 'keyboard') {
         const layoutBtn = document.querySelector<HTMLElement>('[data-ml-layout]');
         layoutBtn?.click();
+        return true;
+      }
+      return true;
+    }
+
+    // Tutorial Track Picker modal overlay
+    if (this.showTutorialSelect) {
+      if (action === 'back') {
+        this.closeTutorialSelect();
+        return true;
+      }
+      const items = this.getMenuFocusableButtons();
+      if (items.length === 0) return true;
+      if (action === 'up' || action === 'down' || action === 'left' || action === 'right') {
+        const current = this.applyMenuFocus();
+        const next = findNextFocusableInDirection(items, current, action);
+        if (next) {
+          this.menuFocusKey = next.dataset.navKey ?? null;
+          this.audio.playUiSelect();
+          this.applyMenuFocus();
+        }
+        return true;
+      }
+      if (action === 'confirm' || action === 'start') {
+        const target = this.applyMenuFocus();
+        target?.click();
         return true;
       }
       return true;
@@ -3150,6 +3223,10 @@ class NeonBreakerApp {
       this.closeSettings();
       return;
     }
+    if (this.showTutorialSelect) {
+      this.closeTutorialSelect();
+      return;
+    }
     if (this.screen === 'select') {
       this.returnToTitle();
       return;
@@ -3234,7 +3311,7 @@ class NeonBreakerApp {
       }
       if (tutRes.finished) {
         this.input.clearAllInputs();
-        this.menuFocusKey = 'tut:arcade';
+        this.menuFocusKey = this.tutorialTrack === 'basics' ? 'tut:advanced' : 'tut:arcade';
         this.records.recordTutorialCompleted();
         this.checkAchievements();
       }

@@ -9454,7 +9454,131 @@ html.ios-native .util-btn {
     0 18px 46px rgba(0, 0, 0, 0.88);
 }
 
-/* Guided Basics Tutorial HUD Banner — Chamfered Neon-Arcade Frame */
+/* Tutorial Track Picker Modal (Basics vs Advanced) */
+.modal-card.tutorial-select-card {
+  width: min(92%, 560px);
+  border-color: var(--cyan);
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+}
+
+.tut-track-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tut-track-card {
+  appearance: none;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 14px;
+  border: 1.5px solid rgba(0, 229, 255, 0.58);
+  border-top: 2px solid var(--cyan);
+  background: linear-gradient(160deg, rgba(16, 30, 68, 0.94) 0%, rgba(7, 12, 30, 0.98) 100%);
+  color: #ffffff;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  box-shadow:
+    0 4px 0 rgba(4, 8, 22, 0.92),
+    0 0 16px rgba(0, 229, 255, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+  transition: transform 0.1s, border-color 0.14s, box-shadow 0.14s, background 0.14s;
+}
+
+.tut-track-card.advanced {
+  border-color: rgba(255, 212, 71, 0.62);
+  border-top-color: var(--gold);
+  background: linear-gradient(160deg, rgba(44, 24, 68, 0.94) 0%, rgba(14, 10, 32, 0.98) 100%);
+  box-shadow:
+    0 4px 0 rgba(4, 8, 22, 0.92),
+    0 0 16px rgba(255, 212, 71, 0.16),
+    inset 0 1px 0 rgba(255, 244, 196, 0.2);
+}
+
+.tut-track-card:hover,
+.tut-track-card.gp-focused {
+  border-color: #ffffff;
+  box-shadow:
+    0 4px 0 rgba(4, 8, 22, 0.92),
+    0 0 22px rgba(0, 229, 255, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  transform: translateY(-1px);
+}
+
+.tut-track-card.advanced:hover,
+.tut-track-card.advanced.gp-focused {
+  border-color: #fff6c2;
+  box-shadow:
+    0 4px 0 rgba(4, 8, 22, 0.92),
+    0 0 22px rgba(255, 212, 71, 0.48),
+    inset 0 1px 0 rgba(255, 248, 212, 0.34);
+}
+
+.tut-track-card:active {
+  transform: translateY(1px);
+}
+
+.tut-track-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tut-track-card-title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.85);
+}
+
+.tut-track-card.advanced .tut-track-card-title {
+  color: #ffe88f;
+}
+
+.tut-track-card-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  transform: skewX(-10deg);
+  background: rgba(0, 229, 255, 0.22);
+  border: 1px solid rgba(0, 229, 255, 0.65);
+  color: #bdf9ff;
+}
+
+.tut-track-card.advanced .tut-track-card-count {
+  background: rgba(255, 212, 71, 0.22);
+  border-color: rgba(255, 212, 71, 0.72);
+  color: #fff2b2;
+}
+
+.tut-track-card-steps {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  line-height: 1.35;
+  color: #8af4ff;
+}
+
+.tut-track-card.advanced .tut-track-card-steps {
+  color: #ffd970;
+}
+
+.tut-track-card-desc {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+/* Guided Tutorial HUD Banner - Chamfered Neon-Arcade Frame */
 .hud-tutorial-banner {
   position: absolute;
   top: clamp(86px, 16.5vh, 114px);
@@ -9512,6 +9636,23 @@ html.ios-native .util-btn {
   pointer-events: none;
 }
 
+.hud-tutorial-banner.is-advanced {
+  border-color: rgba(255, 212, 71, 0.72);
+  border-top-color: var(--gold);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.72),
+    0 0 22px rgba(192, 77, 255, 0.24),
+    inset 0 1px 0 rgba(255, 244, 196, 0.2);
+}
+
+.hud-tutorial-banner.is-advanced::before {
+  background: linear-gradient(90deg, var(--gold) 0%, #ffe88f 48%, rgba(192, 77, 255, 0.78) 100%);
+}
+
+.hud-tutorial-banner.is-advanced::after {
+  background: var(--gold);
+}
+
 .hud-tutorial-banner.is-incoming {
   border-color: #ffd447;
   box-shadow:
@@ -9553,6 +9694,25 @@ html.ios-native .util-btn {
   flex-wrap: wrap;
 }
 
+.tut-track-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  padding: 2px 7px;
+  transform: skewX(-10deg);
+  flex-shrink: 0;
+  background: rgba(0, 229, 255, 0.18);
+  border: 1px solid rgba(0, 229, 255, 0.65);
+  color: #8af7ff;
+}
+
+.tut-track-badge.advanced {
+  background: linear-gradient(180deg, rgba(255, 212, 71, 0.26) 0%, rgba(192, 77, 255, 0.22) 100%);
+  border-color: rgba(255, 212, 71, 0.8);
+  color: #fff2b2;
+}
+
 .tut-step-tag {
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -9564,6 +9724,12 @@ html.ios-native .util-btn {
   border: 1px solid rgba(0, 229, 255, 0.72);
   color: #bdf9ff;
   flex-shrink: 0;
+}
+
+.hud-tutorial-banner.is-advanced .tut-step-tag {
+  background: linear-gradient(180deg, rgba(192, 77, 255, 0.28) 0%, rgba(120, 42, 180, 0.22) 100%);
+  border-color: rgba(212, 130, 255, 0.76);
+  color: #f3d6ff;
 }
 
 .hud-tutorial-banner.is-celebrating .tut-step-tag {
@@ -9645,10 +9811,10 @@ html.ios-native .util-btn {
   white-space: nowrap;
 }
 
-/* Upgraded 6-Step Neon Progress Rail */
+/* Dynamic N-Step Neon Progress Rail (6 steps for Basics, 5 steps for Advanced) */
 .tut-progress-row {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--tut-step-count, 6), minmax(0, 1fr));
   gap: 5px;
   margin-top: 2px;
 }
@@ -9692,6 +9858,14 @@ html.ios-native .util-btn {
   border-top: 2px solid #b8fbff;
   color: #ffffff;
   box-shadow: 0 0 10px rgba(0, 229, 255, 0.38);
+}
+
+.hud-tutorial-banner.is-advanced .tut-pip.active {
+  background: linear-gradient(180deg, rgba(255, 212, 71, 0.28) 0%, rgba(168, 66, 232, 0.24) 100%);
+  border-color: var(--gold);
+  border-top: 2px solid #fff4b8;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(255, 212, 71, 0.38);
 }
 
 .tut-pip.done {
@@ -9876,6 +10050,11 @@ html.ios-native .util-btn {
     gap: 3px;
   }
 
+  .tut-track-badge {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
+
   .tut-step-tag {
     font-size: 9.5px;
     padding: 1px 5px;
@@ -9904,6 +10083,41 @@ html.ios-native .util-btn {
     padding: 1px 2px;
   }
 
+  .modal-card.tutorial-select-card {
+    width: min(94%, 520px);
+    padding: 12px 16px;
+    gap: 8px;
+  }
+
+  .modal-card.tutorial-select-card .modal-title {
+    font-size: 24px;
+  }
+
+  .modal-card.tutorial-select-card .modal-sub {
+    font-size: 12px;
+  }
+
+  .tut-track-grid {
+    gap: 8px;
+  }
+
+  .tut-track-card {
+    padding: 9px 11px;
+    gap: 4px;
+  }
+
+  .tut-track-card-title {
+    font-size: 17px;
+  }
+
+  .tut-track-card-steps {
+    font-size: 9px;
+  }
+
+  .tut-track-card-desc {
+    font-size: 11px;
+  }
+
   .modal-settings-row {
     margin-top: 6px;
     padding-top: 6px;
@@ -9917,6 +10131,10 @@ html.ios-native .util-btn {
 }
 
 @media (orientation: portrait) and (max-width: 900px) {
+  .tut-track-grid {
+    grid-template-columns: 1fr;
+  }
+
   .hud-tutorial-banner {
     top: auto;
     bottom: calc(clamp(168px, 31vh, 238px) + 8px);

@@ -32,7 +32,7 @@ import {
 } from '../engine/runSave';
 import { getStageDef, STAGE_LIST } from '../engine/stages';
 import { getTitleStageForPair } from '../engine/titleRotation';
-import type { TutorialHudSnapshot } from '../engine/tutorial';
+import type { TutorialHudSnapshot, TutorialTrackId } from '../engine/tutorial';
 import {
   computeFrameTimelineSegments,
   createDamageTrail,
@@ -90,9 +90,13 @@ export interface ConfirmModalSnapshot {
 
 export interface HudCallbacks {
   onEnterModeSelect: (mode: GameMode) => void;
-  /** Starts the 6-step Guided Basics Tutorial directly from the Title screen. */
-  onStartTutorial: () => void;
-  /** Restarts the Guided Basics Tutorial from Step 1. */
+  /** Opens the Tutorial Track Picker modal from the Title screen. */
+  onOpenTutorialSelect: () => void;
+  /** Closes the Tutorial Track Picker modal back to the Title screen. */
+  onCloseTutorialSelect: () => void;
+  /** Starts the chosen tutorial track (Basics or Advanced) from Step 1. */
+  onStartTutorialTrack: (track: TutorialTrackId) => void;
+  /** Restarts the active tutorial track from Step 1. */
   onRestartTutorial: () => void;
   /** Opens the (lazily loaded) Online multiplayer hub. */
   onOpenOnline: () => void;
@@ -220,6 +224,7 @@ export interface UiConfigSnapshot {
   settingsTab?: SettingsTab;
   remappingAction?: RemappableAction | null;
   remapNotice?: string | null;
+  showTutorialSelect?: boolean;
   touchUiEnabled: boolean;
   controlsCollapsed: boolean;
   gamepadConnectedCount: number;
@@ -1549,7 +1554,11 @@ export class ArcadeHud {
         this.lastTimerInfinite = true;
         this.timerEl.classList.add('infinite');
       }
-      const endlessLabel = isTutorial ? 'BASICS TUTORIAL' : 'TRAINING MODE';
+      const endlessLabel = isTutorial
+        ? config.tutorial?.track === 'advanced'
+          ? 'ADVANCED TUTORIAL'
+          : 'BASICS TUTORIAL'
+        : 'TRAINING MODE';
       if (this.lastRoundBadgeText !== endlessLabel) {
         this.lastRoundBadgeText = endlessLabel;
         this.roundBadgeEl.textContent = endlessLabel;
@@ -1825,13 +1834,14 @@ export class ArcadeHud {
       if (this.lastTutorialSignature !== 'hidden') {
         this.lastTutorialSignature = 'hidden';
         this.tutorialBannerEl.classList.add('hidden');
-        this.tutorialBannerEl.classList.remove('is-celebrating', 'is-incoming');
+        this.tutorialBannerEl.classList.remove('is-celebrating', 'is-incoming', 'is-advanced');
         this.tutorialBannerEl.innerHTML = '';
       }
       return;
     }
 
     const sig = JSON.stringify({
+      track: tut.track,
       stepIndex: tut.stepIndex,
       phase: tut.phase,
       instruction: tut.instruction,
@@ -1845,6 +1855,7 @@ export class ArcadeHud {
 
     const celebrating = tut.phase === 'celebrating';
     this.tutorialBannerEl.classList.remove('hidden');
+    this.tutorialBannerEl.classList.toggle('is-advanced', tut.track === 'advanced');
     this.tutorialBannerEl.classList.toggle('is-celebrating', celebrating);
     this.tutorialBannerEl.classList.toggle('is-incoming', !celebrating && tut.incomingCue);
 
@@ -1861,6 +1872,7 @@ export class ArcadeHud {
 
     this.tutorialBannerEl.innerHTML = `
       <div class="tut-head">
+        <span class="tut-track-badge ${tut.track === 'advanced' ? 'advanced' : 'basics'}">${tut.trackLabel}</span>
         <span class="tut-step-tag">STEP ${tut.stepIndex + 1}/${tut.totalSteps}</span>
         <span class="tut-title">${celebrating ? tut.feedbackText : tut.title}</span>
         <span class="tut-detail ${tut.incomingCue && !celebrating ? 'alert' : ''}">
@@ -1873,7 +1885,7 @@ export class ArcadeHud {
         </span>
         ${celebrating ? '' : `<div class="tut-chips">${chipsHtml}</div>`}
       </div>
-      <div class="tut-progress-row" aria-hidden="true">${stepPipsHtml}</div>
+      <div class="tut-progress-row" style="--tut-step-count: ${tut.totalSteps}" aria-hidden="true">${stepPipsHtml}</div>
     `;
   }
 
@@ -2025,6 +2037,7 @@ export class ArcadeHud {
       remapNotice: config.remapNotice ?? null,
       activeInputDevice: config.activeInputDevice,
       showSettings: config.showSettings,
+      showTutorialSelect: Boolean(config.showTutorialSelect),
       touchUiEnabled: config.touchUiEnabled,
       gamepadConnectedCount: config.gamepadConnectedCount,
       showMoveList: config.showMoveList,
@@ -2034,6 +2047,7 @@ export class ArcadeHud {
       matchEndTitle: config.matchEndTitle,
       matchEndSubtitle: config.matchEndSubtitle,
       tutorialPhase: config.tutorial?.phase ?? null,
+      tutorialTrack: config.tutorial?.track ?? null,
       palettes: config.palettes,
       clearedFighters: config.clearedFighters,
       clearCounts: config.clearCounts,
@@ -2052,6 +2066,7 @@ export class ArcadeHud {
         config.screen === 'title' &&
         !config.showMoveList &&
         !config.showSettings &&
+        !config.showTutorialSelect &&
         !config.confirmModal
       ) {
         this.updatePreloadProgress(config.preloadLoaded, config.preloadTotal, config.preloadReady);
@@ -2070,6 +2085,9 @@ export class ArcadeHud {
     } else if (config.showSettings) {
       this.overlayLayer.classList.add('active');
       this.renderSettingsModal(config);
+    } else if (config.showTutorialSelect) {
+      this.overlayLayer.classList.add('active');
+      this.renderTutorialSelectModal();
     } else if (config.screen === 'title') {
       this.overlayLayer.classList.add('active');
       this.renderTitleSplash(config);
@@ -2081,7 +2099,7 @@ export class ArcadeHud {
       this.renderPauseModal(config);
     } else if (config.tutorial?.phase === 'complete') {
       this.overlayLayer.classList.add('active');
-      this.renderTutorialCompleteModal();
+      this.renderTutorialCompleteModal(config.tutorial);
     } else if (config.showMatchEndModal) {
       this.overlayLayer.classList.add('active');
       this.renderMatchEndModal(config);
@@ -2127,7 +2145,7 @@ export class ArcadeHud {
         >
           <span class="splash-mode-inner">
             <span class="splash-mode-title">TUTORIAL</span>
-            <span class="splash-mode-sub">6-STEP BASICS · LEARN CONTROLS</span>
+            <span class="splash-mode-sub">BASICS (6) · ADVANCED (5)</span>
           </span>
         </button>
       `;
@@ -2405,7 +2423,7 @@ export class ArcadeHud {
       ?.addEventListener('click', () => this.cb.onAbandonSurvivalRun());
     this.overlayLayer
       .querySelector('[data-splash-action="tutorial"]')
-      ?.addEventListener('click', () => this.cb.onStartTutorial());
+      ?.addEventListener('click', () => this.cb.onOpenTutorialSelect());
     this.overlayLayer
       .querySelector('[data-splash-action="online"]')
       ?.addEventListener('click', () => this.cb.onOpenOnline());
@@ -2968,15 +2986,70 @@ export class ArcadeHud {
       ?.addEventListener('click', () => this.cb.onConfirmModalOk());
   }
 
+  private renderTutorialSelectModal(): void {
+    this.overlayLayer.innerHTML = `
+      <div class="overlay-backdrop">
+        <div class="modal-card tutorial-select-card">
+          <div class="modal-title">TUTORIAL</div>
+          <div class="modal-sub">CHOOSE A TRAINING TRACK</div>
+          <div class="tut-track-grid" role="group" aria-label="Tutorial Tracks">
+            <button
+              type="button"
+              class="tut-track-card basics"
+              data-tut-track="basics"
+              data-nav-key="tut-pick:basics"
+            >
+              <span class="tut-track-card-head">
+                <span class="tut-track-card-title">BASICS</span>
+                <span class="tut-track-card-count">6 STEPS</span>
+              </span>
+              <span class="tut-track-card-steps">MOVE · BLOCK · THROW · SPECIAL · PARRY · SUPER</span>
+              <span class="tut-track-card-desc">Core movement, defense, grabs, specials, and super moves.</span>
+            </button>
+            <button
+              type="button"
+              class="tut-track-card advanced"
+              data-tut-track="advanced"
+              data-nav-key="tut-pick:advanced"
+            >
+              <span class="tut-track-card-head">
+                <span class="tut-track-card-title">ADVANCED</span>
+                <span class="tut-track-card-count">5 STEPS</span>
+              </span>
+              <span class="tut-track-card-steps">COMBO · CANCEL · EX MOVE · TECH · SUPER COMBO</span>
+              <span class="tut-track-card-desc">Chain combos, special cancels, EX meter, throw techs, and super combos.</span>
+            </button>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="modal-btn" data-tut-pick-close="1" data-nav-key="tut-pick:close"><span>BACK</span></button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.overlayLayer
+      .querySelector('[data-tut-track="basics"]')
+      ?.addEventListener('click', () => this.cb.onStartTutorialTrack('basics'));
+    this.overlayLayer
+      .querySelector('[data-tut-track="advanced"]')
+      ?.addEventListener('click', () => this.cb.onStartTutorialTrack('advanced'));
+    this.overlayLayer
+      .querySelector('[data-tut-pick-close]')
+      ?.addEventListener('click', () => this.cb.onCloseTutorialSelect());
+  }
+
   private renderPauseModal(config: UiConfigSnapshot): void {
     const isTutorial = config.mode === 'tutorial';
+    const otherTutorialTrack: TutorialTrackId = config.tutorial?.otherTrack ?? 'advanced';
+    const switchTutorialLabel =
+      otherTutorialTrack === 'advanced' ? 'SWITCH TO ADVANCED' : 'SWITCH TO BASICS';
     const isArcade = config.mode === 'arcade';
     const isSurvival = config.mode === 'survival';
     const isDaily = Boolean(config.activeDaily);
     const isSavedRunMode = isArcade || isSurvival;
     const resumeLabel = isTutorial ? 'RESUME TUTORIAL' : 'RESUME FIGHT';
     const rematchLabel = isTutorial
-      ? 'RESTART TUTORIAL'
+      ? 'RESTART TRACK'
       : config.mode === 'training'
         ? 'RESET POSITIONS'
         : isSurvival
@@ -2996,13 +3069,18 @@ export class ArcadeHud {
         ? `FIGHT ${config.arcadeStage} OF ${config.arcadeTotalStages} · ${getPauseResumeHint(config)}`
         : isSurvival
           ? `FIGHT ${(config.survival?.streak ?? 0) + 1} · STREAK ${config.survival?.streak ?? 0} · ${getPauseResumeHint(config)}`
-          : getPauseResumeHint(config);
+          : isTutorial
+            ? `${config.tutorial?.track === 'advanced' ? 'ADVANCED TUTORIAL' : 'BASICS TUTORIAL'} · ${getPauseResumeHint(config)}`
+            : getPauseResumeHint(config);
     const layoutBtnHtml =
       config.mode !== 'local2p'
         ? `<button type="button" class="modal-setting-btn active" data-pause-setting="layout" data-nav-key="pause:layout">
              ${config.keyBindings ? 'KEYS: CUSTOM' : config.layout === 'standard' ? 'KEYS: WASD+JKL' : 'KEYS: ARROWS+ZXC'}
            </button>`
         : '';
+    const switchTrackBtnHtml = isTutorial
+      ? `<button type="button" class="modal-btn" data-modal="switch-tutorial" data-nav-key="modal:switch-tutorial"><span>${switchTutorialLabel}</span></button>`
+      : '';
 
     const showLayout = !config.touchUiEnabled && config.mode !== 'local2p';
     this.overlayLayer.innerHTML = `
@@ -3016,6 +3094,7 @@ export class ArcadeHud {
             <button type="button" class="modal-btn" data-modal="moves" data-nav-key="modal:moves"><span>MOVE LIST</span></button>
             <button type="button" class="modal-btn" data-modal="settings" data-nav-key="modal:settings"><span>SETTINGS</span></button>
             <button type="button" class="modal-btn" data-modal="${isTutorial ? 'restart-tutorial' : 'rematch'}" data-nav-key="modal:rematch"><span>${rematchLabel}</span></button>
+            ${switchTrackBtnHtml}
             <button type="button" class="modal-btn" data-modal="${backAction}" data-nav-key="modal:back"><span>${backLabel}</span></button>
           </div>
           <div class="modal-settings-row" role="group" aria-label="Quick Settings">
@@ -3051,6 +3130,9 @@ export class ArcadeHud {
       .querySelector('[data-modal="restart-tutorial"]')
       ?.addEventListener('click', () => this.cb.onRestartTutorial());
     this.overlayLayer
+      .querySelector('[data-modal="switch-tutorial"]')
+      ?.addEventListener('click', () => this.cb.onStartTutorialTrack(otherTutorialTrack));
+    this.overlayLayer
       .querySelector('[data-modal="select"]')
       ?.addEventListener('click', () => this.cb.onBackToSelect());
     this.overlayLayer
@@ -3071,21 +3153,44 @@ export class ArcadeHud {
       ?.addEventListener('click', () => this.cb.onToggleTouchUi());
   }
 
-  private renderTutorialCompleteModal(): void {
+  private renderTutorialCompleteModal(tut: TutorialHudSnapshot): void {
+    const isBasics = tut.track === 'basics';
+    const title = isBasics ? 'BASICS COMPLETE!' : 'ADVANCED COMPLETE!';
+    const subtitle = isBasics
+      ? 'YOU MASTERED MOVE, BLOCK, THROW, SPECIAL, PARRY, AND SUPER'
+      : 'YOU MASTERED COMBOS, CANCELS, EX MOVES, THROW TECH, AND SUPER COMBOS';
+    const actionsHtml = isBasics
+      ? `
+          <button type="button" class="modal-btn primary" data-tut-end="advanced" data-nav-key="tut:advanced"><span>NEXT: ADVANCED TUTORIAL</span></button>
+          <button type="button" class="modal-btn" data-tut-end="arcade" data-nav-key="tut:arcade"><span>START ARCADE</span></button>
+          <button type="button" class="modal-btn" data-tut-end="replay" data-nav-key="tut:replay"><span>REPLAY BASICS</span></button>
+          <button type="button" class="modal-btn" data-tut-end="title" data-nav-key="tut:title"><span>MAIN MENU</span></button>
+        `
+      : `
+          <button type="button" class="modal-btn primary" data-tut-end="arcade" data-nav-key="tut:arcade"><span>START ARCADE</span></button>
+          <button type="button" class="modal-btn" data-tut-end="replay" data-nav-key="tut:replay"><span>REPLAY ADVANCED</span></button>
+          <button type="button" class="modal-btn" data-tut-end="basics" data-nav-key="tut:basics"><span>PLAY BASICS</span></button>
+          <button type="button" class="modal-btn" data-tut-end="title" data-nav-key="tut:title"><span>MAIN MENU</span></button>
+        `;
+
     this.overlayLayer.innerHTML = `
       <div class="overlay-backdrop" style="background: rgba(5, 7, 17, 0.55);">
         <div class="modal-card tutorial-complete">
-          <div class="modal-title">TUTORIAL COMPLETE!</div>
-          <div class="modal-sub">YOU MASTERED MOVE, BLOCK, THROW, SPECIAL, PARRY, AND SUPER</div>
+          <div class="modal-title">${title}</div>
+          <div class="modal-sub">${subtitle}</div>
           <div class="modal-actions">
-            <button type="button" class="modal-btn primary" data-tut-end="arcade" data-nav-key="tut:arcade"><span>START ARCADE</span></button>
-            <button type="button" class="modal-btn" data-tut-end="replay" data-nav-key="tut:replay"><span>REPLAY TUTORIAL</span></button>
-            <button type="button" class="modal-btn" data-tut-end="title" data-nav-key="tut:title"><span>MAIN MENU</span></button>
+            ${actionsHtml}
           </div>
         </div>
       </div>
     `;
 
+    this.overlayLayer
+      .querySelector('[data-tut-end="advanced"]')
+      ?.addEventListener('click', () => this.cb.onStartTutorialTrack('advanced'));
+    this.overlayLayer
+      .querySelector('[data-tut-end="basics"]')
+      ?.addEventListener('click', () => this.cb.onStartTutorialTrack('basics'));
     this.overlayLayer
       .querySelector('[data-tut-end="arcade"]')
       ?.addEventListener('click', () => this.cb.onEnterModeSelect('arcade'));
